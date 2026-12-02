@@ -15,7 +15,7 @@ use std::{
     time::Duration,
 };
 
-const USER_ACCOUNT: &str = "gmail";
+const USER_IDENTITY: &str = "gmail";
 const IMAP_HOST: &str = "imap.gmail.com";
 const SMTP_HOST: &str = "smtp.gmail.com";
 const TIMEOUT: Duration = Duration::from_secs(20);
@@ -29,12 +29,12 @@ type Imap = imap::Session<TlsStream<TcpStream>>;
 #[serde(rename_all = "camelCase")]
 pub struct Connected {
     accounts: Vec<Account>,
-    primary_account_id: &'static str,
+    primary_account_id: String,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Account {
-    id: &'static str,
+    id: String,
     name: String,
     is_read_only: bool,
 }
@@ -59,7 +59,7 @@ struct Folder {
 
 #[derive(Serialize, Deserialize)]
 pub struct Address {
-    email: String,
+    pub email: String,
     name: Option<String>,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -122,6 +122,7 @@ pub enum SendOutcome {
 }
 
 struct CredentialsOnly {
+    account_id: String,
     username: String,
     password: String,
 }
@@ -173,17 +174,29 @@ fn imap_session(credentials: &CredentialsOnly) -> Result<Imap> {
         .map_err(|_| "Gmail rejected IMAP sign-in. Check the email, App Password and your account's IMAP policy.")
 }
 
+fn account_key(username: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(username.to_lowercase().as_bytes());
+    let suffix: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+    format!("gmail-{suffix}")
+}
+
 fn session(state: &GmailState, account: &str) -> Result<Arc<CredentialsOnly>> {
-    if account != USER_ACCOUNT {
-        return Err("This Gmail account is not connected.");
-    }
-    state
+    let credential = state
         .0
         .lock()
         .map_err(|_| "The Gmail session is unavailable.")?
         .credential
         .clone()
-        .ok_or("Connect your Gmail account first.")
+        .ok_or("Connect your Gmail account first.")?;
+    if credential.account_id != account {
+        return Err("This Gmail account is not connected.");
+    }
+    Ok(credential)
+}
+
+pub fn require_account(state: &GmailState, account: &str) -> Result<()> {
+    session(state, account).map(|_| ())
 }
 
 pub fn connect(state: &GmailState, username: String, password: String) -> Result<Connected> {
@@ -192,7 +205,9 @@ pub fn connect(state: &GmailState, username: String, password: String) -> Result
         return Err("Enter a valid Gmail or Google Workspace email address.");
     }
     let password = app_password(&password)?;
+    let account_id = account_key(&username);
     let credential = Arc::new(CredentialsOnly {
+        account_id: account_id.clone(),
         username: username.clone(),
         password,
     });
@@ -220,11 +235,11 @@ pub fn connect(state: &GmailState, username: String, password: String) -> Result
     slot.credential = Some(credential);
     Ok(Connected {
         accounts: vec![Account {
-            id: USER_ACCOUNT,
+            id: account_id.clone(),
             name: username,
             is_read_only: false,
         }],
-        primary_account_id: USER_ACCOUNT,
+        primary_account_id: account_id,
     })
 }
 
@@ -756,7 +771,7 @@ fn read_email<T: std::io::Read + std::io::Write>(
 pub fn identities(state: &GmailState, account: &str) -> Result<Vec<Identity>> {
     let creds = session(state, account)?;
     Ok(vec![Identity {
-        id: USER_ACCOUNT,
+        id: USER_IDENTITY,
         name: creds.username.clone(),
         email: creds.username.clone(),
     }])
@@ -807,7 +822,7 @@ pub fn send(
     subject: String,
     body: String,
 ) -> Result<SendOutcome> {
-    if identity != USER_ACCOUNT {
+    if identity != USER_IDENTITY {
         return Err("This Gmail sender is unavailable.");
     }
     let creds = session(state, account)?;
@@ -843,6 +858,25 @@ fn deliver<T: Transport>(
 mod tests {
     use super::*;
     #[test]
+    fn account_keys_are_stable_but_stale_accounts_are_rejected() {
+        let first = account_key("Account.One@example.test");
+        assert_eq!(first, account_key("account.one@EXAMPLE.TEST"));
+        assert!(!first.contains("example"));
+        let second = account_key("account.two@example.test");
+        assert_ne!(first, second);
+        let state = GmailState::default();
+        assert!(require_account(&state, &first).is_err());
+        state.0.lock().unwrap().credential = Some(Arc::new(CredentialsOnly {
+            account_id: second.clone(),
+            username: "account.two@example.test".into(),
+            password: "fixture".into(),
+        }));
+        assert!(require_account(&state, &first).is_err());
+        assert!(require_account(&state, &second).is_ok());
+        assert!(require_account(&state, "gmail").is_err());
+    }
+
+    #[test]
     fn validates_location_and_escapes_search() {
         let folder = folder_id("[Gmail]/Sent Mail");
         assert_eq!(
@@ -864,6 +898,7 @@ mod tests {
         );
         assert!(app_password("short-password").is_err());
         let credentials = CredentialsOnly {
+            account_id: account_key("person@example.com"),
             username: "sender@example.test".into(),
             password: "testSecret1234567".into(),
         };
@@ -1002,6 +1037,7 @@ mod tests {
     fn smtp_fixture_never_retries_and_distinguishes_accepted_from_unknown() {
         use lettre::transport::stub::StubTransport;
         let creds = CredentialsOnly {
+            account_id: account_key("person@example.com"),
             username: "sender@example.test".into(),
             password: "not-real-app-pwd".into(),
         };

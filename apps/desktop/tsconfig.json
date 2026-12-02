@@ -1,6 +1,6 @@
 {
   "extends": "../../tsconfig.json",
-  "include": ["src", "*.ts"],
+  "include": ["src/renderer", "vite.tauri.config.ts", "vite.web.config.ts"],
   "compilerOptions": {
     "paths": {
       "@/*": ["./src/renderer/src/*"]

@@ -76,7 +76,7 @@ class ErrorBoundary extends React.Component<
         <h1>Something went wrong</h1>
         <p>
           {this.props.liveRust
-            ? 'The Rust workspace stopped unexpectedly. Unsubmitted messages in this workspace are not saved.'
+            ? 'inlark stopped unexpectedly. If you were writing in Gmail, reopen Compose to check for a saved draft.'
             : 'inlark ran into an unexpected problem. Your saved drafts are safe on this device.'}
         </p>
         <button

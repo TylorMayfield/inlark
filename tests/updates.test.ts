@@ -16,7 +16,7 @@ vi.mock('electron', () => ({
   autoUpdater: { on: vi.fn() },
   net: { fetch: mocks.fetch },
 }))
-vi.mock('../apps/desktop/node_modules/electron-updater', () => ({
+vi.mock('electron-updater', () => ({
   default: { autoUpdater: mocks.updater },
 }))
 

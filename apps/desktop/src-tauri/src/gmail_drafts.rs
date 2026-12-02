@@ -1,0 +1,454 @@
+//! Gmail draft crash recovery, scoped to the authenticated account's local profile.
+use serde::{Deserialize, Serialize};
+type Result<T> = std::result::Result<T, &'static str>;
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Draft {
+    pub recipient: String,
+    pub subject: String,
+    pub body: String,
+    pub submission_pending: bool,
+}
+
+#[cfg(unix)]
+pub use unix::Store;
+#[cfg(not(unix))]
+#[derive(Clone)]
+pub struct Store;
+#[cfg(not(unix))]
+impl Store {
+    pub fn new(_: std::path::PathBuf) -> Self {
+        Self
+    }
+    pub fn load(&self, _: &str) -> Result<Option<Draft>> {
+        Err("Private draft recovery is not available on this operating system.")
+    }
+    pub fn save(&self, _: &str, _: Draft) -> Result<()> {
+        self.load("").map(|_| ())
+    }
+    pub fn clear(&self, _: &str, _: bool) -> Result<()> {
+        self.load("").map(|_| ())
+    }
+}
+
+#[cfg(unix)]
+mod unix {
+    use super::*;
+    use std::{
+        fs::{self, DirBuilder, File, OpenOptions},
+        io::{ErrorKind, Read, Write},
+        os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
+        path::{Path, PathBuf},
+        sync::atomic::{AtomicU64, Ordering},
+    };
+
+    const MAX_JSON: u64 = 1_600_000;
+    const READ_ERROR: &str = "Could not safely read the Gmail draft.";
+    const WRITE_ERROR: &str = "Could not safely save the Gmail draft.";
+    const PENDING: &str =
+        "This Gmail draft has an unconfirmed submission. Check Sent before clearing it.";
+
+    impl Draft {
+        fn validate(&self) -> Result<()> {
+            if self.recipient.len() > 16_384
+                || self.subject.len() > 998
+                || self.body.len() > 256_000
+                || self.recipient.chars().any(char::is_control)
+                || self.subject.chars().any(char::is_control)
+            {
+                return Err("The Gmail draft exceeds supported lengths or contains invalid header characters.");
+            }
+            Ok(())
+        }
+    }
+
+    #[derive(Clone)]
+    pub struct Store(PathBuf);
+
+    impl Store {
+        pub fn new(path: PathBuf) -> Self {
+            Self(path.join("gmail-drafts-v1"))
+        }
+
+        pub fn load(&self, account: &str) -> Result<Option<Draft>> {
+            self.lock(account)?.load()
+        }
+
+        pub fn save(&self, account: &str, draft: Draft) -> Result<()> {
+            if draft.submission_pending {
+                return Err("Only native Gmail submission can mark a draft pending.");
+            }
+            draft.validate()?;
+            let locked = self.lock(account)?;
+            locked.check_not_pending()?;
+            if draft.recipient.is_empty() && draft.subject.is_empty() && draft.body.is_empty() {
+                locked.clear()
+            } else {
+                locked.write(&draft)
+            }
+        }
+
+        pub fn clear(&self, account: &str, allow_pending: bool) -> Result<()> {
+            let locked = self.lock(account)?;
+            if !allow_pending {
+                locked.check_not_pending()?;
+            }
+            locked.clear()
+        }
+
+        pub fn submit(
+            &self,
+            account: &str,
+            mut draft: Draft,
+            attempt: impl FnOnce() -> Result<inlark_tauri_preview::gmail::SendOutcome>,
+        ) -> Result<inlark_tauri_preview::gmail::SendOutcome> {
+            use inlark_tauri_preview::gmail::SendOutcome;
+            draft.validate()?;
+            let locked = self.lock(account)?;
+            locked.check_not_pending()?;
+            draft.submission_pending = true;
+            // Persist before opening SMTP. A crash anywhere after this point fails closed.
+            locked.write(&draft)?;
+            let outcome = attempt();
+            let _ = match &outcome {
+                Ok(SendOutcome::Submitted { .. }) => locked.clear(),
+                Ok(SendOutcome::Rejected { .. }) | Err(_) => {
+                    draft.submission_pending = false;
+                    locked.write(&draft)
+                }
+                Ok(SendOutcome::Uncertain { .. }) => Ok(()),
+            };
+            // Preserve provider truth if persistence subsequently fails: the pending state
+            // remains conservative, and "submitted" must never become a retryable error.
+            outcome
+        }
+
+        fn lock(&self, account: &str) -> Result<Locked<'_>> {
+            let key = account.strip_prefix("gmail-").ok_or(READ_ERROR)?;
+            if key.len() != 64 || !key.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                return Err(READ_ERROR);
+            }
+            DirBuilder::new()
+                .mode(0o700)
+                .recursive(true)
+                .create(&self.0)
+                .map_err(|_| WRITE_ERROR)?;
+            let stat = fs::symlink_metadata(&self.0).map_err(|_| READ_ERROR)?;
+            if !stat.is_dir() || !private(&stat) {
+                return Err(READ_ERROR);
+            }
+            let lock_path = self.0.join(format!("{key}.lock"));
+            let lock = private_file()
+                .read(true)
+                .write(true)
+                .create(true)
+                .open(lock_path)
+                .map_err(|_| READ_ERROR)?;
+            verify_file(&lock)?;
+            lock.try_lock()
+                .map_err(|_| "The Gmail draft is busy in another operation or window.")?;
+            // A process may have died before rename. These files never represented
+            // the current draft; erase remnants while holding its cross-process lock.
+            let temp_prefix = format!("{key}.tmp-");
+            for entry in fs::read_dir(&self.0).map_err(|_| READ_ERROR)? {
+                let entry = entry.map_err(|_| READ_ERROR)?;
+                if entry
+                    .file_name()
+                    .to_str()
+                    .is_some_and(|name| name.starts_with(&temp_prefix))
+                {
+                    fs::remove_file(entry.path()).map_err(|_| WRITE_ERROR)?;
+                }
+            }
+            Ok(Locked {
+                directory: &self.0,
+                target: self.0.join(format!("{key}.json")),
+                _lock: lock,
+            })
+        }
+    }
+
+    fn private_file() -> OpenOptions {
+        let mut opts = OpenOptions::new();
+        opts.mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+        opts
+    }
+
+    fn private(stat: &fs::Metadata) -> bool {
+        // SAFETY: geteuid has no arguments or memory preconditions.
+        stat.uid() == unsafe { libc::geteuid() } && (stat.mode() & 0o077) == 0
+    }
+
+    fn verify_file(file: &File) -> Result<()> {
+        let stat = file.metadata().map_err(|_| READ_ERROR)?;
+        if stat.is_file() && stat.nlink() == 1 && private(&stat) {
+            Ok(())
+        } else {
+            Err(READ_ERROR)
+        }
+    }
+
+    struct Locked<'a> {
+        directory: &'a Path,
+        target: PathBuf,
+        _lock: File,
+    }
+
+    impl Locked<'_> {
+        fn load(&self) -> Result<Option<Draft>> {
+            let file = match private_file().read(true).open(&self.target) {
+                Ok(file) => file,
+                Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+                Err(_) => return Err(READ_ERROR),
+            };
+            verify_file(&file)?;
+            let mut bytes = Vec::new();
+            file.take(MAX_JSON + 1)
+                .read_to_end(&mut bytes)
+                .map_err(|_| READ_ERROR)?;
+            if bytes.len() as u64 > MAX_JSON {
+                return Err(READ_ERROR);
+            }
+            let draft: Draft = serde_json::from_slice(&bytes).map_err(|_| READ_ERROR)?;
+            draft.validate().map_err(|_| READ_ERROR)?;
+            Ok(Some(draft))
+        }
+
+        fn check_not_pending(&self) -> Result<()> {
+            if self.load()?.is_some_and(|draft| draft.submission_pending) {
+                Err(PENDING)
+            } else {
+                Ok(())
+            }
+        }
+
+        fn write(&self, draft: &Draft) -> Result<()> {
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            let bytes = serde_json::to_vec(draft).map_err(|_| WRITE_ERROR)?;
+            if bytes.len() as u64 > MAX_JSON {
+                return Err(WRITE_ERROR);
+            }
+            let temp = self.target.with_extension(format!(
+                "tmp-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            let mut file = private_file()
+                .write(true)
+                .create_new(true)
+                .open(&temp)
+                .map_err(|_| WRITE_ERROR)?;
+            let written = (|| {
+                file.write_all(&bytes)?;
+                file.sync_all()?;
+                drop(file);
+                fs::rename(&temp, &self.target)?;
+                File::open(self.directory)?.sync_all()
+            })();
+            if written.is_err() {
+                let _ = fs::remove_file(&temp);
+            }
+            written.map_err(|_| WRITE_ERROR)
+        }
+
+        fn clear(&self) -> Result<()> {
+            match fs::remove_file(&self.target) {
+                Ok(()) => File::open(self.directory)
+                    .and_then(|dir| dir.sync_all())
+                    .map_err(|_| WRITE_ERROR),
+                Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+                Err(_) => Err(WRITE_ERROR),
+            }
+        }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use inlark_tauri_preview::gmail::SendOutcome;
+    use std::{
+        fs,
+        os::unix::fs::{symlink, PermissionsExt},
+        path::PathBuf,
+        sync::atomic::{AtomicU64, Ordering},
+        time::{SystemTime, UNIX_EPOCH},
+    };
+
+    const A: &str = "gmail-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const B: &str = "gmail-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    struct Temp(PathBuf);
+    impl Temp {
+        fn new() -> Self {
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            let nanos = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            Self(std::env::temp_dir().join(format!(
+                "inlark-draft-{}-{nanos}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            )))
+        }
+        fn store(&self) -> Store {
+            Store::new(self.0.clone())
+        }
+        fn folder(&self) -> PathBuf {
+            self.0.join("gmail-drafts-v1")
+        }
+        fn file(&self) -> PathBuf {
+            self.folder().join(format!("{}.json", &A[6..]))
+        }
+    }
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    fn draft() -> Draft {
+        Draft {
+            recipient: "example@example.test".into(),
+            subject: "Important note".into(),
+            body: "Private text\nwith formatting.".into(),
+            submission_pending: false,
+        }
+    }
+    #[test]
+    fn drafts_survive_restart_and_are_isolated_and_private() {
+        let temp = Temp::new();
+        let store = temp.store();
+        assert_eq!(store.load(A), Ok(None));
+        store.save(A, draft()).unwrap();
+        let mut later = draft();
+        later.body.push('!');
+        store.save(A, later.clone()).unwrap();
+        let reopened = temp.store();
+        assert_eq!(reopened.load(A), Ok(Some(later)));
+        assert_eq!(reopened.load(B), Ok(None));
+        assert!(reopened.load("../unsafe").is_err());
+        assert_eq!(
+            fs::metadata(temp.file()).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(
+            fs::metadata(temp.folder()).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        let discarded_temp = temp.folder().join(format!("{}.tmp-fixture", &A[6..]));
+        fs::write(&discarded_temp, "old temp bytes").unwrap();
+        reopened.clear(A, true).unwrap();
+        assert!(!discarded_temp.exists());
+        reopened.clear(A, true).unwrap();
+        assert_eq!(store.load(A), Ok(None));
+    }
+
+    #[test]
+    fn uncertainty_and_crash_block_retry_until_explicitly_cleared() {
+        let temp = Temp::new();
+        let store = temp.store();
+        let outcome = store
+            .submit(A, draft(), || {
+                assert!(
+                    temp.store().clear(A, false).is_err(),
+                    "another operation is blocked during SMTP"
+                );
+                Ok(SendOutcome::Uncertain { reason: "fixture" })
+            })
+            .unwrap();
+        assert!(matches!(outcome, SendOutcome::Uncertain { .. }));
+        let reopened = temp.store();
+        assert!(reopened.load(A).unwrap().unwrap().submission_pending);
+        assert!(reopened.save(A, draft()).is_err());
+        assert!(reopened
+            .submit(A, draft(), || panic!("must not retry"))
+            .is_err());
+        assert_eq!(reopened.load(B), Ok(None));
+        reopened.clear(A, true).unwrap();
+        let crashed = std::panic::catch_unwind(|| {
+            let _ = store.submit(A, draft(), || panic!("simulated crash"));
+        });
+        assert!(crashed.is_err());
+        assert!(temp.store().load(A).unwrap().unwrap().submission_pending);
+    }
+
+    #[test]
+    fn definite_rejection_unlocks_and_acceptance_clears() {
+        let temp = Temp::new();
+        let store = temp.store();
+        let result = store
+            .submit(A, draft(), || {
+                Ok(SendOutcome::Rejected { reason: "fixture" })
+            })
+            .unwrap();
+        assert!(matches!(result, SendOutcome::Rejected { .. }));
+        assert_eq!(store.load(A), Ok(Some(draft())));
+        assert!(store
+            .submit(A, draft(), || Err("pre-submission validation"))
+            .is_err());
+        assert_eq!(store.load(A), Ok(Some(draft())));
+        let result = store
+            .submit(A, draft(), || {
+                Ok(SendOutcome::Submitted {
+                    email_id: None,
+                    sent_copy: "unknown",
+                })
+            })
+            .unwrap();
+        assert!(matches!(result, SendOutcome::Submitted { .. }));
+        assert_eq!(store.load(A), Ok(None));
+    }
+
+    #[test]
+    fn fails_closed_on_insecure_or_invalid_content() {
+        let temp = Temp::new();
+        let store = temp.store();
+        let mut oversized = draft();
+        oversized.body = "x".repeat(256_001);
+        assert!(store.save(A, oversized).is_err());
+        let mut already_sending = draft();
+        already_sending.submission_pending = true;
+        assert!(store.save(A, already_sending).is_err());
+        store.save(A, draft()).unwrap();
+        fs::write(temp.file(), "invalid-json").unwrap();
+        assert!(store.load(A).is_err());
+        assert!(store
+            .submit(A, draft(), || panic!("must not send a corrupted draft"))
+            .is_err());
+        let other = temp.folder().join("other-file");
+        fs::rename(temp.file(), &other).unwrap();
+        symlink(&other, temp.file()).unwrap();
+        assert!(store.load(A).is_err());
+        fs::remove_file(temp.file()).unwrap();
+        fs::rename(other, temp.file()).unwrap();
+        fs::set_permissions(temp.file(), fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(store.load(A).is_err());
+        fs::set_permissions(temp.folder(), fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(store.load(B).is_err());
+    }
+    #[test]
+    fn stale_empty_save_or_unacknowledged_discard_cannot_clear_pending_submission() {
+        let temp = Temp::new();
+        let store = temp.store();
+        let value = draft();
+        let outcome = store.submit(A, value, || {
+            Ok(SendOutcome::Uncertain {
+                reason: "fixture",
+            })
+        });
+        assert!(outcome.is_ok());
+        let empty = Draft {
+            recipient: String::new(),
+            subject: String::new(),
+            body: String::new(),
+            submission_pending: false,
+        };
+        assert!(store.save(A, empty).is_err());
+        assert!(store.clear(A, false).is_err());
+        assert!(store.load(A).unwrap().unwrap().submission_pending);
+        store.clear(A, true).unwrap();
+        assert!(store.load(A).unwrap().is_none());
+    }
+}

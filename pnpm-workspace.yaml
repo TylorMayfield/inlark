@@ -3,11 +3,7 @@ packages:
   - packages/*
 storeDir: .pnpm-store
 allowBuilds:
-  electron: true
   esbuild: true
   workerd: true
-  electron-winstaller: false
   # The Flatpak portal uses Node sockets; its optional native module is not bundled.
   usocket: false
-minimumReleaseAgeExclude:
-  - electron@44.4.5

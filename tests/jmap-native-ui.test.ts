@@ -3,6 +3,7 @@ import {
   chooseFolder,
   messageGroups,
   nativeGmail,
+  nativeGmailDrafts,
   nativeJmap,
   normalizeGmailPassword,
   parseRecipients,
@@ -73,6 +74,29 @@ describe('native JMAP renderer contract', () => {
       username: 'test@example.test',
       password: 'abcdefghijklmnop',
     })
+  })
+
+  it('scopes the local Gmail draft operations to the selected account', async () => {
+    const draft = {
+      recipient: 'x@example.test',
+      subject: 'Hi',
+      body: 'Draft',
+      submissionPending: false,
+    }
+    const invoke = vi.fn(
+      async <T>(_name: string, _args?: Record<string, unknown>) => undefined as T,
+    )
+    const drafts = nativeGmailDrafts(invoke)
+    await drafts.supported()
+    await drafts.load('gmail-test')
+    await drafts.save('gmail-test', draft)
+    await drafts.clear('gmail-test', true)
+    expect(invoke.mock.calls).toEqual([
+      ['gmail_drafts_supported'],
+      ['gmail_draft_load', { accountId: 'gmail-test' }],
+      ['gmail_draft_save', { accountId: 'gmail-test', draft }],
+      ['gmail_draft_clear', { accountId: 'gmail-test', allowPending: true }],
+    ])
   })
 
   it('requires explicit valid recipients and deduplicates without changing their exact casing', () => {

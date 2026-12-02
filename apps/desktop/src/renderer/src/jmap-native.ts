@@ -84,6 +84,31 @@ export function nativeGmail(invoke: Invoke) {
   )
 }
 
+export type GmailDraft = {
+  recipient: string
+  subject: string
+  body: string
+  submissionPending: boolean
+}
+
+export const blankGmailDraft = (): GmailDraft => ({
+  recipient: '',
+  subject: '',
+  body: '',
+  submissionPending: false,
+})
+
+export function nativeGmailDrafts(invoke: Invoke) {
+  return {
+    supported: () => invoke<boolean>('gmail_drafts_supported'),
+    load: (accountId: string) => invoke<GmailDraft | null>('gmail_draft_load', { accountId }),
+    save: (accountId: string, draft: GmailDraft) =>
+      invoke<void>('gmail_draft_save', { accountId, draft }),
+    clear: (accountId: string, allowPending: boolean) =>
+      invoke<void>('gmail_draft_clear', { accountId, allowPending }),
+  }
+}
+
 export function normalizeGmailPassword(raw: string): string | null {
   const password = raw.replace(/[ \t\r\n]/g, '')
   return /^[a-z0-9]{16}$/i.test(password) ? password : null

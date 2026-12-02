@@ -25,4 +25,7 @@ jobs:
         with:
           run_install: false
       - run: pnpm install --frozen-lockfile
-      - run: pnpm check
+      - run: pnpm format:check
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm --filter @inlark/marketing build

@@ -1,8 +1,7 @@
 # Tauri/Rust migration
 
-inlark has two desktop runtimes during migration. The existing Electron runtime is
-the default daily-use client. The experimental Tauri runtime uses the Rust
-backend directly rather than installing a Node sidecar.
+The desktop app uses Tauri and Rust. React is rendered by the system WebView.
+Neither Electron nor a Node sidecar is required by the installed desktop app.
 
 ## Run the native test workspace
 
@@ -13,9 +12,9 @@ On Debian and Ubuntu the native development libraries include
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm dev:tauri
-# Build a native binary without packaging or publishing:
-pnpm build:tauri
+pnpm dev       # native Tauri window
+pnpm build     # native binary and workspace builds; no installer
+pnpm bundle    # native installer for this platform
 ```
 
 Start with a disposable Gmail account. The Gmail path uses a
@@ -55,23 +54,24 @@ service. Starred shows existing Gmail stars; this build does not create pins.
 Spark's [inbox views](https://sparkmailapp.com/help/manage-your-inbox/customize-your-inbox)
 are design inspiration, not a service dependency.
 
-## What is not part of this build
+## Gmail draft recovery
 
-- Non-Gmail IMAP/SMTP, Microsoft Graph and provider OAuth.
-- Attachments, durable drafts, rich compose, full threading, unified inbox,
-  offline history, send recovery across restart, and OpenPGP.
-- Packaged and signed installers, native account migration, notifications,
-  startup integrations, and default mail handler support.
+On macOS and Linux, Gmail Compose saves one plain-text draft per account on this
+device. **Save & close** waits for the write; reopen Compose after signing in
+with the same address. The local draft is OS-private plaintext, not encrypted
+or synced to Gmail. Windows and JMAP do not persist these drafts yet.
 
-## Gates before changing the default desktop on main
+Before SMTP submission, Rust writes a recovery marker. If the app stops or the
+server does not confirm the outcome, a reopened draft is locked against resend.
+Check Gmail Sent before discarding it or starting a new message. A definite
+rejection unlocks the draft; confirmed submission clears the recovery copy.
 
-| Gate                          | Evidence needed                                                                                                                                                             |
-| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Gmail network path            | Test the actual native window with a disposable Gmail account; verify login, inbox/labels, read/search, SMTP send, and Sent behavior. Keep a separate generic JMAP fixture. |
-| Account and credential safety | No secrets in logs, WebView caches or app data; explicit migration plan; supported secure vaults, or a documented and deliberately chosen session-only model.               |
-| Existing providers            | Decide how to handle Gmail accounts that disallow app passwords, and preserve or clearly gate non-Gmail account support before replacing the default.                       |
-| Data and recovery             | Prove durable drafts, duplicate-send prevention and ambiguous-send recovery across restarts before recommending everyday use.                                               |
-| Distribution                  | Verify native desktop behavior on macOS, Windows and Linux, build package artifacts, and keep a documented rollback path.                                                   |
+## Before relying on this build daily
 
-The Electron runtime remains the reference for these checks. Keep parallel desktop
-entry points until supported operations and limits are explicit and testable.
+- Verify real Gmail sign-in, read/search, send and Sent behavior in the native
+  window using a test account. Offline fixtures are not live verification.
+- OAuth, attachments, full threading, advanced mail actions, unified inbox,
+  OpenPGP, notifications, and migration from the old desktop are not yet available.
+- CI builds test installers. A signed/notarized public release and the old
+  Flatpak/Nix distribution and updater paths are not provided by this branch.
+  The upstream project and old releases are unchanged.

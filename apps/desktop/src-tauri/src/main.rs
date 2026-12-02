@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod gmail_commands;
+mod gmail_drafts;
 mod jmap_commands;
 mod profile;
 
@@ -80,12 +81,18 @@ fn main() {
             gmail_commands::gmail_email_query,
             gmail_commands::gmail_email_get,
             gmail_commands::gmail_identities,
-            gmail_commands::gmail_send
+            gmail_commands::gmail_send,
+            gmail_commands::gmail_drafts_supported,
+            gmail_commands::gmail_draft_load,
+            gmail_commands::gmail_draft_save,
+            gmail_commands::gmail_draft_clear
         ])
         .setup(|app| {
             app.manage(jmap_live::JmapState::default());
             app.manage(inlark_tauri_preview::gmail::GmailState::default());
-            app.manage(PreviewProfile::new(app.path().app_data_dir()?));
+            let profile = app.path().app_data_dir()?;
+            app.manage(gmail_drafts::Store::new(profile.clone()));
+            app.manage(PreviewProfile::new(profile));
             let config = app.config();
             let dev_url = if tauri::is_dev() {
                 config.build.dev_url.clone()

@@ -1,4 +1,5 @@
 //! Run synchronous IMAP and SMTP adapters off the Tauri event/webview thread.
+use crate::gmail_drafts::{Draft, Store};
 use inlark_tauri_preview::gmail::{
     self as mail, Address, Connected, Email, Folders, GmailState, Identity, Page, SendOutcome,
 };
@@ -69,8 +70,61 @@ pub async fn gmail_identities(
     mail::identities(&state, &account_id)
 }
 #[tauri::command]
+pub fn gmail_drafts_supported() -> bool {
+    cfg!(unix)
+}
+
+#[tauri::command]
+pub async fn gmail_draft_load(
+    state: State<'_, GmailState>,
+    drafts: State<'_, Store>,
+    account_id: String,
+) -> Result<Option<Draft>> {
+    let state = state.inner().clone();
+    let drafts = drafts.inner().clone();
+    blocking(move || {
+        mail::require_account(&state, &account_id)?;
+        drafts.load(&account_id)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn gmail_draft_save(
+    state: State<'_, GmailState>,
+    drafts: State<'_, Store>,
+    account_id: String,
+    draft: Draft,
+) -> Result<()> {
+    let state = state.inner().clone();
+    let drafts = drafts.inner().clone();
+    blocking(move || {
+        mail::require_account(&state, &account_id)?;
+        drafts.save(&account_id, draft)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn gmail_draft_clear(
+    state: State<'_, GmailState>,
+    drafts: State<'_, Store>,
+    account_id: String,
+    allow_pending: bool,
+) -> Result<()> {
+    let state = state.inner().clone();
+    let drafts = drafts.inner().clone();
+    blocking(move || {
+        mail::require_account(&state, &account_id)?;
+        drafts.clear(&account_id, allow_pending)
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn gmail_send(
     state: State<'_, GmailState>,
+    drafts: State<'_, Store>,
     account_id: String,
     identity_id: String,
     to: Vec<Address>,
@@ -78,5 +132,33 @@ pub async fn gmail_send(
     text_body: String,
 ) -> Result<SendOutcome> {
     let state = state.inner().clone();
-    blocking(move || mail::send(&state, &account_id, &identity_id, to, subject, text_body)).await
+    let drafts = drafts.inner().clone();
+    blocking(move || {
+        #[cfg(unix)]
+        {
+            mail::require_account(&state, &account_id)?;
+            if to.is_empty() || to.len() > 50 || to.iter().any(|a| a.email.len() > 254) {
+                return Err("Check the recipients, subject and message length.");
+            }
+            let candidate = Draft {
+                recipient: to
+                    .iter()
+                    .map(|a| a.email.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                subject: subject.clone(),
+                body: text_body.clone(),
+                submission_pending: false,
+            };
+            drafts.submit(&account_id, candidate, || {
+                mail::send(&state, &account_id, &identity_id, to, subject, text_body)
+            })
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = drafts;
+            mail::send(&state, &account_id, &identity_id, to, subject, text_body)
+        }
+    })
+    .await
 }

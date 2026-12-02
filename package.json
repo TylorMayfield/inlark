@@ -13,16 +13,12 @@
     "typecheck": "turbo typecheck",
     "test": "vitest run",
     "check": "pnpm format:check && pnpm typecheck && pnpm test && pnpm build",
-    "package:linux": "bash scripts/package-linux.sh",
-    "package:flatpak": "bash scripts/package-flatpak.sh",
-    "test:flatpak": "bash scripts/test-flatpak.sh",
     "test:integration": "vitest run --no-file-parallelism tests/stalwart.integration.test.ts tests/stalwart-imap.integration.test.ts",
     "test:stalwart": "node scripts/stalwart-test.mjs",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "test:deb": "bash scripts/test-deb.sh",
-    "test:packaged-crypto": "pnpm build && node scripts/test-crypto-worker.mjs",
-    "test:crypto-interop": "pnpm build && node scripts/test-crypto-worker.mjs --gnupg"
+    "bundle": "pnpm --filter @inlark/desktop bundle",
+    "test:rust": "cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

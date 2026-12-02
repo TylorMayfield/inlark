@@ -32,13 +32,16 @@ import { invoke } from '@tauri-apps/api/core'
 import { convert } from 'html-to-text'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
+  blankGmailDraft,
   chooseFolder,
   messageGroups,
   nativeGmail,
+  nativeGmailDrafts,
   nativeJmap,
   normalizeGmailPassword,
   parseRecipients,
   sendStatus,
+  type GmailDraft,
   type NativeAddress,
   type NativeBody,
   type NativeConnect,
@@ -61,6 +64,7 @@ import {
 
 const jmap = nativeJmap(invoke)
 const gmail = nativeGmail(invoke)
+const gmailDrafts = nativeGmailDrafts(invoke)
 type Provider = 'gmail' | 'jmap'
 const pageSize = 30
 const smartSections: Record<SmartGroup, [string, IconComponent]> = {
@@ -495,8 +499,8 @@ function Connect({
           </div>
         </form>
         <p className={muted}>
-          This test workspace supports plain-text reading and sending. For attachments, rich
-          compose, or offline drafts, use Electron.
+          Attachments and rich-text compose aren’t supported yet. Gmail draft recovery is local to
+          this device on macOS and Linux.
         </p>
       </div>
     </main>
@@ -510,6 +514,7 @@ function Composer({
   close,
   onSent,
   busyChange,
+  loadedDraft,
 }: {
   client: NativeJmap
   accountId: string
@@ -517,17 +522,83 @@ function Composer({
   close: () => void
   onSent: (text: string) => void
   busyChange: (busy: boolean) => void
+  loadedDraft?: GmailDraft | null
 }) {
   const [identity, setIdentity] = useState(identities[0]?.id || '')
-  const [recipient, setRecipient] = useState('')
-  const [subject, setSubject] = useState('')
-  const [body, setBody] = useState('')
-  const [status, setStatus] = useState('')
+  const [draft, setDraft] = useState<GmailDraft>(() => loadedDraft ?? blankGmailDraft())
+  const local = loadedDraft !== undefined
+  const { recipient, subject, body } = draft
+  const [status, setStatus] = useState(
+    loadedDraft?.submissionPending
+      ? 'The last send may have succeeded. Check Gmail Sent before discarding this draft or sending again.'
+      : '',
+  )
   const [confirm, setConfirm] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [uncertain, setUncertain] = useState(false)
+  const [uncertain, setUncertain] = useState(loadedDraft?.submissionPending ?? false)
+  const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>(
+    loadedDraft ? 'saved' : 'idle',
+  )
+  const queue = useRef<Promise<void>>(Promise.resolve())
+  const sequence = useRef(0)
+  const latest = useRef(draft)
   const sending = useRef(false)
   const recipients = parseRecipients(recipient)
+  const hasDraft = (value: GmailDraft) =>
+    !!(value.recipient || value.subject || value.body || value.submissionPending)
+
+  function autosave(changes: Partial<GmailDraft>) {
+    const value = { ...latest.current, ...changes }
+    latest.current = value
+    setDraft(value)
+    if (!local) return
+    const revision = ++sequence.current
+    setSaveState('saving')
+    queue.current = queue.current.then(async () => {
+      if (revision !== sequence.current) return
+      try {
+        await gmailDrafts.save(accountId, value)
+        if (revision === sequence.current) setSaveState(hasDraft(value) ? 'saved' : 'idle')
+      } catch {
+        if (revision === sequence.current) setSaveState('error')
+      }
+    })
+  }
+
+  async function closeDraft(discard: boolean) {
+    if (sending.current) return
+    if (
+      discard &&
+      hasDraft(latest.current) &&
+      !window.confirm(
+        uncertain
+          ? 'Discard this draft? The message may already have been sent.'
+          : 'Discard this draft?',
+      )
+    )
+      return
+    sending.current = true
+    setBusy(true)
+    busyChange(true)
+    try {
+      await queue.current
+      if (local) {
+        if (discard && hasDraft(latest.current)) await gmailDrafts.clear(accountId, uncertain)
+        else if (!uncertain && !discard) await gmailDrafts.save(accountId, latest.current)
+      }
+      close()
+    } catch {
+      setStatus(
+        discard
+          ? 'Could not discard the draft. It is still open.'
+          : 'Could not save the draft. It is still open.',
+      )
+    } finally {
+      sending.current = false
+      setBusy(false)
+      busyChange(false)
+    }
+  }
   function review(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!recipients || !identity || !body.trim() || uncertain) {
@@ -542,17 +613,44 @@ function Composer({
     sending.current = true
     setBusy(true)
     busyChange(true)
+    let sendStarted = false
     try {
+      await queue.current
+      if (local) {
+        await gmailDrafts.save(accountId, latest.current)
+      }
+      sendStarted = true
       const result = await client.send(accountId, identity, recipients, subject, body)
-      if (result.status === 'submitted') onSent(sendStatus(result))
-      else {
-        setUncertain(result.status === 'uncertain')
-        setStatus(sendStatus(result))
+      if (result.status === 'submitted') {
+        onSent(sendStatus(result))
+      } else {
+        // The Gmail backend unlocks a pending draft only after definitive rejection.
+        // Verify the stored state instead of assuming that recovery succeeded.
+        let canRetry = result.status === 'rejected'
+        if (local && canRetry) {
+          try {
+            const recovery = await gmailDrafts.load(accountId)
+            canRetry = recovery !== null && !recovery.submissionPending
+          } catch {
+            canRetry = false
+          }
+        }
+        setUncertain(!canRetry)
+        setStatus(
+          result.status === 'rejected' && !canRetry
+            ? sendStatus(result) + ' The local draft could not be unlocked.'
+            : sendStatus(result),
+        )
       }
     } catch {
-      // A lost IPC response is ambiguous too. Never offer an automatic retry.
-      setUncertain(true)
-      setStatus('No submission response was received. Check Sent or Outbox before sending again.')
+      if (sendStarted) {
+        // A lost IPC response is ambiguous. Never retry automatically.
+        setUncertain(true)
+        setStatus('No submission response was received. Check Sent before sending again.')
+      } else {
+        setSaveState('error')
+        setStatus('Could not save the recovery draft. The message was not sent.')
+      }
     } finally {
       sending.current = false
       setBusy(false)
@@ -565,19 +663,38 @@ function Composer({
       <header className="flex items-center justify-between gap-3">
         <div>
           <h2 className="font-semibold">New message</h2>
-          <p className={muted}>Plain text · Not saved as a draft</p>
+          <p className={muted} aria-live="polite">
+            {!local
+              ? 'Plain text · Not saved as a draft'
+              : saveState === 'error'
+                ? 'Draft not saved'
+                : saveState === 'saving'
+                  ? 'Saving draft…'
+                  : saveState === 'saved'
+                    ? 'Draft saved on this device'
+                    : 'Plain text · Drafts stay on this device'}
+          </p>
         </div>
-        <button
-          className={button}
-          type="button"
-          disabled={busy}
-          onClick={() => {
-            if (!(recipient || subject || body) || window.confirm('Discard this unsaved message?'))
-              close()
-          }}
-        >
-          Discard
-        </button>
+        <div className="flex flex-wrap justify-end gap-1.5">
+          {local && (
+            <button
+              className={button}
+              type="button"
+              disabled={busy}
+              onClick={() => void closeDraft(false)}
+            >
+              {uncertain ? 'Close' : 'Save & close'}
+            </button>
+          )}
+          <button
+            className={button}
+            type="button"
+            disabled={busy}
+            onClick={() => void closeDraft(true)}
+          >
+            Discard
+          </button>
+        </div>
       </header>
       <form className="grid gap-3" onSubmit={review}>
         <fieldset className="grid gap-3" disabled={confirm || busy || uncertain}>
@@ -602,7 +719,7 @@ function Composer({
             <input
               className={input}
               value={recipient}
-              onChange={(e) => setRecipient(e.target.value)}
+              onChange={(e) => autosave({ recipient: e.target.value })}
               placeholder="Comma-separated email addresses"
               maxLength={10000}
               required
@@ -613,7 +730,7 @@ function Composer({
             <input
               className={input}
               value={subject}
-              onChange={(e) => setSubject(e.target.value)}
+              onChange={(e) => autosave({ subject: e.target.value })}
               maxLength={500}
             />
           </label>
@@ -622,7 +739,7 @@ function Composer({
             <textarea
               className={input + ' min-h-40 resize-y'}
               value={body}
-              onChange={(e) => setBody(e.target.value)}
+              onChange={(e) => autosave({ body: e.target.value })}
               maxLength={100000}
               required
             />
@@ -694,6 +811,7 @@ function Mail({
   const [selected, setSelected] = useState('')
   const [refresh, setRefresh] = useState(0)
   const [compose, setCompose] = useState(false)
+  const [composeEpoch, setComposeEpoch] = useState(0)
   const [sendBusy, setSendBusy] = useState(false)
   const [notice, setNotice] = useState('')
   const [disconnecting, setDisconnecting] = useState(false)
@@ -717,6 +835,16 @@ function Mail({
     account?.isReadOnly === false && compose ? accountId : '',
     () => client.identities(accountId),
   )
+  const draftSupport = useRemote<boolean>(
+    provider === 'gmail' ? accountId : '',
+    gmailDrafts.supported,
+  )
+  const draftResult = useRemote<GmailDraft | null>(
+    draftSupport.value === true && compose ? JSON.stringify([accountId, composeEpoch]) : '',
+    () => gmailDrafts.load(accountId),
+  )
+  const draftReady =
+    provider !== 'gmail' || draftSupport.value === false || draftResult.value !== undefined
   const activeFolder = folders.find((f) => f.id === folderId)
   const title = activeFolder?.name ?? 'Mailbox'
   const canUseSmart = provider === 'gmail' && activeFolder?.role === 'inbox' && !search
@@ -764,6 +892,7 @@ function Mail({
       if (event.shiftKey && event.key.toLowerCase() === 'n' && canCompose) {
         event.preventDefault()
         setNotice('')
+        setComposeEpoch((epoch) => epoch + 1)
         setCompose(true)
       }
     }
@@ -783,12 +912,7 @@ function Mail({
     applySearch('')
   }
   async function disconnect() {
-    if (
-      disconnecting ||
-      sendBusy ||
-      (compose && !window.confirm('Disconnect and discard your unsaved message?'))
-    )
-      return
+    if (disconnecting || sendBusy || compose) return
     setDisconnecting(true)
     try {
       await client.disconnect()
@@ -821,6 +945,7 @@ function Mail({
               title="Compose · Ctrl/⌘ + Shift + N"
               onClick={() => {
                 setNotice('')
+                setComposeEpoch((epoch) => epoch + 1)
                 setCompose(true)
               }}
               disabled={!canCompose}
@@ -904,7 +1029,7 @@ function Mail({
               className="inline-flex items-center gap-1.5 rounded-md px-2 py-1.5 text-xs text-muted hover:bg-hover focus-visible:outline-2"
               type="button"
               onClick={() => void disconnect()}
-              disabled={sendBusy || disconnecting}
+              disabled={sendBusy || disconnecting || compose}
             >
               <MailMinus size={14} aria-hidden /> {disconnecting ? 'Disconnecting…' : 'Disconnect'}
             </button>
@@ -1100,11 +1225,12 @@ function Mail({
             )}
           </section>
           {compose ? (
-            identities.value ? (
+            identities.value && draftReady ? (
               <Composer
                 client={client}
                 accountId={accountId}
                 identities={identities.value}
+                loadedDraft={provider === 'gmail' ? draftResult.value : undefined}
                 close={() => setCompose(false)}
                 busyChange={setSendBusy}
                 onSent={(text) => {
@@ -1116,9 +1242,11 @@ function Mail({
             ) : (
               <section className="p-5">
                 <p className={muted}>
-                  {identities.error
-                    ? 'No sending identities could be loaded.'
-                    : 'Loading identities…'}
+                  {draftSupport.error || draftResult.error
+                    ? 'Could not load your local draft. Close and reopen Compose to retry.'
+                    : identities.error
+                      ? 'No sending identities could be loaded.'
+                      : 'Opening composer…'}
                 </p>
                 <button className={button + ' mt-3'} onClick={() => setCompose(false)}>
                   Close compose

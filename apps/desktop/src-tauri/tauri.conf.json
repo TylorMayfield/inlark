@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "inlark Tauri Preview",
+  "productName": "inlark",
   "version": "0.3.0",
   "identifier": "com.inlark.tauripreview",
   "build": {
@@ -15,7 +15,7 @@
       {
         "label": "main",
         "create": false,
-        "title": "inlark · Rust desktop",
+        "title": "inlark",
         "width": 1320,
         "height": 880,
         "minWidth": 760,
@@ -29,7 +29,14 @@
     }
   },
   "bundle": {
-    "active": false,
-    "icon": ["../resources/icon.png"]
+    "active": true,
+    "targets": ["deb", "dmg", "nsis"],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ]
   }
 }
