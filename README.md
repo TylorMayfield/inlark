@@ -48,6 +48,10 @@ directly.
 - Create Projects for a connected Gmail account and link conversations from
   the reader. A project stores local links, not email bodies. Unlinking or
   deleting a project does not change Gmail.
+- Enable the optional Codex command bar in the native Settings. It can show
+  local CLI version and sign-in status, and invoke the CLI's built-in updater
+  when supported on macOS or Linux. The command bar sends only explicitly typed text, never
+  email or project context.
 - Connect to a generic JMAP server using its exact HTTPS session URL.
 
 This is a work-in-progress fork, not a feature-equivalent release. No signed

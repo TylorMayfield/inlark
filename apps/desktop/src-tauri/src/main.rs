@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod codex_commands;
+mod codex_hook;
 mod contacts;
 mod contacts_commands;
 mod subscription_commands;
@@ -89,6 +91,11 @@ fn main() {
             preview_runtime_info,
             preview_set_theme,
             open_mail_link,
+            codex_commands::codex_enabled,
+            codex_commands::codex_set_enabled,
+            codex_commands::codex_status,
+            codex_commands::codex_update,
+            codex_commands::codex_run,
             contacts_commands::contacts_list,
             contacts_commands::contacts_save,
             contacts_commands::contacts_export,
@@ -142,6 +149,9 @@ fn main() {
             app.manage(jmap_live::JmapState::default());
             app.manage(inlark_tauri_preview::gmail::GmailState::default());
             let profile = app.path().app_data_dir()?;
+            app.manage(std::sync::Arc::new(codex_hook::CodexHook::new(
+                profile.clone(),
+            )));
             app.manage(gmail_drafts::Store::new(profile.clone()));
             app.manage(gmail_schedule::Store::new(profile.clone()));
             app.manage(gmail_followups::Store::new(profile.clone()));

@@ -14,6 +14,7 @@ import { TooltipProvider } from '@inlark/ui'
 import { queryClient, restoreCache } from './cache'
 import { App } from './App'
 import { isTauriPreview } from './api'
+import { CodexControls } from './CodexControls'
 import { ShortcutsProvider } from './ShortcutsProvider'
 import '@inlark/ui/styles.css'
 import './styles.css'
@@ -107,7 +108,9 @@ function DesktopRoot() {
     return (
       <ErrorBoundary liveRust>
         <React.Suspense fallback={<p className="p-5 text-sm text-muted">Opening Rust mail…</p>}>
-          <JmapWorkspace back={() => setLive(false)} />
+          <CodexControls>
+            <JmapWorkspace back={() => setLive(false)} />
+          </CodexControls>
         </React.Suspense>
       </ErrorBoundary>
     )
