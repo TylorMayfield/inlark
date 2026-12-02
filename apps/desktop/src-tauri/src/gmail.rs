@@ -23,10 +23,16 @@ use std::{
     time::Duration,
 };
 
+#[path = "gmail_threads.rs"]
+mod threads;
+pub use threads::{conversation, Conversation};
 mod gmail_actions;
 pub use gmail_actions::{archive, set_read};
 mod unsubscribe;
-pub use unsubscribe::{checked_target as unsubscribe_target, resolve_public as unsubscribe_resolve, submit as unsubscribe_submit};
+pub use unsubscribe::{
+    checked_target as unsubscribe_target, resolve_public as unsubscribe_resolve,
+    submit as unsubscribe_submit,
+};
 
 const USER_IDENTITY: &str = "gmail";
 const IMAP_HOST: &str = "imap.gmail.com";
@@ -88,6 +94,10 @@ enum SmartCategory {
 pub struct Email {
     id: String,
     thread_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    thread_size: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sent: Option<bool>,
     subject: String,
     from: Vec<Address>,
     to: Vec<Address>,
@@ -311,13 +321,26 @@ fn email_location(id: &str) -> Result<(&str, String, u32, u32)> {
     }
     Ok((folder, folder_name(folder)?, validity, uid))
 }
-fn folder_role(name: &str, attributes: &[imap::types::NameAttribute<'_>]) -> Option<&'static str> {
+fn folder_role(
+    name: &str,
+    attributes: &[imap_proto::types::NameAttribute<'_>],
+) -> Option<&'static str> {
     if name.eq_ignore_ascii_case("INBOX") {
         return Some("inbox");
     }
     // Gmail advertises RFC 6154 special-use flags, even for localized display names.
+    use imap_proto::types::NameAttribute;
     for attribute in attributes {
-        if let imap::types::NameAttribute::Custom(flag) = attribute {
+        match attribute {
+            NameAttribute::All => return Some("archive"),
+            NameAttribute::Sent => return Some("sent"),
+            NameAttribute::Drafts => return Some("drafts"),
+            NameAttribute::Trash => return Some("trash"),
+            NameAttribute::Junk => return Some("junk"),
+            NameAttribute::Flagged => return Some("flagged"),
+            _ => {}
+        }
+        if let imap_proto::types::NameAttribute::Extension(flag) = attribute {
             for (wire, role) in [
                 ("\\Sent", "sent"),
                 ("\\Drafts", "drafts"),
@@ -352,7 +375,7 @@ fn list_folders<T: std::io::Read + std::io::Write>(imap: &mut imap::Session<T>) 
         .iter()
         .filter(|n| {
             !n.attributes()
-                .contains(&imap::types::NameAttribute::NoSelect)
+                .contains(&imap_proto::types::NameAttribute::NoSelect)
         })
         .filter(|n| n.name().len() <= 256 && !n.name().chars().any(char::is_control))
         .map(|n| {
@@ -381,30 +404,13 @@ fn list_folders<T: std::io::Read + std::io::Write>(imap: &mut imap::Session<T>) 
             .and_then(|separator| raw.rsplit_once(separator))
             .filter(|(prefix, _)| known.contains(*prefix))
             .map(|(prefix, _)| folder_id(prefix));
-        let wanted_counts = role == Some("inbox");
-        let mut total_emails = 0;
-        let mut unread_emails = 0;
-        if wanted_counts && imap.status(&raw, "(MESSAGES UNSEEN)").is_ok() {
-            // imap 2.x delivers STATUS attributes on its unsolicited-response queue.
-            for response in imap.unsolicited_responses.try_iter() {
-                if let imap::types::UnsolicitedResponse::Status {
-                    mailbox,
-                    attributes,
-                } = response
-                {
-                    if !mailbox.eq_ignore_ascii_case(&raw) {
-                        continue;
-                    }
-                    for attribute in attributes {
-                        match attribute {
-                            imap::types::StatusAttribute::Messages(count) => total_emails = count,
-                            imap::types::StatusAttribute::Unseen(count) => unread_emails = count,
-                            _ => {}
-                        }
-                    }
-                }
-            }
-        }
+        let (total_emails, unread_emails) = if role == Some("inbox") {
+            imap.status(&raw, "(MESSAGES UNSEEN)")
+                .map(|status| (status.exists, status.unseen.unwrap_or(0)))
+                .unwrap_or_default()
+        } else {
+            (0, 0)
+        };
         let name = raw
             .rsplit('/')
             .next()
@@ -570,6 +576,8 @@ fn summary(fetch: &imap::types::Fetch, folder: &str, validity: u32) -> Result<Em
     Ok(Email {
         id: id.clone(),
         thread_id: id,
+        thread_size: None,
+        sent: None,
         subject: get("Subject")
             .unwrap_or_default()
             .chars()
@@ -614,7 +622,14 @@ pub fn email_query(
     let search = query_text(search)?;
     let creds = session(state, account)?;
     let mut imap = imap_session(&creds)?;
-    let page = read_page(&mut imap, &folder_name, folder, position, limit, &search)?;
+    let page = if folder_name.eq_ignore_ascii_case("INBOX") {
+        match threads::inbox_page(&mut imap, &folder_name, folder, position, limit, &search)? {
+            Some(page) => page,
+            None => read_page(&mut imap, &folder_name, folder, position, limit, &search)?,
+        }
+    } else {
+        read_page(&mut imap, &folder_name, folder, position, limit, &search)?
+    };
     let _ = imap.logout();
     Ok(page)
 }

@@ -1,0 +1,475 @@
+//! Gmail assigns the only conversation identity used here. Subjects and other
+//! sender-controlled headers never group two messages.
+use super::*;
+use imap_proto::{
+    parser::parse_response,
+    types::{AttributeValue, Response},
+};
+use std::{
+    collections::BTreeMap,
+    io::{Read, Write},
+};
+
+const MAX_INBOX_SCAN: u32 = 20_000;
+const MAX_HISTORY: usize = 100;
+
+#[derive(Clone, Copy, Default)]
+struct Meta {
+    seq: u32,
+    uid: u32,
+    thread: u64,
+    message: u64,
+    unread: bool,
+    starred: bool,
+    draft: bool,
+}
+
+fn metadata<T: Read + Write>(imap: &mut imap::Session<T>, command: &str) -> Result<Vec<Meta>> {
+    let response = imap
+        .run_command_and_read_response(command)
+        .map_err(|_| "Gmail could not read conversation identifiers.")?;
+    let mut input = response.as_slice();
+    let mut entries = BTreeMap::new();
+    while !input.is_empty() {
+        let (remaining, row) = parse_response(input)
+            .map_err(|_| "Gmail returned invalid conversation identifiers.")?;
+        input = remaining;
+        if let Response::Fetch(seq, attrs) = row {
+            let mut meta = Meta {
+                seq,
+                ..Meta::default()
+            };
+            for a in attrs {
+                match a {
+                    AttributeValue::Uid(uid) => meta.uid = uid,
+                    AttributeValue::GmailThrId(id) => meta.thread = id,
+                    AttributeValue::GmailMsgId(id) => meta.message = id,
+                    AttributeValue::Flags(flags) => {
+                        meta.unread = !flags.iter().any(|f| f.eq_ignore_ascii_case("\\Seen"));
+                        meta.starred = flags.iter().any(|f| f.eq_ignore_ascii_case("\\Flagged"));
+                        meta.draft = flags.iter().any(|f| f.eq_ignore_ascii_case("\\Draft"));
+                    }
+                    _ => {}
+                }
+            }
+            if meta.seq > 0 && meta.uid > 0 && meta.thread > 0 && meta.message > 0 {
+                if entries.insert(meta.uid, meta).is_some() {
+                    return Err("Gmail returned duplicate conversation metadata.");
+                }
+            }
+        }
+    }
+    Ok(entries.into_values().collect())
+}
+
+fn thread_key(thread: u64) -> String {
+    format!("gmail-thread:{thread}")
+}
+
+#[derive(Clone, Copy)]
+struct Group {
+    latest: Meta,
+    size: usize,
+    unread: bool,
+    starred: bool,
+}
+
+fn group_inbox(mut rows: Vec<Meta>) -> Vec<Group> {
+    rows.sort_unstable_by_key(|row| std::cmp::Reverse(row.seq));
+    let mut groups: Vec<Group> = Vec::new();
+    let mut by_thread = HashMap::new();
+    for row in rows.into_iter().filter(|row| !row.draft) {
+        let index = *by_thread.entry(row.thread).or_insert_with(|| {
+            groups.push(Group {
+                latest: row,
+                size: 0,
+                unread: false,
+                starred: false,
+            });
+            groups.len() - 1
+        });
+        let group = &mut groups[index];
+        group.size += 1;
+        group.unread |= row.unread;
+        group.starred |= row.starred;
+    }
+    groups
+}
+
+fn get_summaries<T: Read + Write>(
+    imap: &mut imap::Session<T>,
+    folder: &str,
+    epoch: u32,
+    wanted: &[u32],
+    query: &str,
+) -> Result<HashMap<u32, Email>> {
+    if wanted.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let uids = wanted
+        .iter()
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    let requested = wanted.iter().copied().collect::<HashSet<_>>();
+    let fetched = imap
+        .uid_fetch(uids, query)
+        .map_err(|_| "Gmail could not load conversation headers.")?;
+    let mut out = HashMap::new();
+    for fetch in fetched.iter() {
+        if let Some(uid) = fetch.uid.filter(|uid| requested.contains(uid)) {
+            // Gmail may send unsolicited flag-only FETCH responses.
+            if fetch.header().is_none() && fetch.internal_date().is_none() {
+                continue;
+            }
+            let mut email = summary(fetch, folder, epoch)?;
+            email.sent = fetch
+                .gmail_labels()
+                .map(|mut labels| labels.any(|label| label.eq_ignore_ascii_case("\\Sent")));
+            out.insert(uid, email);
+        }
+    }
+    Ok(out)
+}
+
+pub(super) fn inbox_page<T: Read + Write>(
+    imap: &mut imap::Session<T>,
+    name: &str,
+    folder: &str,
+    position: u64,
+    limit: u32,
+    search: &str,
+) -> Result<Option<Page>> {
+    let mailbox = imap
+        .examine(name)
+        .map_err(|_| "Gmail could not open Inbox.")?;
+    let epoch = mailbox_epoch(&mailbox)?;
+    if mailbox.exists == 0 {
+        return Ok(Some(Page {
+            position,
+            total: Some(0),
+            emails: vec![],
+        }));
+    }
+    // Fail open to the standard message list on very large mailboxes or if
+    // the server cannot supply complete metadata. Never hide an inbox row.
+    if mailbox.exists > MAX_INBOX_SCAN || !has_extension(imap) {
+        return Ok(None);
+    }
+    let fields = "(UID FLAGS X-GM-THRID X-GM-MSGID)";
+    let mut matched = None;
+    let command = if search == "ALL" {
+        // Fixed upper bound; do not let a changing mailbox extend the scan.
+        format!("FETCH 1:{} {fields}", mailbox.exists)
+    } else {
+        let ids = imap
+            .uid_search(search)
+            .map_err(|_| "Gmail could not search Inbox.")?;
+        if ids.is_empty() {
+            return Ok(Some(Page {
+                position,
+                total: Some(0),
+                emails: vec![],
+            }));
+        }
+        if ids.len() > MAX_INBOX_SCAN as usize {
+            return Ok(None);
+        }
+        let mut ids_sorted: Vec<_> = ids.iter().copied().collect();
+        ids_sorted.sort_unstable();
+        let sequence_set = ids_sorted
+            .iter()
+            .map(u32::to_string)
+            .collect::<Vec<_>>()
+            .join(",");
+        matched = Some(ids);
+        format!("UID FETCH {sequence_set} {fields}")
+    };
+    let Ok(mut rows) = metadata(imap, &command) else {
+        return Ok(None);
+    };
+    if let Some(ids) = matched {
+        rows.retain(|row| ids.contains(&row.uid));
+        if rows.len() != ids.len() {
+            return Ok(None);
+        }
+    } else {
+        rows.retain(|row| row.seq <= mailbox.exists);
+        let unique = rows.iter().map(|row| row.seq).collect::<HashSet<_>>();
+        if unique.len() != mailbox.exists as usize || unique.len() != rows.len() {
+            return Ok(None);
+        }
+    }
+    let all = group_inbox(rows);
+    let total = all.len() as u64;
+    let page = all
+        .into_iter()
+        .skip(position as usize)
+        .take(limit as usize)
+        .collect::<Vec<_>>();
+    let ids = page
+        .iter()
+        .map(|group| group.latest.uid)
+        .collect::<Vec<_>>();
+    let mut summaries = get_summaries(imap, folder, epoch, &ids, HEADERS)?;
+    let important = gmail_important(imap, ids);
+    let emails = page
+        .into_iter()
+        .filter_map(|group| {
+            let mut email = summaries.remove(&group.latest.uid)?;
+            email.thread_id = thread_key(group.latest.thread);
+            email.thread_size = Some(group.size);
+            email.keywords["$seen"] = json!(!group.unread);
+            email.keywords["$flagged"] = json!(group.starred);
+            email.is_important |= important.contains(&group.latest.uid);
+            Some(email)
+        })
+        .collect();
+    Ok(Some(Page {
+        position,
+        total: Some(total),
+        emails,
+    }))
+}
+
+fn has_extension<T: Read + Write>(imap: &mut imap::Session<T>) -> bool {
+    imap.capabilities()
+        .is_ok_and(|cap| cap.has_str("X-GM-EXT-1"))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Conversation {
+    messages: Vec<Email>,
+    truncated: bool,
+}
+
+pub fn conversation(state: &GmailState, account: &str, id: &str) -> Result<Conversation> {
+    let creds = session(state, account)?;
+    let mut imap = imap_session(&creds)?;
+    let result = read_conversation(&mut imap, id);
+    let _ = imap.logout();
+    result
+}
+
+fn read_conversation<T: Read + Write>(
+    imap: &mut imap::Session<T>,
+    id: &str,
+) -> Result<Conversation> {
+    let (_, name, epoch, uid) = email_location(id)?;
+    if !has_extension(imap) {
+        return Err("Gmail conversation history is unavailable for this connection.");
+    }
+    let selected = imap
+        .examine(&name)
+        .map_err(|_| "Gmail could not open that folder.")?;
+    if mailbox_epoch(&selected)? != epoch {
+        return Err("The Gmail folder changed; reload to open this conversation.");
+    }
+    let anchor = metadata(
+        imap,
+        &format!("UID FETCH {uid} (UID FLAGS X-GM-THRID X-GM-MSGID)"),
+    )?
+    .into_iter()
+    .find(|entry| entry.uid == uid)
+    .ok_or("Gmail did not identify the selected conversation.")?;
+    let names = imap
+        .list(None, Some("*"))
+        .map_err(|_| "Gmail could not locate All Mail.")?;
+    let mut all = names.iter().filter(|n| {
+        !n.attributes()
+            .contains(&imap_proto::types::NameAttribute::NoSelect)
+            && folder_role(n.name(), n.attributes()) == Some("archive")
+    });
+    let archive = all
+        .next()
+        .filter(|_| all.next().is_none())
+        .map(|n| n.name().to_owned())
+        .ok_or("Gmail All Mail is not available over IMAP.")?;
+    let folder = folder_id(&archive);
+    // Use the same validation as the routed message ID before passing it to IMAP.
+    folder_name(&folder)?;
+    let mailbox = imap
+        .examine(&archive)
+        .map_err(|_| "Gmail could not open All Mail.")?;
+    let epoch = mailbox_epoch(&mailbox)?;
+    let found = imap
+        .uid_search(format!("X-GM-THRID {} UNDRAFT", anchor.thread))
+        .map_err(|_| "Gmail could not load this conversation.")?;
+    let mut ids = found.into_iter().filter(|id| *id > 0).collect::<Vec<_>>();
+    ids.sort_unstable_by(|a, b| b.cmp(a));
+    let truncated = ids.len() > MAX_HISTORY;
+    ids.truncate(MAX_HISTORY);
+    let sequence = ids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
+    let expected = ids.iter().copied().collect::<HashSet<_>>();
+    let verified = if ids.is_empty() {
+        Vec::new()
+    } else {
+        metadata(
+            imap,
+            &format!("UID FETCH {sequence} (UID FLAGS X-GM-THRID X-GM-MSGID)"),
+        )?
+    };
+    // Keep the caller's original folder handle for the active row, so message
+    // actions stay message-specific. Identify its cross-folder copy by X-GM-MSGID.
+    let mut unique = HashSet::new();
+    let mut wanted = Vec::new();
+    let mut anchor_copy = None;
+    for row in verified {
+        if row.thread != anchor.thread
+            || row.draft
+            || !expected.contains(&row.uid)
+            || !unique.insert(row.message)
+        {
+            continue;
+        }
+        if row.message == anchor.message {
+            anchor_copy = Some(row.uid);
+        }
+        wanted.push(row.uid);
+    }
+    let mut summaries = get_summaries(
+        imap,
+        &folder,
+        epoch,
+        &wanted,
+        "(UID FLAGS INTERNALDATE BODY.PEEK[HEADER]<0.32768> RFC822.SIZE X-GM-LABELS)",
+    )?;
+    let messages = wanted
+        .into_iter()
+        .filter_map(|uid| {
+            let mut message = summaries.remove(&uid)?;
+            if Some(uid) == anchor_copy {
+                message.id = id.to_owned();
+            }
+            message.thread_id = thread_key(anchor.thread);
+            Some(message)
+        })
+        .collect::<Vec<_>>();
+    // UID assignment is Gmail's stable ordering within All Mail. The UI
+    // additionally sorts by absolute time (not the sender's Date header).
+    Ok(Conversation {
+        messages,
+        truncated,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    struct Wire(Cursor<Vec<u8>>, Arc<Mutex<Vec<u8>>>);
+    impl Read for Wire {
+        fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
+            self.0.read(bytes)
+        }
+    }
+    impl Write for Wire {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.1.lock().unwrap().write(bytes)
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn wire(script: String) -> (imap::Session<Wire>, Arc<Mutex<Vec<u8>>>) {
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let mut client = imap::Client::new(Wire(
+            Cursor::new(format!("* OK fixture\r\na1 OK login\r\n{script}").into_bytes()),
+            log.clone(),
+        ));
+        client.read_greeting().unwrap();
+        (
+            client.login("test@example.test", "fixture").ok().unwrap(),
+            log,
+        )
+    }
+    fn header(seq: u32, uid: u32, sender: &str, labels: &str) -> String {
+        // All fixtures deliberately share the same subject.
+        let header = format!(
+            "Subject: Same subject\r\nFrom: {sender}@example.test\r\nTo: test@example.test\r\n\r\n"
+        );
+        format!("* {seq} FETCH (UID {uid} FLAGS (\\Seen) INTERNALDATE \"02-Dec-2026 12:23:00 +0000\" BODY[HEADER]<0> {{{}}}\r\n{header} RFC822.SIZE 150{labels})\r\n",header.len())
+    }
+    const CAPABILITY: &str = "* CAPABILITY IMAP4rev1 X-GM-EXT-1\r\n";
+
+    #[test]
+    fn wire_groups_inbox_before_pagination_and_aggregates_unread() {
+        let (mut client, log) = wire(format!(
+            "* 4 EXISTS\r\n* OK [UIDVALIDITY 42] fixture\r\na2 OK examine\r\n{CAPABILITY}a3 OK capabilities\r\n\
+            * 4 FETCH (X-GM-THRID 18446744073709551614 UID 504 X-GM-MSGID 6004 FLAGS (\\Seen))\r\n\
+            * 1 FETCH (UID 501 FLAGS (\\Flagged) X-GM-THRID 18446744073709551614 X-GM-MSGID 6001)\r\n\
+            * 3 FETCH (UID 503 FLAGS () X-GM-THRID 80 X-GM-MSGID 6003)\r\n\
+            * 2 FETCH (UID 502 FLAGS (\\Seen) X-GM-THRID 80 X-GM-MSGID 6002)\r\n\
+            a4 OK metadata\r\n{}a5 OK headers\r\n* SEARCH 504\r\na6 OK importance\r\n",
+            header(4,504,"newest","")
+        ));
+        let page = inbox_page(&mut client, "INBOX", &folder_id("INBOX"), 0, 1, "ALL")
+            .unwrap()
+            .unwrap();
+        assert_eq!(page.total, Some(2));
+        assert_eq!(page.emails.len(), 1);
+        let row = &page.emails[0];
+        assert_eq!(row.thread_id, "gmail-thread:18446744073709551614");
+        assert_eq!(row.thread_size, Some(2));
+        assert_eq!(row.keywords["$seen"], false);
+        assert_eq!(row.keywords["$flagged"], true);
+        assert_eq!(row.from[0].email, "newest@example.test");
+        let commands = String::from_utf8(log.lock().unwrap().clone()).unwrap();
+        assert!(commands.contains("FETCH 1:4 (UID FLAGS X-GM-THRID X-GM-MSGID)"));
+        assert!(commands.contains("UID FETCH 504 (UID FLAGS INTERNALDATE BODY.PEEK[HEADER]"));
+        assert!(!commands.contains("UID FETCH 501"));
+        assert!(!commands.contains(" STORE "));
+    }
+
+    #[test]
+    fn wire_loads_received_and_sent_from_localized_all_mail_without_bodies() {
+        let (mut client, log) = wire(format!(
+            "{CAPABILITY}a2 OK capabilities\r\n* 1 EXISTS\r\n* OK [UIDVALIDITY 42] fixture\r\na3 OK examine\r\n\
+            * 1 FETCH (UID 504 FLAGS () X-GM-THRID 700 X-GM-MSGID 6004)\r\na4 OK anchor\r\n\
+            * LIST (\\HasNoChildren \\All) \"/\" \"[Gmail]/Tous les messages\"\r\na5 OK list\r\n\
+            * 4 EXISTS\r\n* OK [UIDVALIDITY 99] fixture\r\na6 OK examine\r\n\
+            * SEARCH 801 802 803 804\r\na7 OK search\r\n\
+            * 1 FETCH (UID 801 FLAGS () X-GM-THRID 700 X-GM-MSGID 6004)\r\n\
+            * 2 FETCH (UID 802 FLAGS (\\Seen) X-GM-THRID 700 X-GM-MSGID 6005)\r\n\
+            * 3 FETCH (UID 803 FLAGS () X-GM-THRID 701 X-GM-MSGID 6006)\r\n\
+            * 4 FETCH (UID 804 FLAGS (\\Draft) X-GM-THRID 700 X-GM-MSGID 6007)\r\na8 OK verified\r\n\
+            {}{}a9 OK headers\r\n",
+            header(1,801,"friend",r" X-GM-LABELS (\Inbox)"),
+            header(2,802,"me",r" X-GM-LABELS (\Sent)")
+        ));
+        let anchor = email_id(&folder_id("INBOX"), 42, 504);
+        let thread = read_conversation(&mut client, &anchor).unwrap();
+        assert!(!thread.truncated);
+        assert_eq!(thread.messages.len(), 2);
+        assert_eq!(thread.messages[0].id, anchor);
+        assert_eq!(thread.messages[0].sent, Some(false));
+        assert_eq!(thread.messages[1].sent, Some(true));
+        assert_eq!(thread.messages[1].thread_id, "gmail-thread:700");
+        assert!(thread
+            .messages
+            .iter()
+            .all(|m| m.text_body.is_none() && m.html_body.is_none()));
+        let commands = String::from_utf8(log.lock().unwrap().clone()).unwrap();
+        assert!(commands.contains("UID SEARCH X-GM-THRID 700 UNDRAFT"));
+        assert!(commands.contains("UID FETCH 801,802 (UID FLAGS INTERNALDATE"));
+        assert!(!commands.contains("BODYSTRUCTURE"));
+        assert!(!commands.contains(" STORE "));
+    }
+
+    #[test]
+    fn stale_folder_or_missing_gmail_extension_fails_without_searching_all_mail() {
+        let (mut client,log) = wire(format!("{CAPABILITY}a2 OK capabilities\r\n* 1 EXISTS\r\n* OK [UIDVALIDITY 43] changed\r\na3 OK examine\r\n"));
+        assert!(read_conversation(&mut client, &email_id(&folder_id("INBOX"), 42, 504)).is_err());
+        assert!(!String::from_utf8(log.lock().unwrap().clone())
+            .unwrap()
+            .contains("UID FETCH"));
+        let (mut client, log) = wire("* CAPABILITY IMAP4rev1\r\na2 OK capabilities\r\n".into());
+        assert!(read_conversation(&mut client, &email_id(&folder_id("INBOX"), 42, 504)).is_err());
+        assert!(!String::from_utf8(log.lock().unwrap().clone())
+            .unwrap()
+            .contains("EXAMINE"));
+    }
+}

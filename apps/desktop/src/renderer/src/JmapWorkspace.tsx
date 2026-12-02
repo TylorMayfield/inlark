@@ -57,6 +57,7 @@ import {
   type NativeAttachment,
   type NativeAttachmentBytes,
   type NativeBody,
+  type NativeConversation,
   type NativeConnect,
   type NativeFolder,
   type NativeIdentity,
@@ -97,6 +98,7 @@ import {
 
 import { FollowUpEditor, FollowUpList } from './FollowUpControls'
 import { dueFollowUps, followUpMessageFilter } from './follow-up'
+import { conversationTimeline } from './gmail-conversation'
 
 const jmap = nativeJmap(invoke)
 const gmail = nativeGmail(invoke)
@@ -267,6 +269,14 @@ function MessageRow({
           >
             {item.subject || '(No subject)'}
           </span>
+          {(item.threadSize ?? 0) > 1 && (
+            <span
+              className="shrink-0 rounded bg-raised px-1.5 text-[10px] tabular-nums text-muted"
+              aria-label={`${item.threadSize} inbox messages in this conversation`}
+            >
+              {item.threadSize}
+            </span>
+          )}
           {item.preview && <span className="min-w-0 truncate text-muted">{item.preview}</span>}
         </span>
         <span className="flex shrink-0 items-center justify-end gap-2 text-[10px] tabular-nums text-muted">
@@ -1429,6 +1439,91 @@ function UnsubscribeButton({
   )
 }
 
+function ConversationMessage({
+  item,
+  accountId,
+  refresh,
+  newest,
+  onRespond,
+}: {
+  item: NativeMessage
+  accountId: string
+  refresh: number
+  newest: boolean
+  onRespond?: (mode: ResponseMode, body: NativeBody) => void
+}) {
+  const [open, setOpen] = useState(newest)
+  const body = useRemote<NativeBody>(
+    open ? JSON.stringify([accountId, item.id, refresh]) : '',
+    () => gmail.message(accountId, item.id),
+  )
+  return (
+    <details
+      className="min-w-0 rounded-lg border border-border-strong/70 bg-raised/20"
+      open={open}
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
+      <summary className="cursor-pointer rounded px-3 py-2 text-xs text-foreground focus-visible:outline-2">
+        <span className="break-words font-medium">{addresses(item.from)}</span>
+        {item.sent && (
+          <span className="ml-2 rounded bg-raised px-1.5 py-0.5 text-[10px] text-muted">Sent</span>
+        )}
+        <span className="ml-2 text-[11px] text-muted">{when(item.receivedAt)}</span>
+      </summary>
+      {open && (
+        <div className="grid gap-3 border-t border-border px-3 py-3">
+          {item.to?.length ? (
+            <p className="break-words text-xs text-muted">To: {addresses(item.to)}</p>
+          ) : null}
+          {body.value ? (
+            <>
+              {onRespond && (
+                <div className="flex flex-wrap gap-1" aria-label="Message actions">
+                  {!item.sent && (
+                    <button
+                      type="button"
+                      className={button + ' inline-flex items-center gap-1 text-xs'}
+                      onClick={() => body.value && onRespond('reply', body.value)}
+                    >
+                      <Reply size={14} aria-hidden /> Reply
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className={button + ' inline-flex items-center gap-1 text-xs'}
+                    onClick={() => body.value && onRespond('forward', body.value)}
+                  >
+                    <Forward size={14} aria-hidden /> Forward
+                  </button>
+                </div>
+              )}
+              <div className="whitespace-pre-wrap break-words text-sm leading-relaxed">
+                {messageText(body.value)}
+              </div>
+              {!!body.value.attachments?.length && (
+                <ul className="grid gap-1.5" aria-label="Attachments">
+                  {body.value.attachments.map((file) => (
+                    <FileDownload
+                      key={file.id}
+                      accountId={accountId}
+                      emailId={item.id}
+                      file={file}
+                    />
+                  ))}
+                </ul>
+              )}
+            </>
+          ) : (
+            <p className={muted} role={body.error ? 'status' : undefined}>
+              {body.error ? 'Could not load this message. Try Refresh.' : 'Loading message…'}
+            </p>
+          )}
+        </div>
+      )}
+    </details>
+  )
+}
+
 function Mail({
   client,
   session,
@@ -1506,6 +1601,16 @@ function Mail({
     selected ? JSON.stringify([accountId, selected, refresh]) : '',
     () => client.message(accountId, selected),
   )
+  const activeFolder = folders.find((f) => f.id === folderId)
+  const conversationEnabled =
+    provider === 'gmail' &&
+    !!selected &&
+    !['drafts', 'junk', 'trash'].includes(activeFolder?.role ?? '')
+  const conversation = useRemote<NativeConversation>(
+    conversationEnabled ? JSON.stringify([accountId, selected, refresh]) : '',
+    () => gmail.conversation(accountId, selected),
+  )
+  const timeline = conversationTimeline(conversation.value?.messages ?? [], message.value)
   const identities = useRemote<NativeIdentity[]>(
     account?.isReadOnly === false && compose ? accountId : '',
     () => client.identities(accountId),
@@ -1520,7 +1625,6 @@ function Mail({
   )
   const draftReady =
     provider !== 'gmail' || draftSupport.value === false || draftResult.value !== undefined
-  const activeFolder = folders.find((f) => f.id === folderId)
   const title = activeFolder?.name ?? 'Mailbox'
   const canUseSmart = provider === 'gmail' && activeFolder?.role === 'inbox' && !search
   const smartMode = canUseSmart ? inboxMode : 'classic'
@@ -1899,17 +2003,10 @@ function Mail({
     setSearchInput('')
     applySearch('')
   }
-  function respond(mode: ResponseMode) {
-    if (!canCompose || !message.value || provider !== 'gmail') return
+  function respond(mode: ResponseMode, source = message.value) {
+    if (!canCompose || !source || provider !== 'gmail') return
     setNotice('')
-    setComposeSeed(
-      responseDraft(
-        mode,
-        message.value,
-        messageText(message.value),
-        when(message.value.receivedAt),
-      ),
-    )
+    setComposeSeed(responseDraft(mode, source, messageText(source), when(source.receivedAt)))
     setComposeEpoch((epoch) => epoch + 1)
     setCompose(true)
   }
@@ -2320,6 +2417,14 @@ function Mail({
                       </ul>
                     </section>
                   ))}
+                  {provider === 'gmail' &&
+                    activeFolder?.role === 'inbox' &&
+                    entries.length > 0 &&
+                    entries.every((item) => item.threadSize === undefined) && (
+                      <p className="border-b border-border px-4 py-1.5 text-[11px] text-muted">
+                        Showing individual messages. Inbox grouping is unavailable.
+                      </p>
+                    )}
                   {folderId && !list.value?.emails.length && (
                     <p className={muted + ' p-3'}>
                       {list.error
@@ -2418,183 +2523,247 @@ function Mail({
                   </button>
                   {message.value ? (
                     <>
-                      <header className="mb-4 grid gap-1.5 border-b border-border-strong pb-4">
-                        <h2 className="mb-1 break-words text-2xl font-semibold tracking-tight">
-                          {message.value.subject || '(No subject)'}
-                        </h2>
-                        <p className={muted + ' flex items-baseline gap-1.5 break-words'}>
-                          <MailGlyph size={14} className="relative top-0.5 shrink-0" aria-hidden />{' '}
-                          {addresses(message.value.from)}
+                      <h2 className="mb-3 break-words text-2xl font-semibold tracking-tight">
+                        {message.value.subject || '(No subject)'}
+                      </h2>
+                      {conversationEnabled && !conversation.value && (
+                        <p className="mb-3 text-xs text-muted" role="status">
+                          {conversation.error
+                            ? 'Conversation history unavailable. This message is still open.'
+                            : 'Loading conversation…'}
                         </p>
-                        {!!message.value.to?.length && (
-                          <p className={muted + ' break-words'}>
-                            To: {addresses(message.value.to)}
-                          </p>
-                        )}
-                        <p className={muted}>{when(message.value.receivedAt)}</p>
-                        {canUseSmart && sender && smartMode !== 'classic' && (
-                          <div className="mt-2 grid gap-2 rounded-md border border-border-strong p-2">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <label className="flex flex-wrap items-center gap-1.5 text-xs text-muted">
-                                Sender category
-                                <select
-                                  className="rounded border border-border-strong bg-surface px-1.5 py-1 text-foreground"
-                                  value={rule?.category ?? ''}
-                                  onChange={(event) => {
-                                    const category = smartCategories.find(
-                                      (value) => value === event.target.value,
-                                    )
-                                    changeRule({ category })
-                                  }}
-                                >
-                                  <option value="">Automatic</option>
-                                  {smartCategories.map((category) => (
-                                    <option key={category} value={category}>
-                                      {smartSections[category][0]}
-                                    </option>
-                                  ))}
-                                </select>
-                              </label>
-                              <button
-                                type="button"
-                                className={button + ' text-xs'}
-                                aria-pressed={rule?.priority ?? selectedItem?.isImportant ?? false}
-                                onClick={() =>
-                                  changeRule({
-                                    priority: !(rule?.priority ?? selectedItem?.isImportant),
-                                  })
-                                }
-                              >
-                                Priority sender
-                              </button>
-                              {rule && (
-                                <button
-                                  type="button"
-                                  className="text-xs text-primary hover:underline"
-                                  onClick={() =>
-                                    changeRule({ category: undefined, priority: undefined })
-                                  }
-                                >
-                                  Reset sender rules
-                                </button>
-                              )}
-                            </div>
-                            <p className="text-[10px] text-muted">
-                              Applies for this session. Does not change Gmail labels.
-                            </p>
-                          </div>
-                        )}
-                        {provider === 'gmail' && (
-                          <div
-                            className="mt-2 flex flex-wrap gap-0.5 border-y border-border-strong/65 py-1"
-                            aria-label="Message actions"
-                          >
-                            <button
-                              type="button"
-                              className="rounded px-2 py-1.5 text-xs text-muted hover:bg-hover hover:text-foreground disabled:opacity-45 focus-visible:outline-2"
-                              disabled={!canCompose}
-                              onClick={() => respond('reply')}
-                            >
-                              <Reply size={14} className="mr-1 inline-block" aria-hidden /> Reply
-                            </button>
-                            <button
-                              type="button"
-                              className="rounded px-2 py-1.5 text-xs text-muted hover:bg-hover hover:text-foreground disabled:opacity-45 focus-visible:outline-2"
-                              disabled={!canCompose}
-                              onClick={() => respond('forward')}
-                            >
-                              <Forward size={14} className="mr-1 inline-block" aria-hidden />{' '}
-                              Forward
-                            </button>
-                            <button
-                              type="button"
-                              className="rounded px-2 py-1.5 text-xs text-muted hover:bg-hover hover:text-foreground disabled:opacity-45 focus-visible:outline-2"
-                              disabled={mailActionBusy || account?.isReadOnly !== false}
-                              onClick={() => void changeMessage('read')}
-                            >
-                              <MailOpen size={14} className="mr-1 inline-block" aria-hidden />{' '}
-                              {message.value.keywords?.$seen ? 'Mark unread' : 'Mark as read'}
-                            </button>
-                            {draftSupport.value === true && (
-                              <button
-                                type="button"
-                                className="rounded px-2 py-1.5 text-xs text-muted hover:bg-hover hover:text-foreground disabled:opacity-45 focus-visible:outline-2"
-                                aria-expanded={editingFollowUp === selected}
-                                onClick={() =>
-                                  setEditingFollowUp((value) =>
-                                    value === selected ? '' : selected,
-                                  )
-                                }
-                              >
-                                <Calendar size={14} className="mr-1 inline-block" aria-hidden />{' '}
-                                {reminder ? 'Edit follow-up' : 'Follow up'}
-                              </button>
-                            )}
-                            {activeFolder?.role === 'inbox' && selectedItem && (
-                              <button
-                                type="button"
-                                className="rounded px-2 py-1.5 text-xs text-muted hover:bg-hover hover:text-foreground disabled:opacity-45 focus-visible:outline-2"
-                                disabled={mailActionBusy || account?.isReadOnly !== false}
-                                onClick={() => void changeMessage('archive')}
-                              >
-                                <Archive size={14} className="mr-1 inline-block" aria-hidden />{' '}
-                                Archive
-                              </button>
-                            )}
-                          </div>
-                        )}
-                        {reminder && (
-                          <p className="mt-1 text-xs text-muted">
-                            {reminder.mode === 'waiting_reply' ? 'Waiting for reply' : 'Follow up'}{' '}
-                            · {new Date(reminder.dueAt).toLocaleDateString()}
-                          </p>
-                        )}
-                        {provider === 'gmail' &&
-                          draftSupport.value === true &&
-                          editingFollowUp === selected && (
-                            <FollowUpEditor
-                              key={selected}
-                              current={reminder}
-                              sentFolder={
-                                activeFolder?.role === 'sent' || reminder?.mode === 'waiting_reply'
-                              }
-                              busy={followUpBusy}
-                              save={saveFollowUp}
-                              cancel={() => setEditingFollowUp('')}
-                            />
-                          )}
-                        {provider === 'gmail' && message.value.unsubscribe?.host && (
-                          <UnsubscribeButton
-                            key={selected + ':' + message.value.unsubscribe.host}
+                      )}
+                      {conversation.value?.truncated && (
+                        <p className="mb-3 text-xs text-muted">
+                          Showing the latest 100 messages and the selected message.
+                        </p>
+                      )}
+                      <div className="grid min-w-0 gap-2" aria-label="Conversation messages">
+                        {timeline.before.map((item) => (
+                          <ConversationMessage
+                            key={item.id}
+                            item={item}
                             accountId={accountId}
-                            emailId={selected}
-                            host={message.value.unsubscribe.host}
+                            refresh={refresh}
+                            newest={false}
+                            onRespond={canCompose ? respond : undefined}
                           />
-                        )}
-                        {provider === 'gmail' && !!message.value.attachments?.length ? (
-                          <div className="mt-3">
-                            <h3 className="mb-1 text-xs font-medium">Attachments</h3>
-                            <ul className="grid gap-1.5">
-                              {message.value.attachments.map((file) => (
-                                <FileDownload
-                                  key={selected + ':' + file.id}
+                        ))}
+                        <details
+                          key={selected}
+                          open={timeline.after.length === 0}
+                          className="min-w-0 rounded-lg border border-border-strong/70 bg-surface"
+                        >
+                          <summary className="cursor-pointer rounded px-3 py-2 text-xs text-foreground focus-visible:outline-2">
+                            <span className="break-words font-medium">
+                              {addresses(message.value.from)}
+                            </span>
+                            {timeline.anchorSent && (
+                              <span className="ml-2 rounded bg-raised px-1.5 py-0.5 text-[10px] text-muted">
+                                Sent
+                              </span>
+                            )}
+                            <span className="ml-2 text-[11px] text-muted">
+                              {when(message.value.receivedAt)}
+                            </span>
+                          </summary>
+                          <div className="border-t border-border px-3 py-3">
+                            <header className="mb-3 grid gap-1.5">
+                              {!!message.value.to?.length && (
+                                <p className={muted + ' break-words'}>
+                                  To: {addresses(message.value.to)}
+                                </p>
+                              )}
+                              {canUseSmart && sender && smartMode !== 'classic' && (
+                                <div className="mt-2 grid gap-2 rounded-md border border-border-strong p-2">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <label className="flex flex-wrap items-center gap-1.5 text-xs text-muted">
+                                      Sender category
+                                      <select
+                                        className="rounded border border-border-strong bg-surface px-1.5 py-1 text-foreground"
+                                        value={rule?.category ?? ''}
+                                        onChange={(event) => {
+                                          const category = smartCategories.find(
+                                            (value) => value === event.target.value,
+                                          )
+                                          changeRule({ category })
+                                        }}
+                                      >
+                                        <option value="">Automatic</option>
+                                        {smartCategories.map((category) => (
+                                          <option key={category} value={category}>
+                                            {smartSections[category][0]}
+                                          </option>
+                                        ))}
+                                      </select>
+                                    </label>
+                                    <button
+                                      type="button"
+                                      className={button + ' text-xs'}
+                                      aria-pressed={
+                                        rule?.priority ?? selectedItem?.isImportant ?? false
+                                      }
+                                      onClick={() =>
+                                        changeRule({
+                                          priority: !(rule?.priority ?? selectedItem?.isImportant),
+                                        })
+                                      }
+                                    >
+                                      Priority sender
+                                    </button>
+                                    {rule && (
+                                      <button
+                                        type="button"
+                                        className="text-xs text-primary hover:underline"
+                                        onClick={() =>
+                                          changeRule({ category: undefined, priority: undefined })
+                                        }
+                                      >
+                                        Reset sender rules
+                                      </button>
+                                    )}
+                                  </div>
+                                  <p className="text-[10px] text-muted">
+                                    Applies for this session. Does not change Gmail labels.
+                                  </p>
+                                </div>
+                              )}
+                              {provider === 'gmail' && (
+                                <div
+                                  className="mt-2 flex flex-wrap gap-0.5 border-y border-border-strong/65 py-1"
+                                  aria-label="Message actions"
+                                >
+                                  <button
+                                    type="button"
+                                    className="rounded px-2 py-1.5 text-xs text-muted hover:bg-hover hover:text-foreground disabled:opacity-45 focus-visible:outline-2"
+                                    disabled={!canCompose}
+                                    onClick={() => respond('reply')}
+                                  >
+                                    <Reply size={14} className="mr-1 inline-block" aria-hidden />{' '}
+                                    Reply
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="rounded px-2 py-1.5 text-xs text-muted hover:bg-hover hover:text-foreground disabled:opacity-45 focus-visible:outline-2"
+                                    disabled={!canCompose}
+                                    onClick={() => respond('forward')}
+                                  >
+                                    <Forward size={14} className="mr-1 inline-block" aria-hidden />{' '}
+                                    Forward
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="rounded px-2 py-1.5 text-xs text-muted hover:bg-hover hover:text-foreground disabled:opacity-45 focus-visible:outline-2"
+                                    disabled={mailActionBusy || account?.isReadOnly !== false}
+                                    onClick={() => void changeMessage('read')}
+                                  >
+                                    <MailOpen size={14} className="mr-1 inline-block" aria-hidden />{' '}
+                                    {message.value.keywords?.$seen ? 'Mark unread' : 'Mark as read'}
+                                  </button>
+                                  {draftSupport.value === true && (
+                                    <button
+                                      type="button"
+                                      className="rounded px-2 py-1.5 text-xs text-muted hover:bg-hover hover:text-foreground disabled:opacity-45 focus-visible:outline-2"
+                                      aria-expanded={editingFollowUp === selected}
+                                      onClick={() =>
+                                        setEditingFollowUp((value) =>
+                                          value === selected ? '' : selected,
+                                        )
+                                      }
+                                    >
+                                      <Calendar
+                                        size={14}
+                                        className="mr-1 inline-block"
+                                        aria-hidden
+                                      />{' '}
+                                      {reminder ? 'Edit follow-up' : 'Follow up'}
+                                    </button>
+                                  )}
+                                  {activeFolder?.role === 'inbox' && selectedItem && (
+                                    <button
+                                      type="button"
+                                      className="rounded px-2 py-1.5 text-xs text-muted hover:bg-hover hover:text-foreground disabled:opacity-45 focus-visible:outline-2"
+                                      disabled={mailActionBusy || account?.isReadOnly !== false}
+                                      onClick={() => void changeMessage('archive')}
+                                    >
+                                      <Archive
+                                        size={14}
+                                        className="mr-1 inline-block"
+                                        aria-hidden
+                                      />{' '}
+                                      Archive
+                                    </button>
+                                  )}
+                                </div>
+                              )}
+                              {reminder && (
+                                <p className="mt-1 text-xs text-muted">
+                                  {reminder.mode === 'waiting_reply'
+                                    ? 'Waiting for reply'
+                                    : 'Follow up'}{' '}
+                                  · {new Date(reminder.dueAt).toLocaleDateString()}
+                                </p>
+                              )}
+                              {provider === 'gmail' &&
+                                draftSupport.value === true &&
+                                editingFollowUp === selected && (
+                                  <FollowUpEditor
+                                    key={selected}
+                                    current={reminder}
+                                    sentFolder={
+                                      activeFolder?.role === 'sent' ||
+                                      reminder?.mode === 'waiting_reply'
+                                    }
+                                    busy={followUpBusy}
+                                    save={saveFollowUp}
+                                    cancel={() => setEditingFollowUp('')}
+                                  />
+                                )}
+                              {provider === 'gmail' && message.value.unsubscribe?.host && (
+                                <UnsubscribeButton
+                                  key={selected + ':' + message.value.unsubscribe.host}
                                   accountId={accountId}
                                   emailId={selected}
-                                  file={file}
+                                  host={message.value.unsubscribe.host}
                                 />
-                              ))}
-                            </ul>
+                              )}
+                              {provider === 'gmail' && !!message.value.attachments?.length ? (
+                                <div className="mt-3">
+                                  <h3 className="mb-1 text-xs font-medium">Attachments</h3>
+                                  <ul className="grid gap-1.5">
+                                    {message.value.attachments.map((file) => (
+                                      <FileDownload
+                                        key={selected + ':' + file.id}
+                                        accountId={accountId}
+                                        emailId={selected}
+                                        file={file}
+                                      />
+                                    ))}
+                                  </ul>
+                                </div>
+                              ) : (
+                                message.value.hasAttachment && (
+                                  <p className={muted}>
+                                    No downloadable attachments were available for this message.
+                                  </p>
+                                )
+                              )}
+                            </header>
+                            <div className="whitespace-pre-wrap break-words text-sm leading-relaxed">
+                              {messageText(message.value)}
+                            </div>
                           </div>
-                        ) : (
-                          message.value.hasAttachment && (
-                            <p className={muted}>
-                              No downloadable attachments were available for this message.
-                            </p>
-                          )
-                        )}
-                      </header>
-                      <div className="whitespace-pre-wrap break-words text-sm leading-relaxed">
-                        {messageText(message.value)}
+                        </details>
+                        {timeline.after.map((item, index) => (
+                          <ConversationMessage
+                            key={item.id}
+                            item={item}
+                            accountId={accountId}
+                            refresh={refresh}
+                            newest={index === timeline.after.length - 1}
+                            onRespond={canCompose ? respond : undefined}
+                          />
+                        ))}
                       </div>
                     </>
                   ) : (

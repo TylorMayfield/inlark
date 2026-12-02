@@ -82,6 +82,7 @@ fn main() {
             gmail_commands::gmail_mailboxes,
             gmail_commands::gmail_email_query,
             gmail_commands::gmail_email_get,
+            gmail_commands::gmail_conversation_get,
             gmail_commands::gmail_unsubscribe,
             gmail_commands::gmail_attachment_get,
             gmail_commands::gmail_identities,

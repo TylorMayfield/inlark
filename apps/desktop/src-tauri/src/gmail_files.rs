@@ -124,7 +124,7 @@ fn param<'a>(params: &'a BodyParams<'a>, wanted: &str) -> Option<&'a str> {
     params
         .as_ref()?
         .iter()
-        .find_map(|(key, value)| key.eq_ignore_ascii_case(wanted).then_some(*value))
+        .find_map(|(key, value)| key.eq_ignore_ascii_case(wanted).then_some(value.as_ref()))
 }
 
 fn attachment_name<'a>(common: &'a BodyContentCommon<'a>) -> Option<&'a str> {

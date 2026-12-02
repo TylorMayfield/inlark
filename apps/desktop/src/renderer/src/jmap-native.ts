@@ -16,6 +16,8 @@ export type NativeFolder = {
 export type NativeMessage = {
   id: string
   threadId: string
+  threadSize?: number
+  sent?: boolean
   subject?: string | null
   from?: NativeAddress[] | null
   to?: NativeAddress[] | null
@@ -43,6 +45,7 @@ export type NativeBody = NativeMessage & {
   replyTo?: NativeAddress[] | null
   references?: string[] | null
 }
+export type NativeConversation = { messages: NativeMessage[]; truncated: boolean }
 export type NativeList = { position: number; total?: number | null; emails: NativeMessage[] }
 export type CopyRecipients = { cc: NativeAddress[]; bcc: NativeAddress[] }
 export type GmailSendOptions = Partial<CopyRecipients> & {
@@ -121,6 +124,8 @@ export function nativeGmail(invoke: Invoke) {
   return {
     ...client,
     send: sendGmail(invoke),
+    conversation: (accountId: string, emailId: string) =>
+      invoke<NativeConversation>('gmail_conversation_get', { accountId, emailId }),
     attachment: (accountId: string, emailId: string, partId: string) =>
       invoke<NativeAttachmentBytes>('gmail_attachment_get', { accountId, emailId, partId }),
     setRead: (accountId: string, emailId: string, read: boolean) =>

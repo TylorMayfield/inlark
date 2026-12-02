@@ -4,8 +4,8 @@ use crate::gmail_schedule::{
     Entry as ScheduledEntry, Input as ScheduleInput, Store as ScheduleStore,
 };
 use inlark_tauri_preview::gmail::{
-    self as mail, Address, Connected, Email, Folders, GmailState, Identity, Page, Recipients,
-    SendOutcome,
+    self as mail, Address, Connected, Conversation, Email, Folders, GmailState, Identity, Page,
+    Recipients, SendOutcome,
 };
 use tauri::State;
 type Result<T> = std::result::Result<T, &'static str>;
@@ -65,6 +65,15 @@ pub async fn gmail_email_get(
 ) -> Result<Email> {
     let state = state.inner().clone();
     blocking(move || mail::email_get(&state, &account_id, &email_id)).await
+}
+#[tauri::command]
+pub async fn gmail_conversation_get(
+    state: State<'_, GmailState>,
+    account_id: String,
+    email_id: String,
+) -> Result<Conversation> {
+    let state = state.inner().clone();
+    blocking(move || mail::conversation(&state, &account_id, &email_id)).await
 }
 #[tauri::command]
 pub async fn gmail_identities(
@@ -159,7 +168,8 @@ pub async fn gmail_unsubscribe(
         let target = mail::unsubscribe_target(&state, &account_id, &email_id, &expected_host)?;
         let addresses = mail::unsubscribe_resolve(&target)?;
         Ok((target, addresses))
-    }).await?;
+    })
+    .await?;
     mail::unsubscribe_submit(target, addresses).await
 }
 
