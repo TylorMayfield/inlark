@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod calendar_commands;
+mod calendar_feeds;
 mod codex_commands;
 mod codex_hook;
 mod contacts;
@@ -96,6 +98,10 @@ fn main() {
             codex_commands::codex_status,
             codex_commands::codex_update,
             codex_commands::codex_run,
+            calendar_commands::calendar_feeds_list,
+            calendar_commands::calendar_feeds_add,
+            calendar_commands::calendar_feeds_remove,
+            calendar_commands::calendar_feeds_refresh,
             contacts_commands::contacts_list,
             contacts_commands::contacts_save,
             contacts_commands::contacts_export,
@@ -156,6 +162,7 @@ fn main() {
             app.manage(gmail_schedule::Store::new(profile.clone()));
             app.manage(gmail_followups::Store::new(profile.clone()));
             app.manage(gmail_cleanup_commands::Store::new(profile.clone()));
+            app.manage(calendar_feeds::FeedStore::new(profile.clone()));
             app.manage(contacts::Store::new(profile.clone()));
             app.manage(projects::Store::new(profile.clone()));
             app.manage(subscription_store::Store::new(profile.clone()));

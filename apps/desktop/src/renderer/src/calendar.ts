@@ -99,7 +99,7 @@ export function decodeCalendar(raw: string | null): CalendarEvent[] {
   return data
 }
 
-export function eventsOn(events: CalendarEvent[], day: string) {
+export function eventsOn<T extends CalendarEvent>(events: T[], day: string) {
   return events
     .filter(
       (event) =>

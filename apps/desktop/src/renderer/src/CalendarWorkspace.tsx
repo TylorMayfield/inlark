@@ -1,3 +1,4 @@
+import { CalendarSubscriptions, useCalendarSubscriptions } from './CalendarSubscriptions'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Calendar, ChevronLeft, ChevronRight, X } from '@inlark/ui/icons'
 import {
@@ -48,6 +49,9 @@ function readStore(): Store {
 }
 
 export function CalendarWorkspace({ close }: { close: () => void }) {
+  const sync = useCalendarSubscriptions()
+  const [showSubscriptions, setShowSubscriptions] = useState(false)
+  const [externalId, setExternalId] = useState('')
   const [today, setToday] = useState(dateKey)
   const [selected, select] = useState(today)
   const [mode, setMode] = useState<'month' | 'week'>('month')
@@ -90,8 +94,14 @@ export function CalendarWorkspace({ close }: { close: () => void }) {
   }, [editing])
 
   const days = periodDays(selected, mode)
-  const eventLists = days.map((day) => eventsOn(store.events, day))
-  const selectedEvents = eventsOn(store.events, selected)
+  const events = [...store.events.map((event) => ({ ...event, source: '' })), ...sync.events]
+  const eventLists = days.map((day) => eventsOn(events, day))
+  const selectedEvents = eventsOn(events, selected)
+  const external = selectedEvents.find((event) => event.id === externalId && event.source)
+  function chooseDay(day: string) {
+    setExternalId('')
+    select(day)
+  }
   const first = days[0]
   const last = days[days.length - 1]
   const period =
@@ -100,6 +110,7 @@ export function CalendarWorkspace({ close }: { close: () => void }) {
       : `${shortDay.format(localDate(first))} – ${shortDay.format(localDate(last))}, ${localDate(last).getFullYear()}`
 
   function begin(event?: CalendarEvent) {
+    setExternalId('')
     editingRef.current = true
     opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
     setError('')
@@ -192,9 +203,18 @@ export function CalendarWorkspace({ close }: { close: () => void }) {
         <h1 ref={heading} tabIndex={-1}>
           <Calendar size={18} aria-hidden /> Calendar
         </h1>
-        <span className="cal-local" title="Saved on this device. Not synced to Google Calendar.">
-          On this device
-        </span>
+        <button
+          type="button"
+          className="cal-button cal-local"
+          aria-expanded={showSubscriptions}
+          disabled={editing}
+          onClick={() => {
+            setExternalId('')
+            setShowSubscriptions(!showSubscriptions)
+          }}
+        >
+          Calendars{sync.feeds.length ? ' · ' + sync.feeds.length : ''}
+        </button>
       </header>
       <div className="cal-content">
         <section className="cal-sheet" aria-label="Calendar dates">
@@ -205,14 +225,14 @@ export function CalendarWorkspace({ close }: { close: () => void }) {
                 <button
                   className="cal-button cal-icon"
                   aria-label={`Previous ${mode}`}
-                  onClick={() => select(shiftPeriod(selected, -1, mode))}
+                  onClick={() => chooseDay(shiftPeriod(selected, -1, mode))}
                 >
                   <ChevronLeft size={15} aria-hidden />
                 </button>
                 <button
                   className="cal-button cal-icon"
                   aria-label={`Next ${mode}`}
-                  onClick={() => select(shiftPeriod(selected, 1, mode))}
+                  onClick={() => chooseDay(shiftPeriod(selected, 1, mode))}
                 >
                   <ChevronRight size={15} aria-hidden />
                 </button>
@@ -221,7 +241,7 @@ export function CalendarWorkspace({ close }: { close: () => void }) {
                   onClick={() => {
                     const now = dateKey()
                     setToday(now)
-                    select(now)
+                    chooseDay(now)
                   }}
                 >
                   Today
@@ -262,13 +282,13 @@ export function CalendarWorkspace({ close }: { close: () => void }) {
                   aria-label={`${dayLabel.format(localDate(day))}, ${list.length} ${list.length === 1 ? 'event' : 'events'}`}
                   aria-pressed={day === selected}
                   aria-current={day === today ? 'date' : undefined}
-                  onClick={() => select(day)}
+                  onClick={() => chooseDay(day)}
                 >
                   <span className="cal-number">{localDate(day).getDate()}</span>
                   <span className="cal-events" aria-hidden>
                     {list.slice(0, visible).map((item) => (
                       <span
-                        className={`cal-chip ${item.allDay ? 'cal-all-day' : ''}`}
+                        className={`cal-chip ${item.allDay ? 'cal-all-day' : ''} ${item.source ? 'cal-subscribed-chip' : ''}`}
                         key={item.id}
                       >
                         {!item.allDay && item.date === day && mode === 'week' && (
@@ -286,185 +306,201 @@ export function CalendarWorkspace({ close }: { close: () => void }) {
             })}
           </div>
         </section>
-        <section className="cal-agenda" aria-label="Selected day" tabIndex={-1} ref={agenda}>
-          <div className="cal-agenda-top">
-            <div>
-              <p>
-                {weekday.format(localDate(selected))} · {localDate(selected).getFullYear()}
-              </p>
-              <h2>{shortDay.format(localDate(selected))}</h2>
+        {showSubscriptions ? (
+          <section className="cal-agenda" aria-label="Calendar settings">
+            <CalendarSubscriptions sync={sync} />
+          </section>
+        ) : (
+          <section className="cal-agenda" aria-label="Selected day" tabIndex={-1} ref={agenda}>
+            <div className="cal-agenda-top">
+              <div>
+                <p>
+                  {weekday.format(localDate(selected))} · {localDate(selected).getFullYear()}
+                </p>
+                <h2>{shortDay.format(localDate(selected))}</h2>
+              </div>
+              <button
+                className="cal-button cal-add"
+                disabled={store.blocked || conflict || editing}
+                onClick={() => begin()}
+              >
+                + Event
+              </button>
             </div>
-            <button
-              className="cal-button cal-add"
-              disabled={store.blocked || conflict || editing}
-              onClick={() => begin()}
-            >
-              + Event
-            </button>
-          </div>
-          <p className="sr-only" role="status">
-            {status}
-          </p>
-          {store.blocked && (
-            <p className="cal-error" role="alert">
-              Saved events could not be read. Nothing was overwritten.
+            <p className="sr-only" role="status">
+              {status}
             </p>
-          )}
-          {conflict && !editing && (
-            <p className="cal-error" role="alert">
-              Reopen Calendar to load its latest events.
-            </p>
-          )}
-          {!store.blocked && !selectedEvents.length && !editing && (
-            <p className="cal-empty">No events this day.</p>
-          )}
-          {editing && editor ? (
-            <form className="cal-form" onSubmit={submit}>
-              <div className="cal-form-top">
-                <h3>{editor.id ? 'Edit event' : 'New event'}</h3>
-                <button
-                  type="button"
-                  className="cal-button cal-icon"
-                  aria-label="Close event editor"
-                  onClick={endEditing}
-                >
-                  <X size={15} aria-hidden />
-                </button>
-              </div>
-              <label>
-                Title
-                <input
-                  ref={editTitle}
-                  value={editor.title}
-                  onChange={(e) => change({ title: e.target.value })}
-                  required
-                  maxLength={120}
-                />
-              </label>
-              <label className="cal-check">
-                <input
-                  type="checkbox"
-                  checked={editor.allDay}
-                  onChange={(e) => change({ allDay: e.target.checked })}
-                />{' '}
-                All day
-              </label>
-              <div className="cal-fields">
-                <label>
-                  Start date
-                  <input
-                    type="date"
-                    required
-                    value={editor.date}
-                    onChange={(e) =>
-                      change({
-                        date: e.target.value,
-                        endDate: editor.endDate < e.target.value ? e.target.value : editor.endDate,
-                      })
-                    }
-                  />
-                </label>
-                {!editor.allDay && (
-                  <label>
-                    Start time
-                    <input
-                      type="time"
-                      required
-                      value={editor.start}
-                      onChange={(e) => change({ start: e.target.value })}
-                    />
-                  </label>
-                )}
-                <label>
-                  End date
-                  <input
-                    type="date"
-                    required
-                    min={editor.date}
-                    value={editor.endDate}
-                    onChange={(e) => change({ endDate: e.target.value })}
-                  />
-                </label>
-                {!editor.allDay && (
-                  <label>
-                    End time
-                    <input
-                      type="time"
-                      required
-                      value={editor.end}
-                      onChange={(e) => change({ end: e.target.value })}
-                    />
-                  </label>
-                )}
-              </div>
-              <label>
-                Location
-                <input
-                  value={editor.location}
-                  maxLength={180}
-                  onChange={(e) => change({ location: e.target.value })}
-                />
-              </label>
-              <label>
-                Notes
-                <textarea
-                  rows={3}
-                  value={editor.notes}
-                  maxLength={1000}
-                  onChange={(e) => change({ notes: e.target.value })}
-                />
-              </label>
-              {error && (
-                <p className="cal-error" role="alert">
-                  {error}
-                </p>
-              )}
-              {confirmDelete && (
-                <p className="cal-error" role="status">
-                  Delete this event from this device?
-                </p>
-              )}
-              <div className="cal-form-actions">
-                {editor.id && (
+            {store.blocked && (
+              <p className="cal-error" role="alert">
+                Saved events could not be read. Nothing was overwritten.
+              </p>
+            )}
+            {conflict && !editing && (
+              <p className="cal-error" role="alert">
+                Reopen Calendar to load its latest events.
+              </p>
+            )}
+            {!store.blocked && !selectedEvents.length && !editing && (
+              <p className="cal-empty">No events this day.</p>
+            )}
+            {editing && editor ? (
+              <form className="cal-form" onSubmit={submit}>
+                <div className="cal-form-top">
+                  <h3>{editor.id ? 'Edit event' : 'New event'}</h3>
                   <button
                     type="button"
-                    className="cal-button cal-delete"
-                    disabled={conflict}
-                    onClick={() =>
-                      confirmDelete
-                        ? save(
-                            store.events.filter((item) => item.id !== editor.id),
-                            'Event deleted.',
-                          )
-                        : setConfirmDelete(true)
-                    }
+                    className="cal-button cal-icon"
+                    aria-label="Close event editor"
+                    onClick={endEditing}
                   >
-                    {confirmDelete ? 'Confirm delete' : 'Delete'}
+                    <X size={15} aria-hidden />
                   </button>
+                </div>
+                <label>
+                  Title
+                  <input
+                    ref={editTitle}
+                    value={editor.title}
+                    onChange={(e) => change({ title: e.target.value })}
+                    required
+                    maxLength={120}
+                  />
+                </label>
+                <label className="cal-check">
+                  <input
+                    type="checkbox"
+                    checked={editor.allDay}
+                    onChange={(e) => change({ allDay: e.target.checked })}
+                  />{' '}
+                  All day
+                </label>
+                <div className="cal-fields">
+                  <label>
+                    Start date
+                    <input
+                      type="date"
+                      required
+                      value={editor.date}
+                      onChange={(e) =>
+                        change({
+                          date: e.target.value,
+                          endDate:
+                            editor.endDate < e.target.value ? e.target.value : editor.endDate,
+                        })
+                      }
+                    />
+                  </label>
+                  {!editor.allDay && (
+                    <label>
+                      Start time
+                      <input
+                        type="time"
+                        required
+                        value={editor.start}
+                        onChange={(e) => change({ start: e.target.value })}
+                      />
+                    </label>
+                  )}
+                  <label>
+                    End date
+                    <input
+                      type="date"
+                      required
+                      min={editor.date}
+                      value={editor.endDate}
+                      onChange={(e) => change({ endDate: e.target.value })}
+                    />
+                  </label>
+                  {!editor.allDay && (
+                    <label>
+                      End time
+                      <input
+                        type="time"
+                        required
+                        value={editor.end}
+                        onChange={(e) => change({ end: e.target.value })}
+                      />
+                    </label>
+                  )}
+                </div>
+                <label>
+                  Location
+                  <input
+                    value={editor.location}
+                    maxLength={180}
+                    onChange={(e) => change({ location: e.target.value })}
+                  />
+                </label>
+                <label>
+                  Notes
+                  <textarea
+                    rows={3}
+                    value={editor.notes}
+                    maxLength={1000}
+                    onChange={(e) => change({ notes: e.target.value })}
+                  />
+                </label>
+                {error && (
+                  <p className="cal-error" role="alert">
+                    {error}
+                  </p>
                 )}
-                <button type="submit" className="cal-button cal-add" disabled={conflict}>
-                  Save event
-                </button>
-              </div>
-            </form>
-          ) : (
-            <ul className="cal-agenda-events">
-              {selectedEvents.map((item) => (
-                <li key={item.id}>
-                  <button
-                    className="cal-event"
-                    disabled={store.blocked || conflict}
-                    onClick={() => begin(item)}
-                  >
-                    <strong>{item.title}</strong>
-                    <span>{eventTime(item)}</span>
-                    {item.location && <span>{item.location}</span>}
+                {confirmDelete && (
+                  <p className="cal-error" role="status">
+                    Delete this event from this device?
+                  </p>
+                )}
+                <div className="cal-form-actions">
+                  {editor.id && (
+                    <button
+                      type="button"
+                      className="cal-button cal-delete"
+                      disabled={conflict}
+                      onClick={() =>
+                        confirmDelete
+                          ? save(
+                              store.events.filter((item) => item.id !== editor.id),
+                              'Event deleted.',
+                            )
+                          : setConfirmDelete(true)
+                      }
+                    >
+                      {confirmDelete ? 'Confirm delete' : 'Delete'}
+                    </button>
+                  )}
+                  <button type="submit" className="cal-button cal-add" disabled={conflict}>
+                    Save event
                   </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
+                </div>
+              </form>
+            ) : (
+              <ul className="cal-agenda-events">
+                {selectedEvents.map((item) => (
+                  <li key={item.id}>
+                    <button
+                      className="cal-event"
+                      disabled={!item.source && (store.blocked || conflict)}
+                      aria-expanded={item.source ? externalId === item.id : undefined}
+                      onClick={() =>
+                        item.source
+                          ? setExternalId(externalId === item.id ? '' : item.id)
+                          : begin(item)
+                      }
+                    >
+                      <strong>{item.title}</strong>
+                      <span>{eventTime(item)}</span>
+                      {item.location && <span>{item.location}</span>}
+                      {item.source && <span className="cal-source">{item.source} · Read-only</span>}
+                    </button>
+                    {external?.id === item.id && (
+                      <div className="cal-feed-notes">{item.notes || 'No event notes.'}</div>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        )}
       </div>
     </main>
   )

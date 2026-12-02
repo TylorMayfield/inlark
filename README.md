@@ -68,6 +68,24 @@ do not allow app passwords. The native app does not keep credentials after
 you quit. Start with a test account: the direct Gmail connection has not been
 validated against a live mailbox yet.
 
+## Subscribe to an external calendar
+
+Open **Calendar → Calendars → + Subscribe**. Name the calendar and paste a subscription
+link from [Google Calendar](https://support.google.com/calendar/answer/37648),
+[iCloud](https://support.apple.com/guide/icloud/share-a-calendar-mm6b1a9479/icloud),
+or [Outlook](https://support.microsoft.com/en-us/outlook/share-your-calendar-in-outlook-on-the-web).
+Inlark fetches these read-only feeds when Calendar opens and the saved copy is stale, or
+every 15 minutes while the Calendar view is open. **Refresh now** forces a check. The
+source controls what gets published and how soon the feed reflects changes.
+
+Local events stay separate. Subscribed events cannot be edited from Inlark. Private
+iCal links are access credentials: don't share them in messages or screenshots. iCloud
+and Outlook published links may be readable by anyone who has the link; don't publish
+a sensitive calendar just to connect it. The app keeps subscription links in its
+local desktop profile and does not show or log them. This is not account sign-in or
+two-way sync. Subscribed events display from the past year through the next two years,
+up to 1,000 occurrences per calendar.
+
 ## Build from source
 
 Install Rust, Node 24, the pinned pnpm version, and the
