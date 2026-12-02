@@ -148,6 +148,22 @@ pub async fn gmail_draft_clear(
 }
 
 #[tauri::command]
+pub async fn gmail_unsubscribe(
+    state: State<'_, GmailState>,
+    account_id: String,
+    email_id: String,
+    expected_host: String,
+) -> Result<()> {
+    let state = state.inner().clone();
+    let (target, addresses) = blocking(move || {
+        let target = mail::unsubscribe_target(&state, &account_id, &email_id, &expected_host)?;
+        let addresses = mail::unsubscribe_resolve(&target)?;
+        Ok((target, addresses))
+    }).await?;
+    mail::unsubscribe_submit(target, addresses).await
+}
+
+#[tauri::command]
 pub async fn gmail_attachment_get(
     state: State<'_, GmailState>,
     account_id: String,

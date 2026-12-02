@@ -87,6 +87,10 @@ mod unix {
             Self(path.join("gmail-schedule-v1"))
         }
 
+        pub(crate) fn followups(path: PathBuf) -> Self {
+            Self(path.join("gmail-followups-v1"))
+        }
+
         pub fn load(&self, account: &str) -> Result<Option<Draft>> {
             self.lock(account)?.load()
         }

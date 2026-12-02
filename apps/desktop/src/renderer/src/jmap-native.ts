@@ -38,6 +38,7 @@ export type NativeBody = NativeMessage & {
   textBody?: string | null
   htmlBody?: string | null
   attachments?: NativeAttachment[]
+  unsubscribe?: { host: string } | null
   messageId?: string | null
   replyTo?: NativeAddress[] | null
   references?: string[] | null
@@ -126,6 +127,33 @@ export function nativeGmail(invoke: Invoke) {
       invoke<void>('gmail_set_read', { accountId, emailId, read }),
     archive: (accountId: string, emailId: string) =>
       invoke<void>('gmail_archive', { accountId, emailId }),
+    unsubscribe: (accountId: string, emailId: string, expectedHost: string) =>
+      invoke<void>('gmail_unsubscribe', { accountId, emailId, expectedHost }),
+  }
+}
+
+export type FollowUpMode = 'follow_up' | 'waiting_reply'
+export type FollowUp = {
+  id: string
+  emailId: string
+  subject: string
+  from: NativeAddress[]
+  receivedAt: string | null
+  dueAt: number
+  mode: FollowUpMode
+}
+
+export function nativeGmailFollowUp(invoke: Invoke) {
+  return {
+    list: (accountId: string) => invoke<FollowUp[]>('gmail_followup_list', { accountId }),
+    add: (accountId: string, emailId: string, days: number, mode: FollowUpMode) =>
+      invoke<FollowUp[]>('gmail_followup_add', { accountId, emailId, days, mode }),
+    dismiss: (accountId: string, id: string) =>
+      invoke<FollowUp[]>('gmail_followup_dismiss', { accountId, id }),
+    resolve: (accountId: string, id: string) =>
+      invoke<string>('gmail_followup_resolve', { accountId, id }),
+    check: (accountId: string, id: string) =>
+      invoke<FollowUp[]>('gmail_followup_check', { accountId, id }),
   }
 }
 

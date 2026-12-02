@@ -2,6 +2,11 @@
 #[path = "gmail_files.rs"]
 mod files;
 pub use files::{attachment_get, AttachmentBytes, OutboundAttachment};
+#[path = "gmail_followup_mail.rs"]
+mod followup_mail;
+pub use followup_mail::{
+    followup_has_reply, followup_metadata, followup_resolve, FollowupAnchor, FollowupMetadata,
+};
 use lettre::{
     message::{header, Mailbox as SmtpMailbox},
     transport::smtp::authentication::Credentials,
@@ -20,6 +25,8 @@ use std::{
 
 mod gmail_actions;
 pub use gmail_actions::{archive, set_read};
+mod unsubscribe;
+pub use unsubscribe::{checked_target as unsubscribe_target, resolve_public as unsubscribe_resolve, submit as unsubscribe_submit};
 
 const USER_IDENTITY: &str = "gmail";
 const IMAP_HOST: &str = "imap.gmail.com";
@@ -89,6 +96,8 @@ pub struct Email {
     has_attachment: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     attachments: Option<Vec<files::AttachmentInfo>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    unsubscribe: Option<unsubscribe::UnsubscribeInfo>,
     #[serde(skip_serializing_if = "Option::is_none")]
     message_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -572,6 +581,7 @@ fn summary(fetch: &imap::types::Fetch, folder: &str, validity: u32) -> Result<Em
         preview: String::new(),
         has_attachment: false,
         attachments: None,
+        unsubscribe: None,
         message_id: None,
         reply_to: None,
         references: None,
@@ -738,6 +748,7 @@ fn read_email<T: std::io::Read + std::io::Write>(
         .ok_or("This Gmail message is no longer available.")?;
     let mut m = summary(result, folder, validity)?;
     if let Some(raw_headers) = result.header() {
+        m.unsubscribe = unsubscribe::info(raw_headers);
         if let Ok((headers, _)) = mailparse::parse_headers(raw_headers) {
             m.message_id = headers
                 .get_first_value("Message-ID")

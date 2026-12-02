@@ -2,6 +2,7 @@
 
 mod gmail_commands;
 mod gmail_drafts;
+mod gmail_followups;
 mod gmail_schedule;
 mod jmap_commands;
 mod profile;
@@ -81,6 +82,7 @@ fn main() {
             gmail_commands::gmail_mailboxes,
             gmail_commands::gmail_email_query,
             gmail_commands::gmail_email_get,
+            gmail_commands::gmail_unsubscribe,
             gmail_commands::gmail_attachment_get,
             gmail_commands::gmail_identities,
             gmail_commands::gmail_send,
@@ -90,6 +92,11 @@ fn main() {
             gmail_commands::gmail_schedule_remove,
             gmail_commands::gmail_schedule_tick,
             gmail_commands::gmail_schedule_reconcile,
+            gmail_followups::gmail_followup_list,
+            gmail_followups::gmail_followup_add,
+            gmail_followups::gmail_followup_dismiss,
+            gmail_followups::gmail_followup_check,
+            gmail_followups::gmail_followup_resolve,
             gmail_commands::gmail_set_read,
             gmail_commands::gmail_archive,
             gmail_commands::gmail_drafts_supported,
@@ -103,6 +110,7 @@ fn main() {
             let profile = app.path().app_data_dir()?;
             app.manage(gmail_drafts::Store::new(profile.clone()));
             app.manage(gmail_schedule::Store::new(profile.clone()));
+            app.manage(gmail_followups::Store::new(profile.clone()));
             app.manage(PreviewProfile::new(profile));
             let config = app.config();
             let dev_url = if tauri::is_dev() {

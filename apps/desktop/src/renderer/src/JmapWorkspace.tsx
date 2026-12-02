@@ -42,6 +42,7 @@ import {
   messageGroups,
   nativeGmail,
   nativeGmailDrafts,
+  nativeGmailFollowUp,
   nativeGmailSchedule,
   nativeJmap,
   normalizeGmailPassword,
@@ -49,6 +50,8 @@ import {
   parseGmailRecipients,
   sendStatus,
   type GmailDraft,
+  type FollowUp,
+  type FollowUpMode,
   type GmailRecipients,
   type NativeAddress,
   type NativeAttachment,
@@ -92,10 +95,14 @@ import {
   type ResponseMode,
 } from './mail-actions'
 
+import { FollowUpEditor, FollowUpList } from './FollowUpControls'
+import { dueFollowUps, followUpMessageFilter } from './follow-up'
+
 const jmap = nativeJmap(invoke)
 const gmail = nativeGmail(invoke)
 const gmailDrafts = nativeGmailDrafts(invoke)
 const gmailSchedule = nativeGmailSchedule(invoke)
+const gmailFollowUp = nativeGmailFollowUp(invoke)
 type Provider = 'gmail' | 'jmap'
 const pageSize = 30
 const smartSections: Record<SmartGroup, [string, IconComponent]> = {
@@ -107,9 +114,9 @@ const smartSections: Record<SmartGroup, [string, IconComponent]> = {
   seen: ['Seen', Check],
 }
 const inboxModes: [SmartMode, string, IconComponent][] = [
-  ['classic', 'Classic', List],
-  ['focused', 'Focused', SlidersHorizontal],
+  ['classic', 'All messages', List],
   ['unread', 'Unread', Rows3],
+  ['focused', 'Focused', SlidersHorizontal],
 ]
 const focusGroups = new Set<SmartGroup>(['priority', 'people'])
 const unreadGroups = new Set<SmartGroup>([
@@ -225,14 +232,15 @@ function MessageRow({
   for (const char of sender) hue = (hue + char.charCodeAt(0)) % avatarColors.length
 
   return (
-    <li className="border-b border-border/70 last:border-b-0">
+    <li className="border-b border-border/60 even:bg-raised/15 last:border-b-0">
       <button
         type="button"
         onClick={choose}
+        data-mail-row
         aria-pressed={picked}
         title={item.subject || '(No subject)'}
         className={
-          'grid min-h-10 w-full grid-cols-[8px_24px_minmax(3.5rem,0.8fr)_minmax(0,3.5fr)_auto] items-center gap-2 px-3 py-1 text-left text-[12px] hover:bg-hover focus-visible:outline-2 md:px-4 ' +
+          'grid min-h-[39px] w-full grid-cols-[7px_20px_clamp(54px,11cqw,105px)_minmax(0,1fr)_auto] items-center gap-2.5 px-4 py-1 text-left text-[12px] hover:bg-hover focus-visible:outline-2 md:px-4 ' +
           (picked ? 'bg-selected ring-1 ring-inset ring-primary/25' : '')
         }
       >
@@ -244,7 +252,7 @@ function MessageRow({
         <span
           aria-hidden
           className={
-            'grid size-6 place-items-center rounded-md text-[9px] font-semibold ' +
+            'grid size-5 place-items-center rounded-md text-[8px] font-semibold ring-1 ring-inset ring-white/5 ' +
             avatarColors[hue]
           }
         >
@@ -253,7 +261,7 @@ function MessageRow({
         <span className={`truncate ${unread ? 'font-semibold text-strong' : 'text-foreground'}`}>
           {sender}
         </span>
-        <span className="flex min-w-0 items-baseline gap-2 overflow-hidden">
+        <span className="flex min-w-0 items-baseline gap-2 overflow-hidden whitespace-nowrap">
           <span
             className={`min-w-0 shrink-[0.35] truncate ${unread ? 'font-semibold text-strong' : 'text-foreground'}`}
           >
@@ -263,10 +271,12 @@ function MessageRow({
         </span>
         <span className="flex shrink-0 items-center justify-end gap-2 text-[10px] tabular-nums text-muted">
           {item.hasAttachment && <Paperclip size={12} aria-label="Has attachments" />}
-          <span>{dateChip(item.receivedAt)}</span>
-          {item.keywords?.$flagged === true && (
-            <Star size={12} className="text-star" aria-label="Starred" />
-          )}
+          <span className="w-12 shrink-0 text-right">{dateChip(item.receivedAt)}</span>
+          <span className="grid size-3 shrink-0 place-items-center">
+            {item.keywords?.$flagged === true && (
+              <Star size={12} className="text-star" aria-label="Starred" />
+            )}
+          </span>
         </span>
       </button>
     </li>
@@ -1366,6 +1376,59 @@ function ScheduledOutbox({
   )
 }
 
+function UnsubscribeButton({
+  accountId,
+  emailId,
+  host,
+}: {
+  accountId: string
+  emailId: string
+  host: string
+}) {
+  const [state, setState] = useState<'idle' | 'pending' | 'accepted' | 'error'>('idle')
+  const pending = useRef(false)
+  async function request() {
+    if (pending.current || state === 'accepted') return
+    pending.current = true
+    setState('pending')
+    try {
+      await gmail.unsubscribe(accountId, emailId, host)
+      setState('accepted')
+    } catch {
+      setState('error')
+    } finally {
+      pending.current = false
+    }
+  }
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-2 rounded-md border border-border-strong px-2.5 py-2">
+      <span className="min-w-0 flex-1 break-all text-xs text-muted">Mailing list · {host}</span>
+      <button
+        type="button"
+        className={button + ' text-xs'}
+        disabled={state === 'pending' || state === 'accepted'}
+        onClick={() => void request()}
+      >
+        {state === 'pending'
+          ? 'Unsubscribing…'
+          : state === 'accepted'
+            ? 'Request accepted'
+            : 'Unsubscribe'}
+      </button>
+      {state === 'error' && (
+        <p role="alert" className="basis-full text-xs text-muted">
+          The mailing list did not confirm the request. Nothing was opened in your browser.
+        </p>
+      )}
+      {state === 'accepted' && (
+        <p role="status" className="basis-full text-xs text-muted">
+          The mailing list accepted your unsubscribe request.
+        </p>
+      )}
+    </div>
+  )
+}
+
 function Mail({
   client,
   session,
@@ -1387,6 +1450,7 @@ function Mail({
   const [searchOpen, setSearchOpen] = useState(false)
   const [searchInput, setSearchInput] = useState('')
   const searchField = useRef<HTMLInputElement>(null)
+  const messageList = useRef<HTMLDivElement>(null)
   const [search, setSearch] = useState('')
   const [inboxMode, setInboxMode] = useState<SmartMode>('classic')
   const [rules, setRules] = useState<ReadonlyMap<string, SenderRule>>(() => new Map())
@@ -1399,9 +1463,24 @@ function Mail({
   const [composeEpoch, setComposeEpoch] = useState(0)
   const [sendBusy, setSendBusy] = useState(false)
   const [notice, setNotice] = useState('')
+  useEffect(() => {
+    if (!notice) return
+    const timer = window.setTimeout(() => setNotice(''), 9000)
+    return () => window.clearTimeout(timer)
+  }, [notice])
   const [disconnecting, setDisconnecting] = useState(false)
   const disconnectingNow = useRef(false)
   const [showOutbox, setShowOutbox] = useState(false)
+  const [showFollowUps, setShowFollowUps] = useState(false)
+  const [editingFollowUp, setEditingFollowUp] = useState('')
+  const [activeFollowUp, setActiveFollowUp] = useState('')
+  const [followUps, setFollowUps] = useState<FollowUp[]>([])
+  const [followUpNow, setFollowUpNow] = useState(Date.now)
+  const [followUpBusy, setFollowUpBusy] = useState(false)
+  const [followUpNote, setFollowUpNote] = useState('')
+  const followLock = useRef(false)
+  const checkedFollowUps = useRef(new Set<string>())
+  const checkAfter = useRef(0)
   const [scheduleEntries, setScheduleEntries] = useState<ScheduledEntry[]>([])
   const scheduled = useRef<ScheduledEntry[]>([])
   const scheduleLock = useRef(false)
@@ -1446,8 +1525,12 @@ function Mail({
   const canUseSmart = provider === 'gmail' && activeFolder?.role === 'inbox' && !search
   const smartMode = canUseSmart ? inboxMode : 'classic'
   const entries = list.value?.emails ?? []
-  const inboxGroups = smartMode === 'classic' ? messageGroups(entries) : []
-  const smart = smartMode !== 'classic' ? smartGroups(entries, smartMode, rules) : []
+  const due = dueFollowUps(followUps, followUpNow)
+  const dueInInbox = provider === 'gmail' && activeFolder?.role === 'inbox' && !search ? due : []
+  const regularEntries = followUpMessageFilter(entries, dueInInbox)
+  const inboxGroups = smartMode === 'classic' ? messageGroups(regularEntries) : []
+  const smart = smartMode !== 'classic' ? smartGroups(regularEntries, smartMode, rules) : []
+  const reminder = followUps.find((item) => item.id === activeFollowUp || item.emailId === selected)
   const selectedItem = entries.find((item) => item.id === selected)
   const sender = selectedItem ? smartSender(selectedItem) : ''
   const rule = rules.get(sender)
@@ -1464,8 +1547,29 @@ function Mail({
     })
   }
   const folderSections: [string, NativeFolder[]][] = [
-    ['Mailboxes', folders.filter((folder) => folder.role)],
-    ['Folders', folders.filter((folder) => !folder.role)],
+    [
+      'Mailboxes',
+      folders
+        .filter((folder) => folder.role)
+        .sort((a, b) => {
+          const standard = [
+            'inbox',
+            'starred',
+            'flagged',
+            'sent',
+            'drafts',
+            'archive',
+            'junk',
+            'trash',
+          ]
+          const rank = (role: string | null) => {
+            const index = standard.indexOf(role || '')
+            return index === -1 ? standard.length : index
+          }
+          return rank(a.role) - rank(b.role)
+        }),
+    ],
+    ['Labels', folders.filter((folder) => !folder.role)],
   ]
   const canCompose = account?.isReadOnly === false && !compose && !disconnecting
   useEffect(() => {
@@ -1480,7 +1584,13 @@ function Mail({
         event.defaultPrevented
       )
         return
-      if (!event.shiftKey && event.key.toLowerCase() === 'k' && folderId && !showOutbox) {
+      if (
+        !event.shiftKey &&
+        event.key.toLowerCase() === 'k' &&
+        folderId &&
+        !showOutbox &&
+        !showFollowUps
+      ) {
         event.preventDefault()
         setSearchOpen(true)
         searchField.current?.focus()
@@ -1490,13 +1600,50 @@ function Mail({
         setNotice('')
         setComposeSeed(undefined)
         setShowOutbox(false)
+        setShowFollowUps(false)
         setComposeEpoch((epoch) => epoch + 1)
         setCompose(true)
       }
     }
     window.addEventListener('keydown', shortcuts)
     return () => window.removeEventListener('keydown', shortcuts)
-  }, [canCompose, folderId, showOutbox])
+  }, [canCompose, folderId, showOutbox, showFollowUps])
+
+  useEffect(() => {
+    if (compose || showOutbox || showFollowUps) return
+    function navigate(event: KeyboardEvent) {
+      if (
+        event.defaultPrevented ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.shiftKey
+      )
+        return
+      const key = event.key.toLowerCase()
+      if (key !== 'j' && key !== 'k') return
+      if (
+        event.target instanceof Element &&
+        event.target.closest('input, textarea, select, [contenteditable]')
+      )
+        return
+      const rows = Array.from(
+        messageList.current?.querySelectorAll<HTMLButtonElement>('[data-mail-row]') ?? [],
+      )
+      if (!rows.length) return
+      const focused = rows.indexOf(document.activeElement as HTMLButtonElement)
+      const target =
+        focused < 0
+          ? key === 'j'
+            ? 0
+            : rows.length - 1
+          : Math.max(0, Math.min(rows.length - 1, focused + (key === 'j' ? 1 : -1)))
+      event.preventDefault()
+      rows[target].focus()
+    }
+    window.addEventListener('keydown', navigate)
+    return () => window.removeEventListener('keydown', navigate)
+  }, [compose, showOutbox, showFollowUps])
 
   function updateSchedule(next: ScheduledEntry[]) {
     const previous = scheduled.current
@@ -1630,14 +1777,124 @@ function Mail({
     }
   }
 
+  useEffect(() => {
+    if (provider !== 'gmail' || draftSupport.value !== true || !accountId) return
+    let stopped = false
+    async function sync() {
+      if (stopped || disconnectingNow.current || followLock.current) return
+      followLock.current = true
+      const now = Date.now()
+      setFollowUpNow(now)
+      try {
+        let next = await gmailFollowUp.list(accountId)
+        if (stopped) return
+        setFollowUps(next)
+        const pending = dueFollowUps(next, now).find(
+          (entry) => entry.mode === 'waiting_reply' && !checkedFollowUps.current.has(entry.id),
+        )
+        if (pending && now >= checkAfter.current) {
+          checkedFollowUps.current.add(pending.id)
+          checkAfter.current = now + 30_000
+          try {
+            next = await gmailFollowUp.check(accountId, pending.id)
+            if (!stopped) setFollowUps(next)
+          } catch {
+            // Lack of an exact, eligible reply never clears a reminder.
+          }
+        }
+      } catch {
+        if (!stopped) setFollowUpNote('Could not load saved reminders. No reminders were cleared.')
+      } finally {
+        followLock.current = false
+      }
+    }
+    void sync()
+    const interval = window.setInterval(() => void sync(), 15_000)
+    return () => {
+      stopped = true
+      window.clearInterval(interval)
+    }
+  }, [provider, accountId, draftSupport.value])
+
+  async function followAction(
+    action: () => Promise<FollowUp[]>,
+    outcome: string | ((next: FollowUp[]) => string),
+  ) {
+    if (followLock.current || disconnectingNow.current) {
+      setFollowUpNote('Follow-ups are updating. Try again in a moment.')
+      return false
+    }
+    followLock.current = true
+    setFollowUpBusy(true)
+    try {
+      const next = await action()
+      setFollowUps(next)
+      setFollowUpNow(Date.now())
+      setFollowUpNote('')
+      setNotice(typeof outcome === 'string' ? outcome : outcome(next))
+      return true
+    } catch {
+      setFollowUpNote('Could not update this reminder. It may still be saved.')
+      setNotice('Could not update this reminder. Check Follow-ups before trying again.')
+      return false
+    } finally {
+      setFollowUpBusy(false)
+      followLock.current = false
+    }
+  }
+
+  function chooseMessage(id: string) {
+    setActiveFollowUp('')
+    setEditingFollowUp('')
+    setSelected(id)
+  }
+  async function chooseFollowUp(entry: FollowUp) {
+    if (disconnectingNow.current || compose) return
+    try {
+      const id = await gmailFollowUp.resolve(accountId, entry.id)
+      if (disconnectingNow.current) return
+      setActiveFollowUp(entry.id)
+      setEditingFollowUp('')
+      setSelected(id)
+      setShowFollowUps(false)
+      setShowOutbox(false)
+    } catch {
+      setNotice(
+        'Could not find the original message for that reminder. The reminder is still saved.',
+      )
+    }
+  }
+  const closeMessage = () => chooseMessage('')
+  const dismissFollowUp = (id: string) =>
+    void followAction(() => gmailFollowUp.dismiss(accountId, id), 'Follow-up marked done.')
+  const checkFollowUp = (id: string) =>
+    void followAction(
+      () => gmailFollowUp.check(accountId, id),
+      (next) =>
+        next.some((entry) => entry.id === id)
+          ? 'No matching reply found yet. The reminder is still saved.'
+          : 'A matching reply was found. The reminder is complete.',
+    )
+  function saveFollowUp(days: number, mode: FollowUpMode) {
+    if (!selected) return
+    if (reminder) checkedFollowUps.current.delete(reminder.id)
+    void followAction(
+      () => gmailFollowUp.add(accountId, selected, days, mode),
+      'Reminder saved.',
+    ).then((saved) => {
+      if (saved) setEditingFollowUp('')
+    })
+  }
+
   function applySearch(text: string) {
     setSearch(text.trim())
     setPage(0)
-    setSelected('')
+    closeMessage()
   }
   function switchFolder(id: string) {
     setFolder(id)
     setShowOutbox(false)
+    setShowFollowUps(false)
     setSearchOpen(false)
     setSearchInput('')
     applySearch('')
@@ -1666,7 +1923,7 @@ function Mail({
       mailActionLock.current
     )
       return
-    if (action === 'archive' && activeFolder?.role !== 'inbox') return
+    if (action === 'archive' && (activeFolder?.role !== 'inbox' || !selectedItem)) return
     const id = selected
     const read = !message.value.keywords?.$seen
     mailActionLock.current = true
@@ -1707,14 +1964,25 @@ function Mail({
   }
 
   return (
-    <main className="flex h-full min-h-0 flex-col bg-sidebar">
+    <main className="relative flex h-full min-h-0 flex-col bg-sidebar">
       {notice && (
-        <p role="status" className="border-b border-border-strong px-4 py-2 text-sm">
-          {notice}
-        </p>
+        <div className="absolute right-4 bottom-10 z-30 flex max-w-sm items-center gap-2 rounded-lg border border-border-strong bg-raised px-3 py-2 text-xs shadow-lg">
+          <p role="status">{notice}</p>
+          <button
+            type="button"
+            aria-label="Dismiss status"
+            className="shrink-0 rounded p-1 text-muted hover:bg-hover focus-visible:outline-2"
+            onClick={() => setNotice('')}
+          >
+            <X size={13} aria-hidden />
+          </button>
+        </div>
       )}
-      <div className="grid min-h-0 flex-1 grid-cols-[minmax(152px,0.2fr)_minmax(0,1fr)] gap-1 pr-1.5 py-1.5">
-        <aside aria-label="Mail accounts and folders" className="min-w-0 overflow-auto px-3">
+      <div className="grid min-h-0 flex-1 grid-cols-[clamp(150px,15.3vw,218px)_minmax(0,1fr)] gap-1 pr-1.5 py-1.5">
+        <aside
+          aria-label="Mail accounts and folders"
+          className="flex min-w-0 flex-col overflow-auto px-2.5"
+        >
           <div className="mb-2 flex h-11 items-center gap-1.5 px-1">
             <img src={appIcon} alt="" className="size-5 shrink-0 light:brightness-0" />
             <h1 className="mr-auto min-w-0">
@@ -1730,6 +1998,7 @@ function Mail({
                 setNotice('')
                 setComposeSeed(undefined)
                 setShowOutbox(false)
+                setShowFollowUps(false)
                 setComposeEpoch((epoch) => epoch + 1)
                 setCompose(true)
               }}
@@ -1738,47 +2007,25 @@ function Mail({
               <SquarePen size={17} aria-hidden />
             </button>
           </div>
-          <label className={label}>
-            <span className="sr-only">
-              <UserRound size={13} aria-hidden /> Account
-            </span>
-            <select
-              className={input + ' text-xs'}
-              value={accountId}
-              disabled={compose || disconnecting}
-              onChange={(e) => {
-                setRules(new Map())
-                setAccountId(e.target.value)
-                switchFolder('')
-              }}
-            >
-              {session.accounts.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          {account?.isReadOnly && <p className={muted + ' mt-2'}>Read-only account</p>}
-          <nav className="mt-4 grid gap-0.5" aria-label="Folders">
+          <nav className="grid gap-0.5" aria-label="Folders">
             {folderSections.map(([heading, items]) => {
               if (!items.length) return null
               return (
                 <div key={heading} className="mb-3 grid gap-0.5">
-                  <h2 className="mb-1 px-2 text-[11px] font-semibold uppercase tracking-wider text-muted">
-                    {heading}
-                  </h2>
+                  {heading !== 'Mailboxes' && (
+                    <h2 className="mb-1 px-2 text-[10px] font-medium text-faint">{heading}</h2>
+                  )}
                   {items.map((item) => {
                     const Icon = roleIcons.get(item.role ?? '') ?? Folder
-                    const active = !showOutbox && item.id === folderId
+                    const active = !showOutbox && !showFollowUps && item.id === folderId
                     return (
                       <button
                         key={item.id}
                         aria-current={active ? 'page' : undefined}
                         type="button"
                         className={
-                          'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-hover focus-visible:outline-2 ' +
-                          (active ? 'bg-selected font-semibold text-strong' : 'text-foreground')
+                          'flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-[12px] hover:bg-hover focus-visible:outline-2 ' +
+                          (active ? 'bg-selected font-semibold text-strong' : 'text-muted')
                         }
                         onClick={() => switchFolder(item.id)}
                         title={item.name}
@@ -1806,7 +2053,8 @@ function Mail({
                 disabled={compose || disconnecting}
                 className={`flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-hover focus-visible:outline-2 disabled:opacity-40 ${showOutbox ? 'bg-selected font-semibold text-strong' : 'text-foreground'}`}
                 onClick={() => {
-                  setSelected('')
+                  closeMessage()
+                  setShowFollowUps(false)
                   setShowOutbox(true)
                 }}
               >
@@ -1814,6 +2062,26 @@ function Mail({
                 {!!queuedCount && (
                   <span className="ml-auto rounded-full bg-raised px-1.5 text-[11px]">
                     {queuedCount}
+                  </span>
+                )}
+              </button>
+            )}
+            {provider === 'gmail' && draftSupport.value === true && (
+              <button
+                type="button"
+                aria-current={showFollowUps ? 'page' : undefined}
+                disabled={compose || disconnecting}
+                className={`flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-hover focus-visible:outline-2 disabled:opacity-40 ${showFollowUps ? 'bg-selected font-semibold text-strong' : 'text-foreground'}`}
+                onClick={() => {
+                  closeMessage()
+                  setShowOutbox(false)
+                  setShowFollowUps(true)
+                }}
+              >
+                <Calendar size={16} className="shrink-0" aria-hidden /> Follow-ups
+                {due.length > 0 && (
+                  <span className="ml-auto rounded-full bg-raised px-1.5 text-[11px]">
+                    {due.length}
                   </span>
                 )}
               </button>
@@ -1828,7 +2096,42 @@ function Mail({
               </p>
             )}
           </nav>
-          <div className="mt-2 border-t border-border-strong/60 pt-2">
+          <div className="mt-4 grid gap-1.5 px-2 pt-1">
+            <h2 className="text-[10px] font-medium text-faint">Accounts</h2>
+            <div className="flex min-w-0 items-center gap-2 py-1">
+              <span
+                aria-hidden
+                className="size-3.5 shrink-0 rounded-full bg-gradient-to-br from-sky-300 via-indigo-400 to-violet-600 shadow-sm"
+              />
+              {session.accounts.length > 1 ? (
+                <label className="min-w-0 flex-1">
+                  <span className="sr-only">Account</span>
+                  <select
+                    className="w-full truncate bg-sidebar text-xs focus-visible:outline-2"
+                    value={accountId}
+                    disabled={compose || disconnecting}
+                    onChange={(e) => {
+                      setRules(new Map())
+                      setAccountId(e.target.value)
+                      switchFolder('')
+                    }}
+                  >
+                    {session.accounts.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : (
+                <span className="truncate text-xs text-foreground" title={account?.name}>
+                  {account?.name || 'Account'}
+                </span>
+              )}
+            </div>
+            {account?.isReadOnly && <p className="text-[10px] text-muted">Read-only</p>}
+          </div>
+          <div className="mt-auto border-t border-border-strong/60 py-2">
             <button
               className="inline-flex items-center gap-1.5 rounded-md px-2 py-1.5 text-xs text-muted hover:bg-hover focus-visible:outline-2"
               type="button"
@@ -1840,7 +2143,7 @@ function Mail({
             <p className="px-2 py-1 text-[10px] text-muted">
               {client === gmail || client === jmap
                 ? provider === 'gmail'
-                  ? 'Gmail · Session only'
+                  ? 'Gmail connected'
                   : 'JMAP · Session only'
                 : 'Fixture UI test · No real mail'}
             </p>
@@ -1849,7 +2152,19 @@ function Mail({
         <div
           className={`grid min-h-0 min-w-0 overflow-hidden rounded-lg border border-border-strong bg-background ${readerOpen ? 'grid-cols-[minmax(245px,0.88fr)_minmax(0,1fr)]' : 'grid-cols-1'}`}
         >
-          {showOutbox ? (
+          {showFollowUps ? (
+            <FollowUpList
+              full
+              entries={followUps}
+              now={followUpNow}
+              choose={(entry) => void chooseFollowUp(entry)}
+              done={dismissFollowUp}
+              check={checkFollowUp}
+              busy={followUpBusy}
+              note={followUpNote}
+              close={() => setShowFollowUps(false)}
+            />
+          ) : showOutbox ? (
             <ScheduledOutbox
               entries={scheduleEntries}
               cancel={(id) => void scheduleAction(() => gmailSchedule.cancel(accountId, id))}
@@ -1868,42 +2183,51 @@ function Mail({
                 aria-label={title}
                 className={`flex min-h-0 min-w-0 flex-col ${readerOpen ? 'border-r border-border-strong' : ''}`}
               >
-                <div className="flex min-w-0 items-center gap-2 px-4 pt-3">
-                  <h2 className="truncate text-lg font-semibold">{title}</h2>
-                  {list.value?.total != null && (
-                    <span className="shrink-0 rounded-full bg-raised px-2 py-0.5 text-[10px] tabular-nums text-muted">
-                      {list.value.total.toLocaleString()} messages
+                <div className="px-5 pt-4">
+                  <div className="mb-1.5 flex items-center gap-1.5 text-[10px] text-faint">
+                    <span>Mail</span>
+                    <ChevronRight size={11} aria-hidden />
+                    <span className="truncate">
+                      {account?.name || (provider === 'gmail' ? 'Gmail' : 'JMAP')}
                     </span>
-                  )}
-                  <button
-                    type="button"
-                    aria-label="Refresh"
-                    title="Refresh"
-                    className="ml-auto rounded-md p-1.5 text-muted hover:bg-hover focus-visible:outline-2"
-                    onClick={() => setRefresh((n) => n + 1)}
-                    disabled={disconnecting}
-                  >
-                    <RefreshCw size={15} aria-hidden />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="Show folder search"
-                    title="Search · Ctrl/⌘ + K"
-                    aria-expanded={searchOpen}
-                    className="rounded-md p-1.5 text-muted hover:bg-hover focus-visible:outline-2"
-                    disabled={!folderId}
-                    onClick={() => {
-                      if (searchOpen && !search) {
-                        setSearchOpen(false)
-                        setSearchInput('')
-                      } else {
-                        setSearchOpen(true)
-                        searchField.current?.focus()
-                      }
-                    }}
-                  >
-                    <Search size={15} aria-hidden />
-                  </button>
+                  </div>
+                  <div className="flex min-w-0 items-center gap-2 pb-3">
+                    <h2 className="truncate text-lg font-semibold">{title}</h2>
+                    {list.value?.total != null && (
+                      <span className="shrink-0 rounded-full bg-raised px-2 py-0.5 text-[10px] tabular-nums text-muted">
+                        {list.value.total.toLocaleString()}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      aria-label="Refresh"
+                      title="Refresh"
+                      className="ml-auto rounded-md p-1.5 text-muted hover:bg-hover focus-visible:outline-2"
+                      onClick={() => setRefresh((n) => n + 1)}
+                      disabled={disconnecting}
+                    >
+                      <RefreshCw size={15} aria-hidden />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Show folder search"
+                      title="Search · Ctrl/⌘ + K"
+                      aria-expanded={searchOpen}
+                      className="rounded-md p-1.5 text-muted hover:bg-hover focus-visible:outline-2"
+                      disabled={!folderId}
+                      onClick={() => {
+                        if (searchOpen && !search) {
+                          setSearchOpen(false)
+                          setSearchInput('')
+                        } else {
+                          setSearchOpen(true)
+                          searchField.current?.focus()
+                        }
+                      }}
+                    >
+                      <Search size={15} aria-hidden />
+                    </button>
+                  </div>
                 </div>
                 {folderId && searchOpen && (
                   <form
@@ -1963,20 +2287,24 @@ function Mail({
                         key={mode}
                         type="button"
                         aria-pressed={inboxMode === mode}
-                        className={`inline-flex items-center gap-1.5 border-b-2 px-2.5 py-2 text-xs font-medium hover:bg-hover focus-visible:outline-2 ${inboxMode === mode ? 'border-primary text-strong' : 'border-transparent text-muted'}`}
+                        className={`inline-flex items-center gap-1.5 border-b-2 px-2.5 py-2.5 text-xs font-medium hover:bg-hover focus-visible:outline-2 ${mode === 'focused' ? 'ml-auto' : ''} ${inboxMode === mode ? 'border-primary text-strong' : 'border-transparent text-muted'}`}
                         onClick={() => setInboxMode(mode)}
                       >
-                        <Icon size={14} aria-hidden /> {name}
+                        {mode === 'focused' && <Icon size={13} aria-hidden />} {name}
                       </button>
                     ))}
-                    {smartMode !== 'classic' && (
-                      <span className="ml-auto px-2 text-[10px] text-muted">
-                        Groups on this page
-                      </span>
-                    )}
                   </div>
                 )}
-                <div className="min-h-0 flex-1 overflow-auto">
+                <div ref={messageList} className="@container min-h-0 flex-1 overflow-auto">
+                  {dueInInbox.length > 0 && (
+                    <FollowUpList
+                      entries={dueInInbox}
+                      now={followUpNow}
+                      choose={(entry) => void chooseFollowUp(entry)}
+                      done={dismissFollowUp}
+                      busy={followUpBusy}
+                    />
+                  )}
                   {smart.map(([group, items]) => (
                     <SmartSection
                       key={JSON.stringify([smartMode, accountId, page, group])}
@@ -1986,12 +2314,12 @@ function Mail({
                         group,
                       )}
                       selected={selected}
-                      choose={setSelected}
+                      choose={chooseMessage}
                     />
                   ))}
                   {inboxGroups.map(([heading, items]) => (
                     <section key={heading} aria-label={heading}>
-                      <h3 className="sticky top-0 z-10 bg-background/95 px-3 pt-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-muted">
+                      <h3 className="sticky top-0 z-10 border-b border-border/50 bg-background/95 px-5 py-2 text-[11px] font-medium text-muted">
                         {heading}
                       </h3>
                       <ul>
@@ -2000,7 +2328,7 @@ function Mail({
                             key={item.id}
                             item={item}
                             picked={selected === item.id}
-                            choose={() => setSelected(item.id)}
+                            choose={() => chooseMessage(item.id)}
                           />
                         ))}
                       </ul>
@@ -2017,20 +2345,34 @@ function Mail({
                   )}
                 </div>
                 {folderId && (
-                  <footer className="flex flex-wrap items-center justify-between gap-1.5 border-t border-border-strong p-2">
+                  <footer className="flex flex-wrap items-center gap-1.5 border-t border-border-strong/75 px-3 py-1.5">
+                    <span
+                      className="mr-auto inline-flex items-center gap-1.5 text-[10px] text-faint"
+                      aria-label="Account connected"
+                    >
+                      <span className="size-1.5 rounded-full bg-emerald-400/80" aria-hidden />{' '}
+                      Connected
+                    </span>
                     <button
-                      className={button}
+                      className="rounded px-1.5 py-0.5 text-[11px] text-muted hover:bg-hover disabled:opacity-40 focus-visible:outline-2"
                       disabled={page === 0}
                       onClick={() => {
                         setPage((n) => Math.max(0, n - 1))
-                        setSelected('')
+                        closeMessage()
                       }}
                     >
                       <ChevronLeft size={14} className="inline-block" aria-hidden /> Previous
                     </button>
+                    <span
+                      className="mr-2 hidden gap-1 text-[10px] text-faint xl:inline-flex"
+                      title="J and K navigate; Enter opens a message"
+                    >
+                      <kbd className="rounded border border-border bg-raised px-1">J</kbd>
+                      <kbd className="rounded border border-border bg-raised px-1">K</kbd> Navigate
+                    </span>
                     <span className="text-xs text-muted">Page {page + 1}</span>
                     <button
-                      className={button}
+                      className="rounded px-1.5 py-0.5 text-[11px] text-muted hover:bg-hover disabled:opacity-40 focus-visible:outline-2"
                       disabled={
                         !list.value?.emails.length ||
                         (list.value.total != null
@@ -2039,7 +2381,7 @@ function Mail({
                       }
                       onClick={() => {
                         setPage((n) => n + 1)
-                        setSelected('')
+                        closeMessage()
                       }}
                     >
                       Next <ChevronRight size={14} className="inline-block" aria-hidden />
@@ -2091,7 +2433,7 @@ function Mail({
                     aria-label="Close message"
                     title="Close message"
                     className="float-right ml-2 rounded-md p-1.5 text-muted hover:bg-hover focus-visible:outline-2"
-                    onClick={() => setSelected('')}
+                    onClick={closeMessage}
                   >
                     <X size={16} aria-hidden />
                   </button>
@@ -2164,10 +2506,13 @@ function Mail({
                           </div>
                         )}
                         {provider === 'gmail' && (
-                          <div className="mt-2 flex flex-wrap gap-1.5" aria-label="Message actions">
+                          <div
+                            className="mt-2 flex flex-wrap gap-0.5 border-y border-border-strong/65 py-1"
+                            aria-label="Message actions"
+                          >
                             <button
                               type="button"
-                              className={button + ' text-xs'}
+                              className="rounded px-2 py-1.5 text-xs text-muted hover:bg-hover hover:text-foreground disabled:opacity-45 focus-visible:outline-2"
                               disabled={!canCompose}
                               onClick={() => respond('reply')}
                             >
@@ -2175,7 +2520,7 @@ function Mail({
                             </button>
                             <button
                               type="button"
-                              className={button + ' text-xs'}
+                              className="rounded px-2 py-1.5 text-xs text-muted hover:bg-hover hover:text-foreground disabled:opacity-45 focus-visible:outline-2"
                               disabled={!canCompose}
                               onClick={() => respond('forward')}
                             >
@@ -2184,17 +2529,32 @@ function Mail({
                             </button>
                             <button
                               type="button"
-                              className={button + ' text-xs'}
+                              className="rounded px-2 py-1.5 text-xs text-muted hover:bg-hover hover:text-foreground disabled:opacity-45 focus-visible:outline-2"
                               disabled={mailActionBusy || account?.isReadOnly !== false}
                               onClick={() => void changeMessage('read')}
                             >
                               <MailOpen size={14} className="mr-1 inline-block" aria-hidden />{' '}
                               {message.value.keywords?.$seen ? 'Mark unread' : 'Mark as read'}
                             </button>
-                            {activeFolder?.role === 'inbox' && (
+                            {draftSupport.value === true && (
                               <button
                                 type="button"
-                                className={button + ' text-xs'}
+                                className="rounded px-2 py-1.5 text-xs text-muted hover:bg-hover hover:text-foreground disabled:opacity-45 focus-visible:outline-2"
+                                aria-expanded={editingFollowUp === selected}
+                                onClick={() =>
+                                  setEditingFollowUp((value) =>
+                                    value === selected ? '' : selected,
+                                  )
+                                }
+                              >
+                                <Calendar size={14} className="mr-1 inline-block" aria-hidden />{' '}
+                                {reminder ? 'Edit follow-up' : 'Follow up'}
+                              </button>
+                            )}
+                            {activeFolder?.role === 'inbox' && selectedItem && (
+                              <button
+                                type="button"
+                                className="rounded px-2 py-1.5 text-xs text-muted hover:bg-hover hover:text-foreground disabled:opacity-45 focus-visible:outline-2"
                                 disabled={mailActionBusy || account?.isReadOnly !== false}
                                 onClick={() => void changeMessage('archive')}
                               >
@@ -2203,6 +2563,34 @@ function Mail({
                               </button>
                             )}
                           </div>
+                        )}
+                        {reminder && (
+                          <p className="mt-1 text-xs text-muted">
+                            {reminder.mode === 'waiting_reply' ? 'Waiting for reply' : 'Follow up'}{' '}
+                            · {new Date(reminder.dueAt).toLocaleDateString()}
+                          </p>
+                        )}
+                        {provider === 'gmail' &&
+                          draftSupport.value === true &&
+                          editingFollowUp === selected && (
+                            <FollowUpEditor
+                              key={selected}
+                              current={reminder}
+                              sentFolder={
+                                activeFolder?.role === 'sent' || reminder?.mode === 'waiting_reply'
+                              }
+                              busy={followUpBusy}
+                              save={saveFollowUp}
+                              cancel={() => setEditingFollowUp('')}
+                            />
+                          )}
+                        {provider === 'gmail' && message.value.unsubscribe?.host && (
+                          <UnsubscribeButton
+                            key={selected + ':' + message.value.unsubscribe.host}
+                            accountId={accountId}
+                            emailId={selected}
+                            host={message.value.unsubscribe.host}
+                          />
                         )}
                         {provider === 'gmail' && !!message.value.attachments?.length ? (
                           <div className="mt-3">

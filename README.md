@@ -29,6 +29,9 @@ directly.
   group Gmail messages on the current page without changing Gmail labels.
 - Edit and recover a local Gmail draft on macOS or Linux. Unconfirmed sends
   are never retried automatically.
+- Set local follow-up reminders that return to the top of the inbox when due.
+- Unsubscribe in one click when Gmail provides enough evidence that the sender
+  supports it, without opening a web page.
 - Schedule Gmail messages on macOS or Linux. The queue stays on this device;
   overdue messages send after you reopen the app and reconnect Gmail.
 - Connect to a generic JMAP server using its exact HTTPS session URL.

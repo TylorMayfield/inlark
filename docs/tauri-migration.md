@@ -100,6 +100,25 @@ memory and are not kept in saved drafts. Schedule Send does not support file
 attachments or threaded replies yet. No attached file is opened or executed
 by inlark.
 
+## Gmail follow-ups and one-click unsubscribe
+
+Open a message and choose **Follow up**. Set a reminder in days, or choose
+**If no reply** on a sent message. Due reminders move to the top of the inbox
+with a local tag; they do not change Gmail labels. The **Follow-ups** view
+also lists upcoming reminders. On macOS and Linux they persist privately per
+account, without Gmail sync. When Inlark is connected, it can complete a
+waiting reminder if a newer Inbox reply references the exact original ID and
+comes from a recipient. Missing, automated, or ambiguous replies leave the
+reminder visible. An archived message can be reopened through All Mail when
+its identity is verified.
+
+**Unsubscribe** appears for supported Gmail list mail with matching one-click
+headers and Gmail-reported passing signature evidence. Clicking it sends
+one HTTPS request without opening a browser. No request is sent by reading
+the message. Website-only and email-only methods are not offered. A successful
+HTTP response means the list accepted the request, not that a future message
+can never arrive.
+
 ## Before relying on this build daily
 
 - Verify real Gmail sign-in, read/search, send and Sent behavior in the native

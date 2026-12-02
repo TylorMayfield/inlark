@@ -4,6 +4,7 @@ import {
   messageGroups,
   nativeGmail,
   nativeGmailDrafts,
+  nativeGmailFollowUp,
   nativeGmailSchedule,
   nativeJmap,
   normalizeGmailPassword,
@@ -140,6 +141,33 @@ describe('native JMAP renderer contract', () => {
       ['gmail_schedule_reconcile', { accountId, id: 'id' }],
       ['gmail_schedule_cancel', { accountId, id: 'id' }],
       ['gmail_schedule_remove', { accountId, id: 'id' }],
+    ])
+  })
+
+  it('scopes follow-ups and one-click unsubscribe to a chosen account and message', async () => {
+    const invoke = vi.fn(
+      async <T>(_name: string, _args?: Record<string, unknown>) => undefined as T,
+    )
+    const followUp = nativeGmailFollowUp(invoke)
+    await followUp.list('account')
+    await followUp.add('account', 'message', 3, 'waiting_reply')
+    await followUp.resolve('account', 'reminder')
+    await followUp.check('account', 'reminder')
+    await followUp.dismiss('account', 'reminder')
+    await nativeGmail(invoke).unsubscribe('account', 'message', 'list.example.test')
+    expect(invoke.mock.calls).toEqual([
+      ['gmail_followup_list', { accountId: 'account' }],
+      [
+        'gmail_followup_add',
+        { accountId: 'account', emailId: 'message', days: 3, mode: 'waiting_reply' },
+      ],
+      ['gmail_followup_resolve', { accountId: 'account', id: 'reminder' }],
+      ['gmail_followup_check', { accountId: 'account', id: 'reminder' }],
+      ['gmail_followup_dismiss', { accountId: 'account', id: 'reminder' }],
+      [
+        'gmail_unsubscribe',
+        { accountId: 'account', emailId: 'message', expectedHost: 'list.example.test' },
+      ],
     ])
   })
 
