@@ -26,9 +26,28 @@ export type NativeMessage = {
   smartCategory?: SmartCategory
   isImportant?: boolean
 }
-export type NativeBody = NativeMessage & { textBody?: string | null; htmlBody?: string | null }
+export type NativeAttachment = {
+  id: string
+  filename: string
+  contentType: string
+  size?: number | null
+}
+export type NativeAttachmentBytes = { filename: string; contentType: string; base64: string }
+export type NativeThreading = { inReplyTo: string; references: string[] }
+export type NativeBody = NativeMessage & {
+  textBody?: string | null
+  htmlBody?: string | null
+  attachments?: NativeAttachment[]
+  messageId?: string | null
+  replyTo?: NativeAddress[] | null
+  references?: string[] | null
+}
 export type NativeList = { position: number; total?: number | null; emails: NativeMessage[] }
 export type CopyRecipients = { cc: NativeAddress[]; bcc: NativeAddress[] }
+export type GmailSendOptions = Partial<CopyRecipients> & {
+  attachments?: NativeAttachmentBytes[]
+  threading?: NativeThreading
+}
 export type GmailRecipients = CopyRecipients & { to: NativeAddress[] }
 export type NativeIdentity = Required<Pick<NativeAddress, 'email'>> & {
   id: string
@@ -75,7 +94,7 @@ export function nativeJmap(invoke: Invoke) {
       to: NativeAddress[],
       subject: string,
       textBody: string,
-      _copies?: CopyRecipients,
+      _options?: GmailSendOptions,
     ) => invoke<NativeSend>('jmap_send', { accountId, identityId, to, subject, textBody }),
   }
 }
@@ -87,8 +106,9 @@ function sendGmail(invoke: Invoke) {
     to: NativeAddress[],
     subject: string,
     textBody: string,
-    copies?: CopyRecipients,
-  ) => invoke<NativeSend>('gmail_send', { accountId, identityId, to, subject, textBody, ...copies })
+    options?: GmailSendOptions,
+  ) =>
+    invoke<NativeSend>('gmail_send', { accountId, identityId, to, subject, textBody, ...options })
 }
 
 export function nativeGmail(invoke: Invoke) {
@@ -100,6 +120,12 @@ export function nativeGmail(invoke: Invoke) {
   return {
     ...client,
     send: sendGmail(invoke),
+    attachment: (accountId: string, emailId: string, partId: string) =>
+      invoke<NativeAttachmentBytes>('gmail_attachment_get', { accountId, emailId, partId }),
+    setRead: (accountId: string, emailId: string, read: boolean) =>
+      invoke<void>('gmail_set_read', { accountId, emailId, read }),
+    archive: (accountId: string, emailId: string) =>
+      invoke<void>('gmail_archive', { accountId, emailId }),
   }
 }
 
@@ -124,6 +150,7 @@ export type GmailDraft = {
   subject: string
   body: string
   submissionPending: boolean
+  threading?: NativeThreading
 }
 
 export const blankGmailDraft = (): GmailDraft => ({

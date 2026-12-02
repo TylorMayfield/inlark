@@ -74,6 +74,27 @@ pub async fn gmail_identities(
     mail::identities(&state, &account_id)
 }
 #[tauri::command]
+pub async fn gmail_set_read(
+    state: State<'_, GmailState>,
+    account_id: String,
+    email_id: String,
+    read: bool,
+) -> Result<()> {
+    let state = state.inner().clone();
+    blocking(move || mail::set_read(&state, &account_id, &email_id, read)).await
+}
+
+#[tauri::command]
+pub async fn gmail_archive(
+    state: State<'_, GmailState>,
+    account_id: String,
+    email_id: String,
+) -> Result<()> {
+    let state = state.inner().clone();
+    blocking(move || mail::archive(&state, &account_id, &email_id)).await
+}
+
+#[tauri::command]
 pub fn gmail_drafts_supported() -> bool {
     cfg!(unix)
 }
@@ -127,6 +148,17 @@ pub async fn gmail_draft_clear(
 }
 
 #[tauri::command]
+pub async fn gmail_attachment_get(
+    state: State<'_, GmailState>,
+    account_id: String,
+    email_id: String,
+    part_id: String,
+) -> Result<mail::AttachmentBytes> {
+    let state = state.inner().clone();
+    blocking(move || mail::attachment_get(&state, &account_id, &email_id, &part_id)).await
+}
+
+#[tauri::command]
 pub async fn gmail_send(
     state: State<'_, GmailState>,
     drafts: State<'_, Store>,
@@ -137,6 +169,8 @@ pub async fn gmail_send(
     bcc: Option<Vec<Address>>,
     subject: String,
     text_body: String,
+    attachments: Option<Vec<mail::OutboundAttachment>>,
+    threading: Option<mail::Threading>,
 ) -> Result<SendOutcome> {
     let state = state.inner().clone();
     let drafts = drafts.inner().clone();
@@ -145,6 +179,10 @@ pub async fn gmail_send(
             to,
             cc: cc.unwrap_or_default(),
             bcc: bcc.unwrap_or_default(),
+        };
+        let options = mail::SubmissionOptions {
+            attachments: attachments.unwrap_or_default(),
+            threading,
         };
         #[cfg(unix)]
         {
@@ -164,6 +202,7 @@ pub async fn gmail_send(
                 subject: subject.clone(),
                 body: text_body.clone(),
                 submission_pending: false,
+                threading: options.threading.clone(),
             };
             drafts.submit(&account_id, candidate, || {
                 mail::send(
@@ -173,6 +212,7 @@ pub async fn gmail_send(
                     recipients,
                     subject,
                     text_body,
+                    options,
                 )
             })
         }
@@ -186,6 +226,7 @@ pub async fn gmail_send(
                 recipients,
                 subject,
                 text_body,
+                options,
             )
         }
     })

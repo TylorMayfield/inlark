@@ -3,6 +3,8 @@ import {
   BadgeCheck,
   Calendar,
   Check,
+  Download,
+  Forward,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -15,6 +17,8 @@ import {
   MailMinus,
   Paperclip,
   RefreshCw,
+  Reply,
+  MailOpen,
   Rows3,
   Search,
   Send,
@@ -47,6 +51,8 @@ import {
   type GmailDraft,
   type GmailRecipients,
   type NativeAddress,
+  type NativeAttachment,
+  type NativeAttachmentBytes,
   type NativeBody,
   type NativeConnect,
   type NativeFolder,
@@ -75,6 +81,16 @@ import {
   type ScheduledMessage,
   type OutboxState,
 } from './scheduled-mail'
+
+import {
+  attachmentBytes,
+  attachmentCount,
+  encodeAttachment,
+  responseDraft,
+  safeAttachmentName,
+  type ComposeSeed,
+  type ResponseMode,
+} from './mail-actions'
 
 const jmap = nativeJmap(invoke)
 const gmail = nativeGmail(invoke)
@@ -514,11 +530,93 @@ function Connect({
           </div>
         </form>
         <p className={muted}>
-          Attachments and rich-text compose aren’t supported yet. Gmail draft recovery is local to
-          this device on macOS and Linux.
+          Gmail attachments are optional. Plain-text draft recovery stays on this device on macOS
+          and Linux.
         </p>
       </div>
     </main>
+  )
+}
+
+function attachmentData(value: NativeAttachmentBytes) {
+  if (value.base64.length > 4 * Math.ceil(attachmentBytes / 3))
+    throw new Error('File exceeds limit')
+  const binary = atob(value.base64)
+  if (binary.length > attachmentBytes) throw new Error('File exceeds limit')
+  return Uint8Array.from(binary, (char) => char.charCodeAt(0))
+}
+
+function FileDownload({
+  accountId,
+  emailId,
+  file,
+}: {
+  accountId: string
+  emailId: string
+  file: NativeAttachment
+}) {
+  const [download, setDownload] = useState<{ url: string; filename: string } | null>(null)
+  const [status, setStatus] = useState<'idle' | 'loading' | 'error'>('idle')
+  const inFlight = useRef(false)
+  const active = useRef(true)
+  const currentUrl = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    active.current = true
+    return () => {
+      active.current = false
+      if (currentUrl.current) URL.revokeObjectURL(currentUrl.current)
+    }
+  }, [])
+  async function prepare() {
+    if (inFlight.current) return
+    inFlight.current = true
+    setStatus('loading')
+    try {
+      const data = await gmail.attachment(accountId, emailId, file.id)
+      if (!active.current) return
+      const bytes = attachmentData(data)
+      if (currentUrl.current) URL.revokeObjectURL(currentUrl.current)
+      const url = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }))
+      currentUrl.current = url
+      setDownload({ url, filename: safeAttachmentName(data.filename || file.filename) })
+      setStatus('idle')
+    } catch {
+      if (active.current) setStatus('error')
+    } finally {
+      inFlight.current = false
+    }
+  }
+  const label = safeAttachmentName(file.filename)
+  return (
+    <li className="flex flex-wrap items-center gap-2 rounded-md border border-border-strong px-2.5 py-2 text-xs">
+      <Paperclip size={15} className="shrink-0 text-muted" aria-hidden />
+      <span className="min-w-0 flex-1 break-all">{label}</span>
+      {download ? (
+        <a
+          className={button + ' text-xs'}
+          href={download.url}
+          download={download.filename}
+          aria-label={`Save ${label}`}
+        >
+          <Download size={13} className="mr-1 inline-block" aria-hidden /> Save file
+        </a>
+      ) : (
+        <button
+          type="button"
+          className={button + ' text-xs'}
+          onClick={() => void prepare()}
+          disabled={status === 'loading'}
+          aria-label={`Prepare download for ${label}`}
+        >
+          {status === 'loading' ? 'Preparing…' : 'Download'}
+        </button>
+      )}
+      {status === 'error' && (
+        <p className="basis-full text-muted" role="alert">
+          Could not prepare this attachment. It may be over the 8 MB limit.
+        </p>
+      )}
+    </li>
   )
 }
 
@@ -530,6 +628,7 @@ function Composer({
   onSent,
   busyChange,
   loadedDraft,
+  seed,
   gmailMode,
   scheduleMessage,
 }: {
@@ -540,20 +639,29 @@ function Composer({
   onSent: (text: string) => void
   busyChange: (busy: boolean) => void
   loadedDraft?: GmailDraft | null
+  seed?: ComposeSeed
   gmailMode: boolean
   scheduleMessage?: (value: ScheduledMessage, expectedDraft?: GmailDraft) => Promise<boolean>
 }) {
   const [identity, setIdentity] = useState(identities[0]?.id || '')
-  const [draft, setDraft] = useState<GmailDraft>(() => ({ ...blankGmailDraft(), ...loadedDraft }))
+  const [draft, setDraft] = useState<GmailDraft>(() => ({
+    ...blankGmailDraft(),
+    ...(loadedDraft ?? seed?.draft),
+  }))
   const local = loadedDraft !== undefined
   const { recipient, cc, bcc, subject, body } = draft
   const [showCopies, setShowCopies] = useState(!!(cc || bcc))
+  const [files, setFiles] = useState<File[]>([])
+  const [includedOriginals, setIncludedOriginals] = useState(false)
+  const originalAttachments = loadedDraft ? undefined : seed?.original
   const [showSchedule, setShowSchedule] = useState(false)
   const [sendTime, setSendTime] = useState('')
   const [status, setStatus] = useState(
     loadedDraft?.submissionPending
       ? 'The last send may have succeeded. Check Gmail Sent before discarding this draft or sending again.'
-      : '',
+      : seed && loadedDraft
+        ? 'Your other draft is still open. Finish it or discard it, then try again.'
+        : '',
   )
   const [confirm, setConfirm] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -599,6 +707,57 @@ function Composer({
     })
   }
 
+  function attachFiles(list: FileList | null) {
+    if (!list?.length) return
+    const next = [...files, ...Array.from(list)]
+    if (
+      next.length > attachmentCount ||
+      next.reduce((sum, file) => sum + file.size, 0) > attachmentBytes
+    ) {
+      setStatus('Attach up to eight files, totaling no more than 8 MB.')
+      return
+    }
+    setStatus('')
+    setFiles(next)
+  }
+
+  async function includeOriginalFiles() {
+    if (!originalAttachments || includedOriginals || sending.current) return
+    if (originalAttachments.attachments.length + files.length > attachmentCount) {
+      setStatus('Too many files. Add up to eight files.')
+      return
+    }
+    sending.current = true
+    setBusy(true)
+    busyChange(true)
+    try {
+      const values = [...files]
+      let total = values.reduce((sum, file) => sum + file.size, 0)
+      for (const attachment of originalAttachments.attachments) {
+        const value = await gmail.attachment(accountId, originalAttachments.emailId, attachment.id)
+        const bytes = attachmentData(value)
+        total += bytes.byteLength
+        if (total > attachmentBytes) throw new Error('Files too large')
+        values.push(
+          new File([bytes], safeAttachmentName(value.filename || attachment.filename), {
+            type: value.contentType || 'application/octet-stream',
+          }),
+        )
+      }
+      setFiles(values)
+      setIncludedOriginals(true)
+      setStatus('')
+    } catch {
+      setStatus(
+        'Could not include the original attachments. The message was not sent. Try adding files individually or use a smaller total.',
+      )
+    } finally {
+      sending.current = false
+      setBusy(false)
+      busyChange(false)
+    }
+  }
+
   async function closeDraft(discard: boolean) {
     if (sending.current) return
     if (
@@ -609,6 +768,12 @@ function Composer({
           ? 'Discard this draft? The message may already have been sent.'
           : 'Discard this draft?',
       )
+    )
+      return
+    if (
+      !discard &&
+      files.length &&
+      !window.confirm('Save the text and close? The attached files won’t be saved.')
     )
       return
     sending.current = true
@@ -635,11 +800,11 @@ function Composer({
   }
   function review(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!recipients || !identity || !body.trim() || uncertain) {
+    if (!recipients || !identity || (!body.trim() && !files.length) || uncertain) {
       setStatus(
         parsed && 'error' in parsed
           ? parsed.error
-          : 'Choose a sender and enter at least one valid address and a message.',
+          : 'Choose a sender, a valid recipient, and enter a message or add an attachment.',
       )
       return
     }
@@ -647,12 +812,22 @@ function Composer({
     setConfirm(true)
   }
   async function send() {
-    if (sending.current || uncertain || !confirm || !recipients || !identity || !body.trim()) return
+    if (
+      sending.current ||
+      uncertain ||
+      !confirm ||
+      !recipients ||
+      !identity ||
+      (!body.trim() && !files.length)
+    )
+      return
     sending.current = true
     setBusy(true)
     busyChange(true)
     let sendStarted = false
+    let staged: NativeAttachmentBytes[] = []
     try {
+      for (const file of files) staged.push(await encodeAttachment(file))
       await queue.current
       if (local) {
         await gmailDrafts.save(accountId, latest.current)
@@ -664,7 +839,14 @@ function Composer({
         recipients.to,
         subject,
         body,
-        gmailMode ? { cc: recipients.cc, bcc: recipients.bcc } : undefined,
+        gmailMode
+          ? {
+              cc: recipients.cc,
+              bcc: recipients.bcc,
+              ...(latest.current.threading ? { threading: latest.current.threading } : {}),
+              ...(staged.length ? { attachments: staged } : {}),
+            }
+          : undefined,
       )
       if (result.status === 'submitted') {
         onSent(sendStatus(result))
@@ -694,7 +876,11 @@ function Composer({
         setStatus('No submission response was received. Check Sent before sending again.')
       } else {
         setSaveState('error')
-        setStatus('Could not save the recovery draft. The message was not sent.')
+        setStatus(
+          files.length && staged.length !== files.length
+            ? 'An attached file could not be read. The message was not sent.'
+            : 'Could not save the recovery draft. The message was not sent.',
+        )
       }
     } finally {
       sending.current = false
@@ -710,6 +896,8 @@ function Composer({
       sending.current ||
       uncertain ||
       !confirm ||
+      files.length > 0 ||
+      !!draft.threading ||
       !recipients ||
       !identity ||
       !body.trim()
@@ -744,7 +932,9 @@ function Composer({
     <section aria-label="Compose message" className="flex min-w-0 flex-col gap-4 overflow-auto p-5">
       <header className="flex items-center justify-between gap-3">
         <div>
-          <h2 className="font-semibold">New message</h2>
+          <h2 className="font-semibold">
+            {seed && !loadedDraft ? (seed.mode === 'reply' ? 'Reply' : 'Forward') : 'New message'}
+          </h2>
           <p className={muted} aria-live="polite">
             {!local
               ? 'Plain text · Not saved as a draft'
@@ -753,7 +943,9 @@ function Composer({
                 : saveState === 'saving'
                   ? 'Saving draft…'
                   : saveState === 'saved'
-                    ? 'Draft saved on this device'
+                    ? files.length
+                      ? 'Text saved · Attached files are not saved'
+                      : 'Draft saved on this device'
                     : 'Plain text · Drafts stay on this device'}
           </p>
         </div>
@@ -860,9 +1052,59 @@ function Composer({
               value={body}
               onChange={(e) => autosave({ body: e.target.value })}
               maxLength={100000}
-              required
+              required={!files.length}
             />
           </label>
+          {gmailMode && (
+            <div className="grid gap-2">
+              <label className={label + ' cursor-pointer'}>
+                <span className="flex items-center gap-2">
+                  <Paperclip size={15} aria-hidden /> Attach files
+                </span>
+                <input
+                  className={input + ' text-xs file:mr-2'}
+                  type="file"
+                  multiple
+                  onChange={(e) => {
+                    attachFiles(e.target.files)
+                    e.target.value = ''
+                  }}
+                />
+              </label>
+              {!!files.length && (
+                <ul className="grid gap-1">
+                  {files.map((file, index) => (
+                    <li key={index} className="flex items-center gap-2 text-xs">
+                      <span className="min-w-0 flex-1 break-all">
+                        {safeAttachmentName(file.name)}
+                      </span>
+                      <button
+                        type="button"
+                        className={button + ' text-xs'}
+                        aria-label={`Remove ${safeAttachmentName(file.name)}`}
+                        onClick={() => setFiles(files.filter((_, i) => i !== index))}
+                      >
+                        Remove
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {originalAttachments && !includedOriginals && (
+                <button
+                  type="button"
+                  className={button + ' justify-self-start text-xs'}
+                  disabled={busy}
+                  onClick={() => void includeOriginalFiles()}
+                >
+                  Include original attachments
+                </button>
+              )}
+              <p className="text-xs text-muted">
+                Up to 8 MB total. Files are not saved with drafts or supported in scheduled mail.
+              </p>
+            </div>
+          )}
         </fieldset>
         {!confirm && (
           <button
@@ -900,6 +1142,11 @@ function Composer({
                 {body}
               </p>
             </div>
+            {!!files.length && (
+              <p className="mb-3 break-words text-xs text-muted">
+                Attachments: {files.map((file) => safeAttachmentName(file.name)).join(', ')}
+              </p>
+            )}
             {showSchedule && (
               <div className="mb-3 grid gap-2 border-t border-border-strong pt-3">
                 <label className={label}>
@@ -948,7 +1195,7 @@ function Composer({
                   {busy ? 'Submitting…' : 'Send message'}
                 </button>
               )}
-              {scheduleMessage && (
+              {scheduleMessage && !files.length && !draft.threading && (
                 <button
                   className={button}
                   type="button"
@@ -1146,6 +1393,9 @@ function Mail({
   const [selected, setSelected] = useState('')
   const [refresh, setRefresh] = useState(0)
   const [compose, setCompose] = useState(false)
+  const [composeSeed, setComposeSeed] = useState<ComposeSeed>()
+  const [mailActionBusy, setMailActionBusy] = useState(false)
+  const mailActionLock = useRef(false)
   const [composeEpoch, setComposeEpoch] = useState(0)
   const [sendBusy, setSendBusy] = useState(false)
   const [notice, setNotice] = useState('')
@@ -1238,6 +1488,7 @@ function Mail({
       if (event.shiftKey && event.key.toLowerCase() === 'n' && canCompose) {
         event.preventDefault()
         setNotice('')
+        setComposeSeed(undefined)
         setShowOutbox(false)
         setComposeEpoch((epoch) => epoch + 1)
         setCompose(true)
@@ -1391,8 +1642,54 @@ function Mail({
     setSearchInput('')
     applySearch('')
   }
+  function respond(mode: ResponseMode) {
+    if (!canCompose || !message.value || provider !== 'gmail') return
+    setNotice('')
+    setComposeSeed(
+      responseDraft(
+        mode,
+        message.value,
+        messageText(message.value),
+        when(message.value.receivedAt),
+      ),
+    )
+    setComposeEpoch((epoch) => epoch + 1)
+    setCompose(true)
+  }
+
+  async function changeMessage(action: 'archive' | 'read') {
+    if (
+      !selected ||
+      provider !== 'gmail' ||
+      !message.value ||
+      disconnectingNow.current ||
+      mailActionLock.current
+    )
+      return
+    if (action === 'archive' && activeFolder?.role !== 'inbox') return
+    const id = selected
+    const read = !message.value.keywords?.$seen
+    mailActionLock.current = true
+    setMailActionBusy(true)
+    try {
+      if (action === 'archive') {
+        await gmail.archive(accountId, id)
+        setSelected((current) => (current === id ? '' : current))
+        setNotice('Message archived. You can find it in All Mail.')
+      } else {
+        await gmail.setRead(accountId, id, read)
+        setNotice(read ? 'Marked as read.' : 'Marked as unread.')
+      }
+      setRefresh((value) => value + 1)
+    } catch {
+      setNotice('Gmail did not confirm the change. Refresh the folder before trying again.')
+    } finally {
+      mailActionLock.current = false
+      setMailActionBusy(false)
+    }
+  }
   async function disconnect() {
-    if (disconnectingNow.current || sendBusy || compose) return
+    if (disconnectingNow.current || sendBusy || compose || mailActionLock.current) return
     if (scheduleLock.current) {
       setNotice('Scheduled mail is updating. Try Disconnect again in a moment.')
       return
@@ -1431,6 +1728,7 @@ function Mail({
               title="Compose · Ctrl/⌘ + Shift + N"
               onClick={() => {
                 setNotice('')
+                setComposeSeed(undefined)
                 setShowOutbox(false)
                 setComposeEpoch((epoch) => epoch + 1)
                 setCompose(true)
@@ -1535,7 +1833,7 @@ function Mail({
               className="inline-flex items-center gap-1.5 rounded-md px-2 py-1.5 text-xs text-muted hover:bg-hover focus-visible:outline-2"
               type="button"
               onClick={() => void disconnect()}
-              disabled={sendBusy || disconnecting || compose || scheduleBusy}
+              disabled={sendBusy || disconnecting || compose || scheduleBusy || mailActionBusy}
             >
               <MailMinus size={14} aria-hidden /> {disconnecting ? 'Disconnecting…' : 'Disconnect'}
             </button>
@@ -1759,6 +2057,7 @@ function Mail({
                     scheduleMessage={
                       provider === 'gmail' && draftSupport.value === true ? addScheduled : undefined
                     }
+                    seed={composeSeed}
                     loadedDraft={provider === 'gmail' ? draftResult.value : undefined}
                     close={() => setCompose(false)}
                     busyChange={setSendBusy}
@@ -1864,10 +2163,67 @@ function Mail({
                             </p>
                           </div>
                         )}
-                        {message.value.hasAttachment && (
-                          <p className={muted}>
-                            Attachments are not available in the Rust workspace yet.
-                          </p>
+                        {provider === 'gmail' && (
+                          <div className="mt-2 flex flex-wrap gap-1.5" aria-label="Message actions">
+                            <button
+                              type="button"
+                              className={button + ' text-xs'}
+                              disabled={!canCompose}
+                              onClick={() => respond('reply')}
+                            >
+                              <Reply size={14} className="mr-1 inline-block" aria-hidden /> Reply
+                            </button>
+                            <button
+                              type="button"
+                              className={button + ' text-xs'}
+                              disabled={!canCompose}
+                              onClick={() => respond('forward')}
+                            >
+                              <Forward size={14} className="mr-1 inline-block" aria-hidden />{' '}
+                              Forward
+                            </button>
+                            <button
+                              type="button"
+                              className={button + ' text-xs'}
+                              disabled={mailActionBusy || account?.isReadOnly !== false}
+                              onClick={() => void changeMessage('read')}
+                            >
+                              <MailOpen size={14} className="mr-1 inline-block" aria-hidden />{' '}
+                              {message.value.keywords?.$seen ? 'Mark unread' : 'Mark as read'}
+                            </button>
+                            {activeFolder?.role === 'inbox' && (
+                              <button
+                                type="button"
+                                className={button + ' text-xs'}
+                                disabled={mailActionBusy || account?.isReadOnly !== false}
+                                onClick={() => void changeMessage('archive')}
+                              >
+                                <Archive size={14} className="mr-1 inline-block" aria-hidden />{' '}
+                                Archive
+                              </button>
+                            )}
+                          </div>
+                        )}
+                        {provider === 'gmail' && !!message.value.attachments?.length ? (
+                          <div className="mt-3">
+                            <h3 className="mb-1 text-xs font-medium">Attachments</h3>
+                            <ul className="grid gap-1.5">
+                              {message.value.attachments.map((file) => (
+                                <FileDownload
+                                  key={selected + ':' + file.id}
+                                  accountId={accountId}
+                                  emailId={selected}
+                                  file={file}
+                                />
+                              ))}
+                            </ul>
+                          </div>
+                        ) : (
+                          message.value.hasAttachment && (
+                            <p className={muted}>
+                              No downloadable attachments were available for this message.
+                            </p>
+                          )
                         )}
                       </header>
                       <div className="whitespace-pre-wrap break-words text-sm leading-relaxed">

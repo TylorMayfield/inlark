@@ -143,6 +143,44 @@ describe('native JMAP renderer contract', () => {
     ])
   })
 
+  it('routes Gmail archive, read state, attachment and threaded sending separately', async () => {
+    const invoke = vi.fn(
+      async <T>(_name: string, _args?: Record<string, unknown>) => undefined as T,
+    )
+    const gmail = nativeGmail(invoke)
+    await gmail.archive('account', 'mail')
+    await gmail.setRead('account', 'mail', false)
+    await gmail.attachment('account', 'mail', 'part')
+    const payload = {
+      threading: { inReplyTo: '<a@example.test>', references: ['<a@example.test>'] },
+      attachments: [{ filename: 'note.txt', contentType: 'text/plain', base64: 'eA==' }],
+    }
+    await gmail.send(
+      'account',
+      'gmail',
+      [{ email: 'a@example.test' }],
+      'Re: A',
+      'Response',
+      payload,
+    )
+    expect(invoke.mock.calls).toEqual([
+      ['gmail_archive', { accountId: 'account', emailId: 'mail' }],
+      ['gmail_set_read', { accountId: 'account', emailId: 'mail', read: false }],
+      ['gmail_attachment_get', { accountId: 'account', emailId: 'mail', partId: 'part' }],
+      [
+        'gmail_send',
+        {
+          accountId: 'account',
+          identityId: 'gmail',
+          to: [{ email: 'a@example.test' }],
+          subject: 'Re: A',
+          textBody: 'Response',
+          ...payload,
+        },
+      ],
+    ])
+  })
+
   it('validates Gmail recipient fields without moving someone from Bcc into To or Cc', () => {
     expect(parseGmailRecipients('a@example.test', 'b@example.test', 'c@example.test')).toEqual({
       value: {

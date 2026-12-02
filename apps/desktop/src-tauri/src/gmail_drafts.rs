@@ -13,6 +13,8 @@ pub struct Draft {
     pub subject: String,
     pub body: String,
     pub submission_pending: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub threading: Option<inlark_tauri_preview::gmail::Threading>,
 }
 
 #[cfg(unix)]
@@ -57,6 +59,9 @@ mod unix {
 
     impl Draft {
         fn validate(&self) -> Result<()> {
+            if let Some(thread) = &self.threading {
+                thread.validate()?;
+            }
             if [&self.recipient, &self.cc, &self.bcc]
                 .iter()
                 .any(|field| field.len() > 16_384 || field.chars().any(char::is_control))
@@ -366,6 +371,7 @@ mod tests {
             subject: "Important note".into(),
             body: "Private text\nwith formatting.".into(),
             submission_pending: false,
+            threading: None,
         }
     }
     #[test]
@@ -389,6 +395,7 @@ mod tests {
                 subject: String::new(),
                 body: String::new(),
                 submission_pending: false,
+                threading: None,
             };
             store.save(A, draft.clone()).unwrap();
             assert_eq!(temp.store().load(A), Ok(Some(draft)));
@@ -545,6 +552,7 @@ mod tests {
             subject: String::new(),
             body: String::new(),
             submission_pending: false,
+            threading: None,
         };
         assert!(store.save(A, empty).is_err());
         assert!(store.clear(A, false, None).is_err());

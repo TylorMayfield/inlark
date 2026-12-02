@@ -86,11 +86,25 @@ reopen, not retried. **Check Gmail Sent** looks for the exact Message-ID in
 Gmail's Sent folder. A match confirms the send. A missing match doesn't mean
 the message failed. Scheduled submission never clears unrelated compose drafts.
 
+## Gmail message actions and attachments
+
+Select a Gmail message to reply, forward, or change its read state. Archive
+removes the Inbox label; the message stays in All Mail. Replies honor Reply-To
+and include reply headers if the original provides a valid Message-ID.
+Forwards quote the text and let you explicitly include the original attachments.
+
+The reader shows attachment names without fetching their contents. Choose
+**Download**, then **Save file**. Downloads are limited to 8 MiB per file.
+Compose supports up to eight files totaling 8 MiB. Attachments are held in
+memory and are not kept in saved drafts. Schedule Send does not support file
+attachments or threaded replies yet. No attached file is opened or executed
+by inlark.
+
 ## Before relying on this build daily
 
 - Verify real Gmail sign-in, read/search, send and Sent behavior in the native
   window using a test account. Offline fixtures are not live verification.
-- OAuth, attachments, full threading, advanced mail actions, unified inbox,
+- OAuth, conversation threading in the inbox, advanced mail actions, unified inbox,
   OpenPGP, notifications, and migration from the old desktop are not yet available.
 - CI builds test installers. A signed/notarized public release and the old
   Flatpak/Nix distribution and updater paths are not provided by this branch.

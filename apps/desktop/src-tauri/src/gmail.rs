@@ -1,4 +1,7 @@
 //! Fixed Gmail endpoints, session-only credentials and bounded plain-text rendering.
+#[path = "gmail_files.rs"]
+mod files;
+pub use files::{attachment_get, AttachmentBytes, OutboundAttachment};
 use lettre::{
     message::{header, Mailbox as SmtpMailbox},
     transport::smtp::authentication::Credentials,
@@ -14,6 +17,9 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
+
+mod gmail_actions;
+pub use gmail_actions::{archive, set_read};
 
 const USER_IDENTITY: &str = "gmail";
 const IMAP_HOST: &str = "imap.gmail.com";
@@ -81,6 +87,14 @@ pub struct Email {
     received_at: Option<String>,
     preview: String,
     has_attachment: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    attachments: Option<Vec<files::AttachmentInfo>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    message_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reply_to: Option<Vec<Address>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    references: Option<Vec<String>>,
     keywords: Value,
     mailbox_ids: Value,
     smart_category: SmartCategory,
@@ -557,6 +571,10 @@ fn summary(fetch: &imap::types::Fetch, folder: &str, validity: u32) -> Result<Em
         received_at: fetch.internal_date().map(|d| d.to_rfc3339()),
         preview: String::new(),
         has_attachment: false,
+        attachments: None,
+        message_id: None,
+        reply_to: None,
+        references: None,
         keywords: flags(fetch),
         mailbox_ids: json!({(folder):true}),
         smart_category,
@@ -692,25 +710,6 @@ fn read_page<T: std::io::Read + std::io::Write>(
         emails,
     })
 }
-fn is_attachment(part: &mailparse::ParsedMail<'_>) -> bool {
-    let disposition = part.get_content_disposition();
-    disposition.disposition == mailparse::DispositionType::Attachment
-        || disposition.params.contains_key("filename")
-}
-fn contains_attachment(part: &mailparse::ParsedMail<'_>) -> bool {
-    is_attachment(part) || part.subparts.iter().any(contains_attachment)
-}
-fn body_part(part: &mailparse::ParsedMail<'_>, mimetype: &str) -> Option<String> {
-    if is_attachment(part) {
-        return None;
-    }
-    if part.ctype.mimetype.eq_ignore_ascii_case(mimetype) {
-        return part.get_body().ok();
-    }
-    part.subparts
-        .iter()
-        .find_map(|sub| body_part(sub, mimetype))
-}
 pub fn email_get(state: &GmailState, account: &str, id: &str) -> Result<Email> {
     let creds = session(state, account)?;
     let mut imap = imap_session(&creds)?;
@@ -738,30 +737,35 @@ fn read_email<T: std::io::Read + std::io::Write>(
         .find(|r| r.uid == Some(uid))
         .ok_or("This Gmail message is no longer available.")?;
     let mut m = summary(result, folder, validity)?;
-    if result.size.is_none_or(|size| size > MAX_BODY) {
-        m.text_body = Some(
-            "This message exceeds the current 1 MB reading limit. Open Gmail to view it.".into(),
-        );
-    } else {
-        let fetch = imap
-            .uid_fetch(
-                uid.to_string(),
-                format!("(UID BODY.PEEK[]<0.{}>)", MAX_BODY + 1),
-            )
-            .map_err(|_| "Gmail could not read the message text.")?;
-        let content = fetch
-            .iter()
-            .find(|r| r.uid == Some(uid))
-            .and_then(|r| r.body())
-            .filter(|b| b.len() <= MAX_BODY as usize)
-            .ok_or("Gmail did not return readable message text.")?;
-        let mail = mailparse::parse_mail(content)
-            .map_err(|_| "Gmail returned an unreadable MIME message.")?;
-        m.has_attachment = contains_attachment(&mail);
-        m.text_body = body_part(&mail, "text/plain").map(|s| s.chars().take(128_000).collect());
-        if m.text_body.is_none() {
-            // This is untrusted HTML text. The renderer must convert it to text, never mount it.
-            m.html_body = body_part(&mail, "text/html").map(|s| s.chars().take(128_000).collect());
+    if let Some(raw_headers) = result.header() {
+        if let Ok((headers, _)) = mailparse::parse_headers(raw_headers) {
+            m.message_id = headers
+                .get_first_value("Message-ID")
+                .filter(|id| valid_message_id(id));
+            m.reply_to = Some(parsed_addresses(headers.get_first_value("Reply-To")));
+            m.references = Some(reference_ids(
+                headers
+                    .get_first_value("References")
+                    .as_deref()
+                    .unwrap_or(""),
+            ));
+        }
+    }
+    let parts = files::message_parts(imap, uid)?;
+    let info = parts
+        .0
+        .into_iter()
+        .map(|part| part.info)
+        .collect::<Vec<_>>();
+    m.has_attachment = !info.is_empty();
+    m.attachments = Some(info);
+    if let Some(part) = parts.1 {
+        let is_html = part.subtype == "html";
+        let text = files::read_text(imap, uid, &part)?;
+        if is_html {
+            m.html_body = Some(text);
+        } else {
+            m.text_body = Some(text);
         }
     }
     m.is_important |= gmail_important(imap, [uid]).contains(&uid);
@@ -834,12 +838,86 @@ fn validate_content(recipients: &Recipients, subject: &str, body: &str) -> Resul
     Ok(())
 }
 
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Threading {
+    pub in_reply_to: String,
+    #[serde(default)]
+    pub references: Vec<String>,
+}
+
+impl Threading {
+    pub fn validate(&self) -> Result<()> {
+        if !valid_message_id(&self.in_reply_to)
+            || self.references.len() > 16
+            || self.references.iter().map(String::len).sum::<usize>() > 3000
+            || self.references.iter().any(|id| !valid_message_id(id))
+        {
+            return Err("This reply contains invalid threading headers.");
+        }
+        Ok(())
+    }
+}
+
+fn valid_message_id(id: &str) -> bool {
+    if id.len() > 254 {
+        return false;
+    }
+    let Some((left, right)) = id
+        .strip_prefix('<')
+        .and_then(|id| id.strip_suffix('>'))
+        .and_then(|id| id.split_once('@'))
+    else {
+        return false;
+    };
+    !left.is_empty()
+        && !right.is_empty()
+        && left
+            .bytes()
+            .chain(right.bytes())
+            .all(|b| b.is_ascii_alphanumeric() || b".!#$%&'*+-/=?^_`{|}~".contains(&b))
+}
+
+fn reference_ids(raw: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for piece in raw.split_inclusive('>') {
+        if let Some((_, tail)) = piece.rsplit_once('<') {
+            let id = format!("<{tail}");
+            if valid_message_id(&id) && !out.contains(&id) {
+                out.push(id);
+            }
+        }
+    }
+    let mut budget = 2500usize;
+    let mut recent = out
+        .into_iter()
+        .rev()
+        .take(12)
+        .take_while(|id| {
+            if id.len() > budget {
+                return false;
+            }
+            budget -= id.len();
+            true
+        })
+        .collect::<Vec<_>>();
+    recent.reverse();
+    recent
+}
+
+#[derive(Default)]
+pub struct SubmissionOptions {
+    pub threading: Option<Threading>,
+    pub attachments: Vec<OutboundAttachment>,
+}
+
 fn message(
     creds: &CredentialsOnly,
     recipients: Recipients,
     subject: String,
     body: String,
     message_id: Option<&str>,
+    options: SubmissionOptions,
 ) -> Result<Message> {
     validate_content(&recipients, &subject, &body)?;
     let sender = creds
@@ -849,6 +927,13 @@ fn message(
     let mut builder = Message::builder().from(sender).subject(subject);
     if let Some(id) = message_id {
         builder = builder.message_id(Some(id.to_owned()));
+    }
+    if let Some(thread) = options.threading {
+        thread.validate()?;
+        builder = builder.in_reply_to(thread.in_reply_to);
+        if !thread.references.is_empty() {
+            builder = builder.references(thread.references.join(" "));
+        }
     }
     let mailbox = |address: Address| {
         address
@@ -867,10 +952,17 @@ fn message(
     for address in recipients.bcc {
         builder = builder.bcc(mailbox(address)?);
     }
-    builder
-        .header(header::ContentType::TEXT_PLAIN)
-        .body(body)
-        .map_err(|_| "Could not compose the message.")
+    if options.attachments.is_empty() {
+        builder.header(header::ContentType::TEXT_PLAIN).body(body)
+    } else {
+        use lettre::message::{MultiPart, SinglePart};
+        let mut mixed = MultiPart::mixed().singlepart(SinglePart::plain(body));
+        for file in files::outbound_parts(options.attachments)? {
+            mixed = mixed.singlepart(file);
+        }
+        builder.multipart(mixed)
+    }
+    .map_err(|_| "Could not compose the message.")
 }
 pub fn send(
     state: &GmailState,
@@ -879,8 +971,11 @@ pub fn send(
     recipients: Recipients,
     subject: String,
     body: String,
+    options: SubmissionOptions,
 ) -> Result<SendOutcome> {
-    send_with_id(state, account, identity, recipients, subject, body, None)
+    send_options(
+        state, account, identity, recipients, subject, body, None, options,
+    )
 }
 
 pub fn send_with_id(
@@ -892,11 +987,33 @@ pub fn send_with_id(
     body: String,
     message_id: Option<&str>,
 ) -> Result<SendOutcome> {
+    send_options(
+        state,
+        account,
+        identity,
+        recipients,
+        subject,
+        body,
+        message_id,
+        SubmissionOptions::default(),
+    )
+}
+
+fn send_options(
+    state: &GmailState,
+    account: &str,
+    identity: &str,
+    recipients: Recipients,
+    subject: String,
+    body: String,
+    message_id: Option<&str>,
+    options: SubmissionOptions,
+) -> Result<SendOutcome> {
     if identity != USER_IDENTITY {
         return Err("This Gmail sender is unavailable.");
     }
     let creds = session(state, account)?;
-    let msg = message(&creds, recipients, subject, body, message_id)?;
+    let msg = message(&creds, recipients, subject, body, message_id, options)?;
     // Implicit TLS. No client retry, no IMAP append duplicating Gmail's own Sent filing.
     let smtp = SmtpTransport::relay(SMTP_HOST)
         .map_err(|_| "Could not start secure Gmail SMTP.")?
@@ -1053,6 +1170,7 @@ mod tests {
             "Hello".into(),
             "The body".into(),
             None,
+            SubmissionOptions::default(),
         )
         .unwrap();
         let bytes = String::from_utf8(m.formatted()).unwrap();
@@ -1060,15 +1178,6 @@ mod tests {
         assert!(bytes.contains("recipient@example.test"));
         assert!(!bytes.contains(&credentials.password));
     }
-    #[test]
-    fn prefers_plain_text_and_skips_plain_attachments() {
-        let data=b"MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=test\r\n\r\n--test\r\nContent-Type: text/html\r\n\r\n<b>HTML</b>\r\n--test\r\nContent-Type: text/plain\r\nContent-Disposition: attachment; filename=test.txt\r\n\r\nsecret attachment\r\n--test\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nReadable body\r\n--test--\r\n";
-        assert_eq!(
-            body_part(&mailparse::parse_mail(data).unwrap(), "text/plain").as_deref(),
-            Some("Readable body")
-        );
-    }
-
     struct ScriptedImap {
         responses: std::io::Cursor<Vec<u8>>,
         requests: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
@@ -1109,6 +1218,7 @@ mod tests {
             "A scheduled message".into(),
             "fixture".into(),
             Some(ID),
+            SubmissionOptions::default(),
         )
         .unwrap()
         .formatted();
@@ -1146,9 +1256,115 @@ mod tests {
     }
 
     #[test]
+    fn attachment_wire_fetches_only_text_until_explicit_attachment_click() {
+        let text = "Fixture body.";
+        let header = "Subject: With file\r\nMessage-ID: <test@example.test>\r\n\r\n";
+        let structure = format!(
+            "((\"TEXT\" \"PLAIN\" (\"CHARSET\" \"UTF-8\") NIL NIL \"7BIT\" {} 1 NIL NIL NIL NIL)(\"APPLICATION\" \"OCTET-STREAM\" (\"NAME\" \"../test.bin\") NIL NIL \"BASE64\" 4 NIL (\"ATTACHMENT\" (\"FILENAME\" \"../test.bin\")) NIL NIL) \"MIXED\" NIL NIL NIL NIL)",
+            text.len(),
+        );
+        let examine = "* 1 EXISTS\r\n* OK [UIDVALIDITY 42] UIDs valid\r\n";
+        let script = format!(
+            "* OK Scripted IMAP, no network\r\na1 OK LOGIN\r\n\
+             {examine}a2 OK [READ-ONLY] EXAMINE\r\n\
+             * 1 FETCH (UID 501 FLAGS () INTERNALDATE \"01-Dec-2026 09:31:00 +0000\" BODY[HEADER]<0> {{{}}}\r\n{} RFC822.SIZE 5000000)\r\na3 OK HEADER\r\n\
+             * 1 FETCH (UID 501 BODYSTRUCTURE {structure})\r\na4 OK STRUCTURE\r\n\
+             * 1 FETCH (UID 501 BODY[1]<0> {{{}}}\r\n{text})\r\na5 OK TEXT\r\n\
+             * SEARCH\r\na6 OK SEARCH\r\n\
+             {examine}a7 OK [READ-ONLY] EXAMINE\r\n\
+             * 1 FETCH (UID 501 BODYSTRUCTURE {structure})\r\na8 OK STRUCTURE\r\n\
+             * 1 FETCH (UID 501 BODY[2]<0> {{4}}\r\nAAL/)\r\na9 OK ATTACHMENT\r\n",
+            header.len(), header, text.len()
+        );
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let mut client = imap::Client::new(ScriptedImap {
+            responses: std::io::Cursor::new(script.into_bytes()),
+            requests: calls.clone(),
+        });
+        client.read_greeting().unwrap();
+        let mut imap = client
+            .login("fixture@example.test", "test-only")
+            .ok()
+            .unwrap();
+        let id = email_id(&folder_id("INBOX"), 42, 501);
+        let detail = read_email(&mut imap, &id).unwrap();
+        assert_eq!(detail.text_body.as_deref(), Some(text));
+        assert_eq!(detail.message_id.as_deref(), Some("<test@example.test>"));
+        let encoded = serde_json::to_value(detail).unwrap();
+        assert_eq!(encoded["attachments"][0]["filename"], "_test.bin");
+        assert_eq!(encoded["attachments"][0]["size"], 4);
+        assert!(!String::from_utf8(calls.lock().unwrap().clone())
+            .unwrap()
+            .contains("BODY.PEEK[2]"));
+        let attached =
+            serde_json::to_value(files::read_attachment(&mut imap, &id, "2").unwrap()).unwrap();
+        assert_eq!(attached["base64"], "AAL/");
+        assert_eq!(attached["filename"], "_test.bin");
+        assert!(String::from_utf8(calls.lock().unwrap().clone())
+            .unwrap()
+            .contains("BODY.PEEK[2]"));
+    }
+
+    #[test]
+    fn outgoing_binary_attachment_and_reply_headers_do_not_expose_bcc() {
+        let credentials = CredentialsOnly {
+            account_id: account_key("fixture@example.test"),
+            username: "fixture@example.test".into(),
+            password: "fixture-only".into(),
+        };
+        let recipients: Recipients = serde_json::from_str(
+            r#"{"to":[{"email":"sender@example.test"}],"bcc":[{"email":"secret@example.test"}]}"#,
+        )
+        .unwrap();
+        let attachments = serde_json::from_str(
+            r#"[{"filename":"notes.bin","contentType":"application/octet-stream","base64":"AAL/"}]"#
+        ).unwrap();
+        let msg = message(
+            &credentials,
+            recipients,
+            "Re: Fixture".into(),
+            String::new(),
+            None,
+            SubmissionOptions {
+                attachments,
+                threading: Some(Threading {
+                    in_reply_to: "<test@example.test>".into(),
+                    references: vec!["<older@example.test>".into(), "<test@example.test>".into()],
+                }),
+            },
+        )
+        .unwrap();
+        let mime = msg.formatted();
+        assert!(!String::from_utf8_lossy(&mime).contains("secret@example.test"));
+        assert_eq!(msg.envelope().to().len(), 2);
+        let parsed = mailparse::parse_mail(&mime).unwrap();
+        assert_eq!(
+            parsed.headers.get_first_value("In-Reply-To").as_deref(),
+            Some("<test@example.test>")
+        );
+        assert_eq!(
+            parsed.headers.get_first_value("References").as_deref(),
+            Some("<older@example.test> <test@example.test>")
+        );
+        assert_eq!(parsed.ctype.mimetype, "multipart/mixed");
+        assert_eq!(parsed.subparts.len(), 2);
+        assert_eq!(parsed.subparts[1].get_body_raw().unwrap(), vec![0, 2, 255]);
+        assert_eq!(
+            parsed.subparts[1].get_content_disposition().params["filename"],
+            "notes.bin"
+        );
+        assert!(Threading {
+            in_reply_to: "<valid@example.test>\r\nBcc: injected@example.test".into(),
+            references: vec![]
+        }
+        .validate()
+        .is_err());
+    }
+
+    #[test]
     fn imap_wire_lists_folders_and_reads_bounded_headers_and_html_only() {
-        let header = "Subject: Fixture subject\r\nFrom: Sender <sender@example.test>\r\nTo: tester@example.test\r\nList-ID: Fixture list <fixture.example.test>\r\n\r\n";
-        let body = "Subject: Fixture subject\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>Fixture only</p>";
+        let header = "Subject: Fixture subject\r\nFrom: Sender <sender@example.test>\r\nTo: tester@example.test\r\nList-ID: Fixture list <fixture.example.test>\r\nMessage-ID: <actual@example.test>\r\nReply-To: replies@example.test\r\nReferences: <earlier@example.test>\r\n\r\n";
+        let body = "<p>Fixture only</p>";
         let header_response = format!("* 2 FETCH (UID 501 FLAGS (\\Seen) INTERNALDATE \"01-Dec-2026 09:31:00 +0000\" BODY[HEADER]<0> {{{}}}\r\n{} RFC822.SIZE {})\r\n",
             header.len(), header, body.len());
         let examine = "* 2 EXISTS\r\n* OK [UIDVALIDITY 42] UIDs valid\r\n";
@@ -1160,8 +1376,10 @@ mod tests {
              {examine}a4 OK [READ-ONLY] EXAMINE\r\n{header_response}a5 OK FETCH\r\n\
              * SEARCH 501\r\na6 OK IMPORTANT\r\n\
              {examine}a7 OK [READ-ONLY] EXAMINE\r\n{header_response}a8 OK FETCH\r\n\
-             * 2 FETCH (UID 501 BODY[]<0> {{{}}}\r\n{})\r\na9 OK FETCH\r\n\
-             * SEARCH 501\r\na10 OK IMPORTANT\r\n",
+             * 2 FETCH (UID 501 BODYSTRUCTURE (\"TEXT\" \"HTML\" (\"CHARSET\" \"UTF-8\") NIL NIL \"7BIT\" {} 1 NIL NIL NIL NIL))\r\na9 OK BODYSTRUCTURE\r\n\
+             * 2 FETCH (UID 501 BODY[1]<0> {{{}}}\r\n{})\r\na10 OK FETCH\r\n\
+             * SEARCH 501\r\na11 OK IMPORTANT\r\n",
+            body.len(),
             body.len(),
             body,
         );
@@ -1192,11 +1410,21 @@ mod tests {
         assert_eq!(detail.smart_category, SmartCategory::Newsletters);
         assert!(detail.is_important);
         assert_eq!(detail.html_body.as_deref(), Some("<p>Fixture only</p>"));
+        assert_eq!(
+            detail.reply_to.as_ref().unwrap()[0].email,
+            "replies@example.test"
+        );
+        assert_eq!(
+            detail.references.as_ref().unwrap(),
+            &["<earlier@example.test>"]
+        );
+        assert_eq!(detail.message_id.as_deref(), Some("<actual@example.test>"));
         assert!(detail.text_body.is_none());
         let commands = String::from_utf8(requests.lock().unwrap().clone()).unwrap();
         assert!(commands.contains("FETCH 2:2"));
         assert!(commands.contains("BODY.PEEK[HEADER]<0.32768>"));
-        assert!(commands.contains("UID FETCH 501 (UID BODY.PEEK[]<0.1048577>)"));
+        assert!(commands.contains("UID FETCH 501 (UID BODY.PEEK[1]<0.1048577>)"));
+        assert!(!commands.contains("BODY.PEEK[]"));
         assert_eq!(
             commands
                 .matches("UID SEARCH UID 501 X-GM-RAW \"is:important\"")
@@ -1258,6 +1486,7 @@ mod tests {
             "A subject".into(),
             "Text body".into(),
             None,
+            SubmissionOptions::default(),
         )
         .unwrap();
         let smtp = StubTransport::new_ok();
@@ -1344,6 +1573,7 @@ mod tests {
             "Hello".into(),
             "Body".into(),
             None,
+            SubmissionOptions::default(),
         )
         .unwrap();
         let accepted = StubTransport::new_ok();

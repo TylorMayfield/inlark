@@ -23,6 +23,8 @@ directly.
 
 - Connect one Gmail account, browse labels, search a folder, read messages as
   plain text, and review and submit a plain-text message with To, Cc and Bcc.
+- Reply, forward, mark read or unread, and archive messages without deleting them.
+  Download or attach files explicitly.
 - Switch between Classic, Focused, and Unread inbox views. Focused and Unread
   group Gmail messages on the current page without changing Gmail labels.
 - Edit and recover a local Gmail draft on macOS or Linux. Unconfirmed sends
