@@ -66,6 +66,21 @@ server does not confirm the outcome, a reopened draft is locked against resend.
 Check Gmail Sent before discarding it or starting a new message. A definite
 rejection unlocks the draft; confirmed submission clears the recovery copy.
 
+## Gmail Cc, Bcc and Schedule Send
+
+Use **Cc/Bcc** beside the To field to show both copy fields. Send review lists
+each group separately. Gmail's SMTP delivery includes Bcc recipients in the
+envelope but does not put their addresses in the delivered message headers.
+Keep at least one To address and use each address only once.
+
+Choose **Schedule send** at review and confirm the local date and time.
+**Scheduled** in the sidebar shows the result and lets you cancel before
+submission. This is an in-memory schedule, not Gmail web's server-side feature.
+Keep the computer awake and inlark open and connected to Gmail. Quitting or
+disconnecting discards the queue. Entries more than two minutes overdue are
+marked missed; rejected and unconfirmed sends are never retried automatically.
+The scheduled submission does not replace or clear an unrelated compose draft.
+
 ## Before relying on this build daily
 
 - Verify real Gmail sign-in, read/search, send and Sent behavior in the native

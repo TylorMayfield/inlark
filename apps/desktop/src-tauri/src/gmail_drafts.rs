@@ -6,6 +6,10 @@ type Result<T> = std::result::Result<T, &'static str>;
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Draft {
     pub recipient: String,
+    #[serde(default)]
+    pub cc: String,
+    #[serde(default)]
+    pub bcc: String,
     pub subject: String,
     pub body: String,
     pub submission_pending: bool,
@@ -43,7 +47,7 @@ mod unix {
         sync::atomic::{AtomicU64, Ordering},
     };
 
-    const MAX_JSON: u64 = 1_600_000;
+    const MAX_JSON: u64 = 1_850_000;
     const READ_ERROR: &str = "Could not safely read the Gmail draft.";
     const WRITE_ERROR: &str = "Could not safely save the Gmail draft.";
     const PENDING: &str =
@@ -51,10 +55,11 @@ mod unix {
 
     impl Draft {
         fn validate(&self) -> Result<()> {
-            if self.recipient.len() > 16_384
+            if [&self.recipient, &self.cc, &self.bcc]
+                .iter()
+                .any(|field| field.len() > 16_384 || field.chars().any(char::is_control))
                 || self.subject.len() > 998
                 || self.body.len() > 256_000
-                || self.recipient.chars().any(char::is_control)
                 || self.subject.chars().any(char::is_control)
             {
                 return Err("The Gmail draft exceeds supported lengths or contains invalid header characters.");
@@ -82,7 +87,12 @@ mod unix {
             draft.validate()?;
             let locked = self.lock(account)?;
             locked.check_not_pending()?;
-            if draft.recipient.is_empty() && draft.subject.is_empty() && draft.body.is_empty() {
+            if draft.recipient.is_empty()
+                && draft.cc.is_empty()
+                && draft.bcc.is_empty()
+                && draft.subject.is_empty()
+                && draft.body.is_empty()
+            {
                 locked.clear()
             } else {
                 locked.write(&draft)
@@ -311,11 +321,40 @@ mod tests {
     fn draft() -> Draft {
         Draft {
             recipient: "example@example.test".into(),
+            cc: "copy@example.test".into(),
+            bcc: "private@example.test".into(),
             subject: "Important note".into(),
             body: "Private text\nwith formatting.".into(),
             submission_pending: false,
         }
     }
+    #[test]
+    fn old_draft_loads_without_cc_or_bcc() {
+        let old: Draft = serde_json::from_str(
+            r#"{"recipient":"old@example.test","subject":"Old","body":"Old draft","submissionPending":true}"#
+        ).unwrap();
+        assert!(old.cc.is_empty() && old.bcc.is_empty());
+        assert!(old.submission_pending);
+    }
+
+    #[test]
+    fn cc_or_bcc_alone_keeps_an_in_progress_draft() {
+        let temp = Temp::new();
+        let store = temp.store();
+        for (cc, bcc) in [("cc@example.test", ""), ("", "bcc@example.test")] {
+            let draft = Draft {
+                recipient: String::new(),
+                cc: cc.into(),
+                bcc: bcc.into(),
+                subject: String::new(),
+                body: String::new(),
+                submission_pending: false,
+            };
+            store.save(A, draft.clone()).unwrap();
+            assert_eq!(temp.store().load(A), Ok(Some(draft)));
+        }
+    }
+
     #[test]
     fn drafts_survive_restart_and_are_isolated_and_private() {
         let temp = Temp::new();
@@ -434,13 +473,13 @@ mod tests {
         let store = temp.store();
         let value = draft();
         let outcome = store.submit(A, value, || {
-            Ok(SendOutcome::Uncertain {
-                reason: "fixture",
-            })
+            Ok(SendOutcome::Uncertain { reason: "fixture" })
         });
         assert!(outcome.is_ok());
         let empty = Draft {
             recipient: String::new(),
+            cc: String::new(),
+            bcc: String::new(),
             subject: String::new(),
             body: String::new(),
             submission_pending: false,

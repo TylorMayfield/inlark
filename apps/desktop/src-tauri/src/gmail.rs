@@ -9,7 +9,7 @@ use native_tls::{TlsConnector, TlsStream};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     net::{TcpStream, ToSocketAddrs},
     sync::{Arc, Mutex},
     time::Duration,
@@ -776,38 +776,69 @@ pub fn identities(state: &GmailState, account: &str) -> Result<Vec<Identity>> {
         email: creds.username.clone(),
     }])
 }
+#[derive(Default)]
+pub struct Recipients {
+    pub to: Vec<Address>,
+    pub cc: Vec<Address>,
+    pub bcc: Vec<Address>,
+}
+
+impl Recipients {
+    pub fn validate(&self) -> Result<()> {
+        if self.to.is_empty() || self.to.len() + self.cc.len() + self.bcc.len() > 50 {
+            return Err("Enter at least one To recipient and no more than 50 recipients total.");
+        }
+        let mut seen = HashSet::new();
+        for address in self.to.iter().chain(&self.cc).chain(&self.bcc) {
+            if !valid_username(&address.email) {
+                return Err("Invalid recipient email address.");
+            }
+            if !seen.insert(address.email.to_lowercase()) {
+                return Err("List each recipient only once across To, Cc and Bcc.");
+            }
+            if address
+                .name
+                .as_ref()
+                .is_some_and(|name| name.len() > 256 || name.chars().any(char::is_control))
+            {
+                return Err("Invalid recipient display name.");
+            }
+        }
+        Ok(())
+    }
+}
+
 fn message(
     creds: &CredentialsOnly,
-    to: Vec<Address>,
+    recipients: Recipients,
     subject: String,
     body: String,
 ) -> Result<Message> {
-    if to.is_empty()
-        || to.len() > 50
-        || body.len() > 256_000
-        || subject.len() > 998
-        || subject.chars().any(char::is_control)
-    {
-        return Err("Check the recipients, subject and message length.");
+    recipients.validate()?;
+    if body.len() > 256_000 || subject.len() > 998 || subject.chars().any(char::is_control) {
+        return Err("Check the subject and message length.");
     }
     let sender = creds
         .username
         .parse()
         .map_err(|_| "Invalid Gmail sender.")?;
     let mut builder = Message::builder().from(sender).subject(subject);
-    for address in to {
-        let email = address
+    let mailbox = |address: Address| {
+        address
             .email
             .parse()
-            .map_err(|_| "Invalid recipient email address.")?;
-        if address
-            .name
-            .as_ref()
-            .is_some_and(|name| name.len() > 256 || name.chars().any(char::is_control))
-        {
-            return Err("Invalid recipient display name.");
-        }
-        builder = builder.to(SmtpMailbox::new(address.name, email));
+            .map(|email| SmtpMailbox::new(address.name, email))
+            .map_err(|_| "Invalid recipient email address.")
+    };
+    for address in recipients.to {
+        builder = builder.to(mailbox(address)?);
+    }
+    for address in recipients.cc {
+        builder = builder.cc(mailbox(address)?);
+    }
+    // Lettre adds these addresses to the envelope but omits the Bcc header by default.
+    for address in recipients.bcc {
+        builder = builder.bcc(mailbox(address)?);
     }
     builder
         .header(header::ContentType::TEXT_PLAIN)
@@ -818,7 +849,7 @@ pub fn send(
     state: &GmailState,
     account: &str,
     identity: &str,
-    to: Vec<Address>,
+    recipients: Recipients,
     subject: String,
     body: String,
 ) -> Result<SendOutcome> {
@@ -826,7 +857,7 @@ pub fn send(
         return Err("This Gmail sender is unavailable.");
     }
     let creds = session(state, account)?;
-    let msg = message(&creds, to, subject, body)?;
+    let msg = message(&creds, recipients, subject, body)?;
     // Implicit TLS. No client retry, no IMAP append duplicating Gmail's own Sent filing.
     let smtp = SmtpTransport::relay(SMTP_HOST)
         .map_err(|_| "Could not start secure Gmail SMTP.")?
@@ -904,10 +935,13 @@ mod tests {
         };
         let m = message(
             &credentials,
-            vec![Address {
-                email: "recipient@example.test".into(),
-                name: None,
-            }],
+            Recipients {
+                to: vec![Address {
+                    email: "recipient@example.test".into(),
+                    name: None,
+                }],
+                ..Default::default()
+            },
             "Hello".into(),
             "The body".into(),
         )
@@ -1034,6 +1068,96 @@ mod tests {
     }
 
     #[test]
+    fn cc_is_visible_but_bcc_is_envelope_only() {
+        use lettre::transport::stub::StubTransport;
+        let address = |email: &str| Address {
+            email: email.into(),
+            name: None,
+        };
+        let creds = CredentialsOnly {
+            account_id: account_key("sender@example.test"),
+            username: "sender@example.test".into(),
+            password: "fixture".into(),
+        };
+        let message = message(
+            &creds,
+            Recipients {
+                to: vec![address("to@example.test")],
+                cc: vec![address("copy@example.test")],
+                bcc: vec![Address {
+                    email: "private@example.test".into(),
+                    name: Some("Private User".into()),
+                }],
+            },
+            "A subject".into(),
+            "Text body".into(),
+        )
+        .unwrap();
+        let smtp = StubTransport::new_ok();
+        assert!(matches!(
+            deliver(&smtp, &message, |_| false),
+            SendOutcome::Submitted { .. }
+        ));
+        let messages = smtp.messages();
+        assert_eq!(messages.len(), 1);
+        let (envelope, payload) = &messages[0];
+        let rcpt: Vec<&str> = envelope.to().iter().map(|a| a.as_ref()).collect();
+        assert_eq!(
+            rcpt,
+            [
+                "to@example.test",
+                "copy@example.test",
+                "private@example.test"
+            ]
+        );
+        let (headers, body) = payload.split_once("\r\n\r\n").unwrap();
+        assert!(headers.contains("To: to@example.test"));
+        assert!(headers.contains("Cc: copy@example.test"));
+        assert!(headers.contains("Content-Type: text/plain"));
+        assert!(body.contains("Text body"));
+        assert!(!payload.to_lowercase().contains("bcc:"));
+        assert!(!payload.contains("private@example.test"));
+        assert!(!payload.contains("Private User"));
+    }
+
+    #[test]
+    fn rejects_invalid_cross_field_recipients_before_submission() {
+        let address = |email: &str| Address {
+            email: email.into(),
+            name: None,
+        };
+        assert!(Recipients {
+            cc: vec![address("copy@example.test")],
+            ..Default::default()
+        }
+        .validate()
+        .is_err());
+        assert!(Recipients {
+            to: vec![address("user@example.test")],
+            bcc: vec![address("USER@example.test")],
+            ..Default::default()
+        }
+        .validate()
+        .is_err());
+        assert!(Recipients {
+            to: vec![address("user@example.test")],
+            cc: vec![address("x@example.test\r\nBcc:evil@example.test")],
+            ..Default::default()
+        }
+        .validate()
+        .is_err());
+        assert!(Recipients {
+            to: vec![address("user@example.test")],
+            bcc: (0..50)
+                .map(|i| address(&format!("private{i}@example.test")))
+                .collect(),
+            ..Default::default()
+        }
+        .validate()
+        .is_err());
+    }
+
+    #[test]
     fn smtp_fixture_never_retries_and_distinguishes_accepted_from_unknown() {
         use lettre::transport::stub::StubTransport;
         let creds = CredentialsOnly {
@@ -1043,10 +1167,13 @@ mod tests {
         };
         let message = message(
             &creds,
-            vec![Address {
-                email: "receiver@example.test".into(),
-                name: None,
-            }],
+            Recipients {
+                to: vec![Address {
+                    email: "receiver@example.test".into(),
+                    name: None,
+                }],
+                ..Default::default()
+            },
             "Hello".into(),
             "Body".into(),
         )

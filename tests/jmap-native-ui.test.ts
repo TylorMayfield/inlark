@@ -7,6 +7,7 @@ import {
   nativeJmap,
   normalizeGmailPassword,
   parseRecipients,
+  parseGmailRecipients,
   sendStatus,
   type NativeFolder,
   type NativeMessage,
@@ -79,6 +80,8 @@ describe('native JMAP renderer contract', () => {
   it('scopes the local Gmail draft operations to the selected account', async () => {
     const draft = {
       recipient: 'x@example.test',
+      cc: 'copy@example.test',
+      bcc: 'hidden@example.test',
       subject: 'Hi',
       body: 'Draft',
       submissionPending: false,
@@ -97,6 +100,48 @@ describe('native JMAP renderer contract', () => {
       ['gmail_draft_save', { accountId: 'gmail-test', draft }],
       ['gmail_draft_clear', { accountId: 'gmail-test', allowPending: true }],
     ])
+  })
+
+  it('uses a separate native command for scheduled mail and preserves Cc/Bcc in the contract', async () => {
+    const invoke = vi.fn(
+      async <T>(_name: string, _args?: Record<string, unknown>) => undefined as T,
+    )
+    const gmail = nativeGmail(invoke)
+    const to = [{ email: 'to@example.test' }]
+    const copies = { cc: [{ email: 'cc@example.test' }], bcc: [{ email: 'bcc@example.test' }] }
+    await gmail.send('account', 'gmail', to, 'subject', 'body', copies)
+    await gmail.sendScheduled('account', 'gmail', to, 'subject', 'body', copies)
+    const args = {
+      accountId: 'account',
+      identityId: 'gmail',
+      to,
+      subject: 'subject',
+      textBody: 'body',
+      ...copies,
+    }
+    expect(invoke.mock.calls).toEqual([
+      ['gmail_send', args],
+      ['gmail_send_scheduled', args],
+    ])
+  })
+
+  it('validates Gmail recipient fields without moving someone from Bcc into To or Cc', () => {
+    expect(parseGmailRecipients('a@example.test', 'b@example.test', 'c@example.test')).toEqual({
+      value: {
+        to: [{ email: 'a@example.test' }],
+        cc: [{ email: 'b@example.test' }],
+        bcc: [{ email: 'c@example.test' }],
+      },
+    })
+    expect(parseGmailRecipients('a@example.test', '', 'A@example.test')).toHaveProperty('error')
+    expect(parseGmailRecipients('a@example.test', 'not an address', '')).toHaveProperty('error')
+    expect(
+      parseGmailRecipients(
+        'a@example.test',
+        Array.from({ length: 50 }, (_, n) => `cc${n}@example.test`).join(','),
+        '',
+      ),
+    ).toHaveProperty('error')
   })
 
   it('requires explicit valid recipients and deduplicates without changing their exact casing', () => {

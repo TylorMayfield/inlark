@@ -82,6 +82,7 @@ fn main() {
             gmail_commands::gmail_email_get,
             gmail_commands::gmail_identities,
             gmail_commands::gmail_send,
+            gmail_commands::gmail_send_scheduled,
             gmail_commands::gmail_drafts_supported,
             gmail_commands::gmail_draft_load,
             gmail_commands::gmail_draft_save,

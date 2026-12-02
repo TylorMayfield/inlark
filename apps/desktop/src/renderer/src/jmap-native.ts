@@ -27,6 +27,8 @@ export type NativeMessage = {
 }
 export type NativeBody = NativeMessage & { textBody?: string | null; htmlBody?: string | null }
 export type NativeList = { position: number; total?: number | null; emails: NativeMessage[] }
+export type CopyRecipients = { cc: NativeAddress[]; bcc: NativeAddress[] }
+export type GmailRecipients = CopyRecipients & { to: NativeAddress[] }
 export type NativeIdentity = Required<Pick<NativeAddress, 'email'>> & {
   id: string
   name?: string | null
@@ -72,20 +74,39 @@ export function nativeJmap(invoke: Invoke) {
       to: NativeAddress[],
       subject: string,
       textBody: string,
+      _copies?: CopyRecipients,
     ) => invoke<NativeSend>('jmap_send', { accountId, identityId, to, subject, textBody }),
   }
 }
 
+function sendGmail(invoke: Invoke, command: 'gmail_send' | 'gmail_send_scheduled') {
+  return (
+    accountId: string,
+    identityId: string,
+    to: NativeAddress[],
+    subject: string,
+    textBody: string,
+    copies?: CopyRecipients,
+  ) => invoke<NativeSend>(command, { accountId, identityId, to, subject, textBody, ...copies })
+}
+
 export function nativeGmail(invoke: Invoke) {
-  return nativeJmap((command, args) =>
+  const client = nativeJmap((command, args) =>
     command === 'jmap_connect'
       ? invoke('gmail_connect', { username: args?.username, password: args?.password })
       : invoke(command.replace(/^jmap_/, 'gmail_'), args),
   )
+  return {
+    ...client,
+    send: sendGmail(invoke, 'gmail_send'),
+    sendScheduled: sendGmail(invoke, 'gmail_send_scheduled'),
+  }
 }
 
 export type GmailDraft = {
   recipient: string
+  cc: string
+  bcc: string
   subject: string
   body: string
   submissionPending: boolean
@@ -93,6 +114,8 @@ export type GmailDraft = {
 
 export const blankGmailDraft = (): GmailDraft => ({
   recipient: '',
+  cc: '',
+  bcc: '',
   subject: '',
   body: '',
   submissionPending: false,
@@ -126,6 +149,25 @@ export function parseRecipients(raw: string): NativeAddress[] | null {
   )
     return null
   return [...new Set(emails)].map((email) => ({ email }))
+}
+
+export function parseGmailRecipients(
+  toRaw: string,
+  ccRaw: string,
+  bccRaw: string,
+): { value: GmailRecipients } | { error: string } {
+  const to = parseRecipients(toRaw)
+  const cc = ccRaw.trim() ? parseRecipients(ccRaw) : []
+  const bcc = bccRaw.trim() ? parseRecipients(bccRaw) : []
+  if (!to || !cc || !bcc) return { error: 'Enter valid email addresses in To, Cc, and Bcc.' }
+  const rawCount = [toRaw, ccRaw, bccRaw]
+    .filter((value) => value.trim())
+    .flatMap((value) => value.split(/[,;]/)).length
+  const all = [...to, ...cc, ...bcc]
+  if (rawCount > 50) return { error: 'Use at most 50 recipients across To, Cc, and Bcc.' }
+  if (new Set(all.map(({ email }) => email.toLowerCase())).size !== rawCount)
+    return { error: 'Enter each address only once across To, Cc, and Bcc.' }
+  return { value: { to, cc, bcc } }
 }
 
 export function chooseFolder(folders: NativeFolder[], selected: string): string {

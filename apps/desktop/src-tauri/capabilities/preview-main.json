@@ -2,9 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "preview-main",
   "description": "Allow the main app window to use the isolated profile and explicit Gmail and JMAP mail operations.",
-  "windows": [
-    "main"
-  ],
+  "windows": ["main"],
   "permissions": [
     "allow-preview-runtime-info",
     "allow-preview-set-theme",
@@ -22,6 +20,7 @@
     "allow-gmail-email-get",
     "allow-gmail-identities",
     "allow-gmail-send",
+    "allow-gmail-send-scheduled",
     "allow-gmail-drafts-supported",
     "allow-gmail-draft-load",
     "allow-gmail-draft-save",

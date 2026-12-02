@@ -22,11 +22,13 @@ directly.
 ## What works in this build
 
 - Connect one Gmail account, browse labels, search a folder, read messages as
-  plain text, and review and submit a plain-text message.
+  plain text, and review and submit a plain-text message with To, Cc and Bcc.
 - Switch between Classic, Focused, and Unread inbox views. Focused and Unread
   group Gmail messages on the current page without changing Gmail labels.
 - Edit and recover a local Gmail draft on macOS or Linux. Unconfirmed sends
   are never retried automatically.
+- Schedule Gmail messages while inlark stays open and connected. The schedule
+  is discarded if you quit or disconnect.
 - Connect to a generic JMAP server using its exact HTTPS session URL.
 
 This is a work-in-progress fork, not a feature-equivalent release. No signed

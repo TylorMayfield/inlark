@@ -1,7 +1,8 @@
 //! Run synchronous IMAP and SMTP adapters off the Tauri event/webview thread.
 use crate::gmail_drafts::{Draft, Store};
 use inlark_tauri_preview::gmail::{
-    self as mail, Address, Connected, Email, Folders, GmailState, Identity, Page, SendOutcome,
+    self as mail, Address, Connected, Email, Folders, GmailState, Identity, Page, Recipients,
+    SendOutcome,
 };
 use tauri::State;
 type Result<T> = std::result::Result<T, &'static str>;
@@ -128,37 +129,94 @@ pub async fn gmail_send(
     account_id: String,
     identity_id: String,
     to: Vec<Address>,
+    cc: Option<Vec<Address>>,
+    bcc: Option<Vec<Address>>,
     subject: String,
     text_body: String,
 ) -> Result<SendOutcome> {
     let state = state.inner().clone();
     let drafts = drafts.inner().clone();
     blocking(move || {
+        let recipients = Recipients {
+            to,
+            cc: cc.unwrap_or_default(),
+            bcc: bcc.unwrap_or_default(),
+        };
         #[cfg(unix)]
         {
             mail::require_account(&state, &account_id)?;
-            if to.is_empty() || to.len() > 50 || to.iter().any(|a| a.email.len() > 254) {
-                return Err("Check the recipients, subject and message length.");
-            }
-            let candidate = Draft {
-                recipient: to
+            recipients.validate()?;
+            let field = |addresses: &[Address]| {
+                addresses
                     .iter()
                     .map(|a| a.email.as_str())
                     .collect::<Vec<_>>()
-                    .join(", "),
+                    .join(", ")
+            };
+            let candidate = Draft {
+                recipient: field(&recipients.to),
+                cc: field(&recipients.cc),
+                bcc: field(&recipients.bcc),
                 subject: subject.clone(),
                 body: text_body.clone(),
                 submission_pending: false,
             };
             drafts.submit(&account_id, candidate, || {
-                mail::send(&state, &account_id, &identity_id, to, subject, text_body)
+                mail::send(
+                    &state,
+                    &account_id,
+                    &identity_id,
+                    recipients,
+                    subject,
+                    text_body,
+                )
             })
         }
         #[cfg(not(unix))]
         {
             let _ = drafts;
-            mail::send(&state, &account_id, &identity_id, to, subject, text_body)
+            mail::send(
+                &state,
+                &account_id,
+                &identity_id,
+                recipients,
+                subject,
+                text_body,
+            )
         }
+    })
+    .await
+}
+
+/// A due item from the session-only send queue is already independent of the
+/// composer. Send immediately through the same Gmail validation/SMTP path
+/// without modifying an unrelated composer draft or its pending-send guard.
+#[tauri::command]
+pub async fn gmail_send_scheduled(
+    state: State<'_, GmailState>,
+    account_id: String,
+    identity_id: String,
+    to: Vec<Address>,
+    cc: Option<Vec<Address>>,
+    bcc: Option<Vec<Address>>,
+    subject: String,
+    text_body: String,
+) -> Result<SendOutcome> {
+    let state = state.inner().clone();
+    blocking(move || {
+        let recipients = Recipients {
+            to,
+            cc: cc.unwrap_or_default(),
+            bcc: bcc.unwrap_or_default(),
+        };
+        mail::send(
+            &state,
+            &account_id,
+            &identity_id,
+            recipients,
+            subject,
+            text_body,
+        )
     })
     .await
 }

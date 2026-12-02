@@ -17,6 +17,7 @@ fn main() {
             "gmail_email_get",
             "gmail_identities",
             "gmail_send",
+            "gmail_send_scheduled",
             "gmail_drafts_supported",
             "gmail_draft_load",
             "gmail_draft_save",
