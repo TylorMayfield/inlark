@@ -36,7 +36,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libgtk-3-dev
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libgtk-3-dev xvfb xauth xdotool
       - run: rustup update stable --no-self-update
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @inlark/desktop typecheck
@@ -44,3 +44,25 @@ jobs:
       - run: pnpm --filter @inlark/desktop build:tauri:renderer
       - run: cargo +stable test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
       - run: pnpm --filter @inlark/desktop exec tauri build --debug --no-bundle -- --locked
+      - name: Smoke test the Linux native window (no account)
+        if: runner.os == 'Linux'
+        env:
+          WEBKIT_DISABLE_DMABUF_RENDERER: '1'
+        run: |
+          xvfb-run -a bash -eu <<'SH'
+          profile="$(mktemp -d)"
+          export XDG_DATA_HOME="$profile/data" XDG_CONFIG_HOME="$profile/config" XDG_CACHE_HOME="$profile/cache"
+          apps/desktop/src-tauri/target/debug/inlark-tauri-preview >"$profile/native.log" 2>&1 &
+          app=$!
+          trap 'kill "$app" 2>/dev/null || true' EXIT
+          for i in $(seq 1 30); do
+            if xdotool search --onlyvisible --pid "$app" --name '^inlark' >/dev/null 2>&1; then
+              echo 'Native inlark window appeared with a fresh profile.'
+              exit 0
+            fi
+            kill -0 "$app" 2>/dev/null || break
+            sleep 1
+          done
+          cat "$profile/native.log"
+          exit 1
+          SH
