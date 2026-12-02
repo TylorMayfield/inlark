@@ -1,54 +1,60 @@
 # Tauri/Rust migration
 
-The Tauri app is a separate **preview with sample mail only**. Its Rust process owns
-the native window, an isolated profile, and two narrow IPC commands: versioned
-runtime information and a persistent theme preference. Everything in the mailbox
-is generated locally. Sending in the preview only exercises fixture behavior.
-Use the unchanged Electron entry point for real accounts.
+inlark has two desktop runtimes during migration. The existing Electron runtime is
+the default daily-use client. The experimental Tauri runtime uses the Rust
+backend directly rather than installing a Node sidecar.
 
-## Run
+## Run the native test workspace
 
-Install the repository's Node/pnpm versions and [Tauri v2 prerequisites](https://v2.tauri.app/start/prerequisites/)
-(including Rust). On current Debian/Ubuntu the native development packages include
-`libwebkit2gtk-4.1-dev` and `libxdo-dev`; see the platform-specific list.
+Install Node and pnpm as specified by the repo, Rust, and the
+[Tauri v2 prerequisites](https://v2.tauri.app/start/prerequisites/).
+On Debian and Ubuntu the native development libraries include
+`libwebkit2gtk-4.1-dev` and `libxdo-dev`.
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm dev:tauri
-# Build a native binary, without an installer or a release upload:
+# Build a native binary without packaging or publishing:
 pnpm build:tauri
 ```
 
-To check just the fixture renderer without Rust, use
-`pnpm --filter @inlark/desktop dev:tauri:renderer` and open
-`http://127.0.0.1:1420`. Browser-only preview does not persist theme through Rust.
+Start with a disposable Gmail account. The Gmail path uses a
+[Google app password](https://support.google.com/accounts/answer/185833), not your
+regular Google password. Two-Step Verification must be on; some accounts don't
+offer app passwords. OAuth is not available in this candidate.
 
-The native app ID is `com.inlark.tauripreview`, distinct from Electron. It does
-not locate, read, or reuse an Electron account store, vault, SQLite database,
-or browser cache. Its preview theme is kept in a tiny versioned file in the
-Tauri app-data directory. Both command permissions are restricted to the main
-window. No shell, filesystem, HTTP, global API, or remote WebView capability is
-exposed. Navigation is confined to app assets or the exact loopback dev origin;
-new windows are denied. Do not enter real credentials.
+For a generic JMAP account, select **Other JMAP provider** and enter the exact
+HTTPS session URL plus its app password or API token. Both paths are intended
+to show one connected session, browse and search folders, render mail as text
+without loading remote images, and submit plain-text messages. A send with an
+unconfirmed result is never silently retried.
 
-## Remaining native backend work
+The native app ID is `com.inlark.tauripreview`, separate from the Electron
+profile. Signing in does not import passwords, accounts, drafts, addresses,
+or cache data. Credentials are session-only; reconnect on restart. Disconnect
+ends the native session. Real message data is not persisted in the sample cache.
 
-Keep the existing React renderer and TypeScript UI contracts. The Electron
-runtime remains the behavioral reference through the cutover. The Rust JMAP module encodes and decodes a read-only `Mailbox/get`
-operation with fixture tests; it is deliberately not connected to HTTP, credentials,
-or the WebView. Migrate feature by
-feature rather than installing Node as a sidecar or implementing a generic invoke
-tunnel.
+Choose **Back to sample inbox** to use fixture data with no network or account.
+Browser-only `pnpm --filter @inlark/desktop dev:tauri:renderer` shows the fixture
+inbox, not a credential form. Do not enter live credentials in a browser fixture.
 
-| Feature               | Current desktop implementation                                                          | Rust cutover gate                                                                                                                                                                                              |
-| --------------------- | --------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Identity and settings | `main/app-identity.ts`, `main/storage.ts`, `DesktopMailAPI.bootstrap`                   | Define versioned serialization, schema validation and lifecycle. Keep new account storage isolated until explicit import is supported.                                                                         |
-| Secrets               | Electron `safeStorage`, account/microsoft refresh tokens and local crypto state         | Use OS-backed storage on macOS/Windows/Linux. Fail closed when a supported vault is unavailable, or offer a genuinely session-only mode. Never place tokens in preferences, WebView storage, logs or events.   |
-| Read-only mail        | `MailService`, `packages/jmap`, `packages/imap`, `main/imap-index`                      | Start with a single test account in a dedicated profile; verify TLS and authentication, JMAP/IMAP listing, mailbox/thread reads, offline SQLite index and cancellation against the existing Stalwart fixtures. |
-| Compose/sending       | MIME and OpenPGP workers, draft stores, retry/journal logic, SMTP/JMAP/Graph transports | Before real sends, prove durable drafts, idempotency, undo timers, retry and ambiguity handling, Sent filing and failure recovery. Require explicit save/send and preserve keys.                               |
-| OS integrations       | Dialogs, attachment staging, tray/startup, external links, notifications and updates    | Scope individual native permissions, preserve safe MIME/attachment handling, and test Linux, macOS and Windows before switching the default/releasing installers.                                              |
+## What is not part of this build
 
-The existing Electron endpoint continues to authenticate the calling frame and
-uses the shared schema dispatch function. Future Tauri endpoints should similarly
-map explicit commands to typed request and response schemas, not accept arbitrary
-paths or strings as backend method names.
+- Non-Gmail IMAP/SMTP, Microsoft Graph and provider OAuth.
+- Attachments, durable drafts, rich compose, full threading, unified inbox,
+  offline history, send recovery across restart, and OpenPGP.
+- Packaged and signed installers, native account migration, notifications,
+  startup integrations, and default mail handler support.
+
+## Gates before changing the default desktop on main
+
+| Gate                          | Evidence needed                                                                                                                                                             |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Gmail network path            | Test the actual native window with a disposable Gmail account; verify login, inbox/labels, read/search, SMTP send, and Sent behavior. Keep a separate generic JMAP fixture. |
+| Account and credential safety | No secrets in logs, WebView caches or app data; explicit migration plan; supported secure vaults, or a documented and deliberately chosen session-only model.               |
+| Existing providers            | Decide how to handle Gmail accounts that disallow app passwords, and preserve or clearly gate non-Gmail account support before replacing the default.                       |
+| Data and recovery             | Prove durable drafts, duplicate-send prevention and ambiguous-send recovery across restarts before recommending everyday use.                                               |
+| Distribution                  | Verify native desktop behavior on macOS, Windows and Linux, build package artifacts, and keep a documented rollback path.                                                   |
+
+The Electron runtime remains the reference for these checks. Keep parallel desktop
+entry points until supported operations and limits are explicit and testable.

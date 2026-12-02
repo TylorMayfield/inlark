@@ -1,0 +1,114 @@
+export type NativeAddress = { name?: string | null; email: string }
+export type NativeAccount = { id: string; name: string; isReadOnly: boolean }
+export type NativeSession = { accounts: NativeAccount[]; primaryAccountId: string }
+export type NativeFolder = {
+  id: string
+  name: string
+  parentId: string | null
+  role: string | null
+  sortOrder: number
+  totalEmails: number
+  unreadEmails: number
+}
+export type NativeMessage = {
+  id: string
+  threadId: string
+  subject?: string | null
+  from?: NativeAddress[] | null
+  to?: NativeAddress[] | null
+  receivedAt: string
+  preview?: string | null
+  hasAttachment: boolean
+}
+export type NativeBody = NativeMessage & { textBody?: string | null; htmlBody?: string | null }
+export type NativeList = { position: number; total?: number | null; emails: NativeMessage[] }
+export type NativeIdentity = Required<Pick<NativeAddress, 'email'>> & {
+  id: string
+  name?: string | null
+}
+export type NativeSend =
+  | { status: 'submitted'; emailId: string | null; sentCopy: 'filed' | 'unknown' }
+  | { status: 'rejected'; reason: string }
+  | { status: 'uncertain'; reason: string }
+export type NativeConnect = {
+  serverUrl: string
+  username: string
+  password: string
+  authMode: 'basic' | 'bearer'
+}
+type Invoke = <T>(command: string, args?: Record<string, unknown>) => Promise<T>
+
+export function nativeJmap(invoke: Invoke) {
+  return {
+    connect: (args: NativeConnect) => invoke<NativeSession>('jmap_connect', args),
+    disconnect: () => invoke<void>('jmap_disconnect'),
+    mailboxes: (accountId: string) =>
+      invoke<{ state: string; mailboxes: NativeFolder[] }>('jmap_mailboxes', { accountId }),
+    query: (
+      accountId: string,
+      mailboxId: string,
+      position: number,
+      limit: number,
+      searchText?: string,
+    ) =>
+      invoke<NativeList>('jmap_email_query', {
+        accountId,
+        mailboxId,
+        position,
+        limit,
+        ...(searchText ? { searchText } : {}),
+      }),
+    message: (accountId: string, emailId: string) =>
+      invoke<NativeBody>('jmap_email_get', { accountId, emailId }),
+    identities: (accountId: string) => invoke<NativeIdentity[]>('jmap_identities', { accountId }),
+    send: (
+      accountId: string,
+      identityId: string,
+      to: NativeAddress[],
+      subject: string,
+      textBody: string,
+    ) => invoke<NativeSend>('jmap_send', { accountId, identityId, to, subject, textBody }),
+  }
+}
+
+export function nativeGmail(invoke: Invoke) {
+  return nativeJmap((command, args) =>
+    command === 'jmap_connect'
+      ? invoke('gmail_connect', { username: args?.username, password: args?.password })
+      : invoke(command.replace(/^jmap_/, 'gmail_'), args),
+  )
+}
+
+export function normalizeGmailPassword(raw: string): string | null {
+  const password = raw.replace(/[ \t\r\n]/g, '')
+  return /^[a-z0-9]{16}$/i.test(password) ? password : null
+}
+
+export type NativeJmap = ReturnType<typeof nativeJmap>
+
+export function parseRecipients(raw: string): NativeAddress[] | null {
+  const emails = raw.split(/[,;]/).map((entry) => entry.trim())
+  if (
+    emails.length > 50 ||
+    emails.some(
+      (email) => email.length > 254 || !/^[^\s@<>;,]+@[^\s@<>;,]+\.[^\s@<>;,]+$/.test(email),
+    )
+  )
+    return null
+  return [...new Set(emails)].map((email) => ({ email }))
+}
+
+export function chooseFolder(folders: NativeFolder[], selected: string): string {
+  if (selected && folders.some((folder) => folder.id === selected)) return selected
+  return folders.find((folder) => folder.role === 'inbox')?.id ?? folders[0]?.id ?? ''
+}
+
+export function sendStatus(result: NativeSend): string {
+  if (result.status === 'uncertain')
+    return 'The server did not confirm the outcome. Check Sent or Outbox before sending again.'
+  if (result.status === 'rejected')
+    return 'The server rejected this send. Your message is still here.'
+  return result.sentCopy === 'filed'
+    ? 'Submitted to your mail server; a copy was filed in Sent.'
+    : 'Submitted to your mail server. A copy in Sent could not be confirmed.'
+}

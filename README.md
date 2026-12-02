@@ -143,9 +143,9 @@ Optional OpenPGP email encryption is available for each sending address under **
 ## Experimental Tauri/Rust preview
 
 Run `pnpm dev:tauri` with the [Tauri v2 prerequisites](https://v2.tauri.app/start/prerequisites/).
-The preview uses sample mail only; keep using the existing Electron build for
-real accounts. See the [migration guide](docs/tauri-migration.md) for build
-commands, the native Rust preference service, and remaining mail backend work.
+The native build has an opt-in Rust mail workspace for test accounts, separate from the
+sample inbox. Gmail is the first target; generic JMAP is an alternate path. Keep the Electron app as your daily client during the migration.
+See the [migration guide](docs/tauri-migration.md) for setup, limitations, and cutover checks.
 
 ## Build from source
 

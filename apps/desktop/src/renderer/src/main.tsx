@@ -1,3 +1,4 @@
+import { isTauri } from '@tauri-apps/api/core'
 import { cn } from '@inlark/ui'
 import React from 'react'
 import { createRoot } from 'react-dom/client'
@@ -61,7 +62,10 @@ declare module '@tanstack/react-router' {
     router: typeof router
   }
 }
-class ErrorBoundary extends React.Component<{ children: React.ReactNode }, { error: boolean }> {
+class ErrorBoundary extends React.Component<
+  { children: React.ReactNode; liveRust?: boolean },
+  { error: boolean }
+> {
   state = { error: false }
   static getDerivedStateFromError() {
     return { error: true }
@@ -70,7 +74,11 @@ class ErrorBoundary extends React.Component<{ children: React.ReactNode }, { err
     return this.state.error ? (
       <div className="startup-error [&_h1]:text-[23px] [&_p]:text-muted [&_p]:leading-[1.8] max-w-130 my-[20vh] mx-auto p-6.25">
         <h1>Something went wrong</h1>
-        <p>inlark ran into an unexpected problem. Your saved drafts are safe on this device.</p>
+        <p>
+          {this.props.liveRust
+            ? 'The Rust workspace stopped unexpectedly. Unsubmitted messages in this workspace are not saved.'
+            : 'inlark ran into an unexpected problem. Your saved drafts are safe on this device.'}
+        </p>
         <button
           className={cn(
             'button inline-flex items-center justify-center gap-1.75 border border-solid border-border-strong bg-surface',
@@ -88,10 +96,24 @@ class ErrorBoundary extends React.Component<{ children: React.ReactNode }, { err
     )
   }
 }
-if (isTauriPreview) document.getElementById('root')?.classList.add('flex', 'flex-col')
-void restoreCache().finally(() =>
-  createRoot(document.getElementById('root')!).render(
-    <React.StrictMode>
+const JmapWorkspace = React.lazy(() =>
+  import('./JmapWorkspace').then(({ JmapWorkspace }) => ({ default: JmapWorkspace })),
+)
+
+function DesktopRoot() {
+  const native = isTauriPreview && isTauri()
+  const [live, setLive] = React.useState(native)
+  if (live)
+    return (
+      <ErrorBoundary liveRust>
+        <React.Suspense fallback={<p className="p-5 text-sm text-muted">Opening Rust mail…</p>}>
+          <JmapWorkspace back={() => setLive(false)} />
+        </React.Suspense>
+      </ErrorBoundary>
+    )
+
+  return (
+    <>
       {/* Drags the window like a native title bar, on every screen including the error page. */}
       <div
         aria-hidden
@@ -100,9 +122,17 @@ void restoreCache().finally(() =>
       {isTauriPreview && (
         <aside
           aria-label="Tauri preview"
-          className="flex-none border-b border-border-strong bg-sidebar px-3 py-1.5 text-center text-xs text-foreground"
+          className="flex flex-none items-center justify-center gap-3 border-b border-border-strong bg-sidebar px-3 py-1.5 text-center text-xs text-foreground"
         >
-          Tauri preview · Sample mail only. Use the Electron app for real accounts.
+          Tauri preview · Sample mail only.
+          {native && (
+            <button
+              className="rounded px-2 py-1 underline hover:bg-hover"
+              onClick={() => setLive(true)}
+            >
+              Connect a JMAP account
+            </button>
+          )}
         </aside>
       )}
       <div className={isTauriPreview ? 'min-h-0 flex-1' : 'contents'}>
@@ -116,6 +146,20 @@ void restoreCache().finally(() =>
           </QueryClientProvider>
         </ErrorBoundary>
       </div>
+    </>
+  )
+}
+
+const root = document.getElementById('root')!
+const native = isTauriPreview && isTauri()
+if (isTauriPreview) root.classList.add('flex', 'flex-col')
+function render() {
+  createRoot(root).render(
+    <React.StrictMode>
+      <DesktopRoot />
     </React.StrictMode>,
-  ),
-)
+  )
+}
+// Real account data is never written to the sample/Electron browser cache.
+if (native) render()
+else void restoreCache().finally(render)
