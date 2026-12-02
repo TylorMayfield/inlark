@@ -4,8 +4,8 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
-const CORE: &str = "urn:ietf:params:jmap:core";
-const MAIL: &str = "urn:ietf:params:jmap:mail";
+pub const CORE: &str = "urn:ietf:params:jmap:core";
+pub const MAIL: &str = "urn:ietf:params:jmap:mail";
 const MAILBOX_GET: &str = "Mailbox/get";
 const CALL_ID: &str = "mailboxes";
 const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
@@ -24,7 +24,7 @@ struct MailboxGet<'a> {
     properties: [&'static str; 7],
 }
 
-#[derive(Debug, Deserialize, Eq, PartialEq)]
+#[derive(Debug, Deserialize, Serialize, Eq, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Mailbox {
     pub id: String,
@@ -60,10 +60,12 @@ pub enum MailboxError {
     DuplicateMailbox,
 }
 
-fn valid_id(id: &str) -> bool {
+pub fn valid_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 255
-        && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 pub fn mailbox_request(account_id: &str) -> Result<Request<'_>, MailboxError> {
@@ -157,7 +159,10 @@ mod tests {
         assert_eq!(request["methodCalls"][0][0], "Mailbox/get");
         assert_eq!(request["methodCalls"][0][1]["accountId"], "acc_1");
         assert_eq!(request["methodCalls"][0][2], "mailboxes");
-        assert!(matches!(mailbox_request("bad/id"), Err(MailboxError::InvalidAccount)));
+        assert!(matches!(
+            mailbox_request("bad/id"),
+            Err(MailboxError::InvalidAccount)
+        ));
     }
 
     #[test]
@@ -174,17 +179,36 @@ mod tests {
     fn rejects_mismatched_replies_and_duplicate_identifiers() {
         let wrong_id = response("acc_1", "wrong", json!([sample("box_1")]));
         let wrong_account = response("acc_2", "mailboxes", json!([sample("box_1")]));
-        let duplicates = response("acc_1", "mailboxes", json!([sample("box_1"), sample("box_1")]));
-        assert_eq!(mailbox_response(&wrong_id, "acc_1"), Err(MailboxError::UnexpectedResponse));
-        assert_eq!(mailbox_response(&wrong_account, "acc_1"), Err(MailboxError::UnexpectedResponse));
-        assert_eq!(mailbox_response(&duplicates, "acc_1"), Err(MailboxError::DuplicateMailbox));
+        let duplicates = response(
+            "acc_1",
+            "mailboxes",
+            json!([sample("box_1"), sample("box_1")]),
+        );
+        assert_eq!(
+            mailbox_response(&wrong_id, "acc_1"),
+            Err(MailboxError::UnexpectedResponse)
+        );
+        assert_eq!(
+            mailbox_response(&wrong_account, "acc_1"),
+            Err(MailboxError::UnexpectedResponse)
+        );
+        assert_eq!(
+            mailbox_response(&duplicates, "acc_1"),
+            Err(MailboxError::DuplicateMailbox)
+        );
     }
 
     #[test]
     fn distinguishes_method_failure_from_invalid_and_oversized_replies() {
         let denial = br#"{"methodResponses":[["error",{"type":"accountNotFound"},"mailboxes"]]}"#;
-        assert_eq!(mailbox_response(denial, "x"), Err(MailboxError::MethodError));
+        assert_eq!(
+            mailbox_response(denial, "x"),
+            Err(MailboxError::MethodError)
+        );
         assert_eq!(mailbox_response(b"{", "x"), Err(MailboxError::Malformed));
-        assert_eq!(mailbox_response(&vec![b' '; MAX_RESPONSE_BYTES + 1], "x"), Err(MailboxError::TooLarge));
+        assert_eq!(
+            mailbox_response(&vec![b' '; MAX_RESPONSE_BYTES + 1], "x"),
+            Err(MailboxError::TooLarge)
+        );
     }
 }

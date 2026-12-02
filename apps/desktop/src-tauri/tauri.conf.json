@@ -15,7 +15,7 @@
       {
         "label": "main",
         "create": false,
-        "title": "inlark · Tauri Preview (sample mail only)",
+        "title": "inlark · Rust desktop",
         "width": 1320,
         "height": 880,
         "minWidth": 760,

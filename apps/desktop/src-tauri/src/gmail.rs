@@ -1,0 +1,879 @@
+//! Fixed Gmail endpoints, session-only credentials and bounded plain-text rendering.
+use lettre::{
+    message::{header, Mailbox as SmtpMailbox},
+    transport::smtp::authentication::Credentials,
+    Message, SmtpTransport, Transport,
+};
+use mailparse::{MailAddr, MailHeaderMap};
+use native_tls::{TlsConnector, TlsStream};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{
+    collections::HashMap,
+    net::{TcpStream, ToSocketAddrs},
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+const USER_ACCOUNT: &str = "gmail";
+const IMAP_HOST: &str = "imap.gmail.com";
+const SMTP_HOST: &str = "smtp.gmail.com";
+const TIMEOUT: Duration = Duration::from_secs(20);
+const HEADERS: &str = "(UID FLAGS INTERNALDATE BODY.PEEK[HEADER]<0.32768> RFC822.SIZE)";
+const MAX_BODY: u32 = 1024 * 1024;
+const MAX_QUERY_RESULTS: usize = 200_000;
+type Result<T> = std::result::Result<T, &'static str>;
+type Imap = imap::Session<TlsStream<TcpStream>>;
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Connected {
+    accounts: Vec<Account>,
+    primary_account_id: &'static str,
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Account {
+    id: &'static str,
+    name: String,
+    is_read_only: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Folders {
+    state: String,
+    mailboxes: Vec<Folder>,
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Folder {
+    id: String,
+    name: String,
+    parent_id: Option<String>,
+    role: Option<&'static str>,
+    sort_order: u32,
+    total_emails: u32,
+    unread_emails: u32,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct Address {
+    email: String,
+    name: Option<String>,
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Email {
+    id: String,
+    thread_id: String,
+    subject: String,
+    from: Vec<Address>,
+    to: Vec<Address>,
+    received_at: Option<String>,
+    preview: String,
+    has_attachment: bool,
+    keywords: Value,
+    mailbox_ids: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    text_body: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    html_body: Option<String>,
+}
+#[derive(Serialize)]
+pub struct Page {
+    position: u64,
+    total: Option<u64>,
+    emails: Vec<Email>,
+}
+#[derive(Serialize)]
+pub struct Identity {
+    id: &'static str,
+    name: String,
+    email: String,
+}
+#[derive(Serialize)]
+#[serde(
+    tag = "status",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
+pub enum SendOutcome {
+    Submitted {
+        email_id: Option<String>,
+        sent_copy: &'static str,
+    },
+    Rejected {
+        reason: &'static str,
+    },
+    Uncertain {
+        reason: &'static str,
+    },
+}
+
+struct CredentialsOnly {
+    username: String,
+    password: String,
+}
+#[derive(Default)]
+struct SessionSlot {
+    generation: u64,
+    credential: Option<Arc<CredentialsOnly>>,
+}
+#[derive(Clone, Default)]
+pub struct GmailState(Arc<Mutex<SessionSlot>>);
+
+fn valid_username(value: &str) -> bool {
+    value.len() <= 254
+        && !value.chars().any(|c| c.is_whitespace() || c.is_control())
+        && value.parse::<lettre::Address>().is_ok()
+}
+fn app_password(password: &str) -> Result<String> {
+    if password.len() > 64 {
+        return Err("Enter a Google App Password, not your normal Google password.");
+    }
+    let value: String = password.chars().filter(|&c| c != ' ').collect();
+    if value.len() != 16 || !value.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return Err("Enter the 16-character Google App Password, not your normal Google password.");
+    }
+    Ok(value)
+}
+
+fn imap_session(credentials: &CredentialsOnly) -> Result<Imap> {
+    let tls = TlsConnector::new().map_err(|_| "Could not initialize trusted TLS certificates.")?;
+    let addresses = (IMAP_HOST, 993)
+        .to_socket_addrs()
+        .map_err(|_| "Could not locate Gmail IMAP.")?;
+    let tcp = addresses
+        .take(3)
+        .find_map(|addr| TcpStream::connect_timeout(&addr, Duration::from_secs(5)).ok())
+        .ok_or("Could not reach Gmail IMAP.")?;
+    tcp.set_read_timeout(Some(TIMEOUT))
+        .map_err(|_| "Could not initialize Gmail IMAP.")?;
+    tcp.set_write_timeout(Some(TIMEOUT))
+        .map_err(|_| "Could not initialize Gmail IMAP.")?;
+    let stream = tls
+        .connect(IMAP_HOST, tcp)
+        .map_err(|_| "Gmail's secure IMAP connection could not be verified.")?;
+    let mut client = imap::Client::new(stream);
+    client
+        .read_greeting()
+        .map_err(|_| "Gmail did not return an IMAP greeting.")?;
+    client.login(&credentials.username, &credentials.password)
+        .map_err(|_| "Gmail rejected IMAP sign-in. Check the email, App Password and your account's IMAP policy.")
+}
+
+fn session(state: &GmailState, account: &str) -> Result<Arc<CredentialsOnly>> {
+    if account != USER_ACCOUNT {
+        return Err("This Gmail account is not connected.");
+    }
+    state
+        .0
+        .lock()
+        .map_err(|_| "The Gmail session is unavailable.")?
+        .credential
+        .clone()
+        .ok_or("Connect your Gmail account first.")
+}
+
+pub fn connect(state: &GmailState, username: String, password: String) -> Result<Connected> {
+    let username = username.trim().to_owned();
+    if !valid_username(&username) {
+        return Err("Enter a valid Gmail or Google Workspace email address.");
+    }
+    let password = app_password(&password)?;
+    let credential = Arc::new(CredentialsOnly {
+        username: username.clone(),
+        password,
+    });
+    let generation = {
+        let mut slot = state
+            .0
+            .lock()
+            .map_err(|_| "The Gmail session is unavailable.")?;
+        slot.generation = slot.generation.wrapping_add(1);
+        slot.credential = None;
+        slot.generation
+    };
+    let mut provider = imap_session(&credential)?;
+    provider
+        .examine("INBOX")
+        .map_err(|_| "Gmail authenticated, but the Inbox is unavailable.")?;
+    let _ = provider.logout();
+    let mut slot = state
+        .0
+        .lock()
+        .map_err(|_| "The Gmail session is unavailable.")?;
+    if generation != slot.generation {
+        return Err("The Gmail sign-in was replaced or canceled.");
+    }
+    slot.credential = Some(credential);
+    Ok(Connected {
+        accounts: vec![Account {
+            id: USER_ACCOUNT,
+            name: username,
+            is_read_only: false,
+        }],
+        primary_account_id: USER_ACCOUNT,
+    })
+}
+
+pub fn disconnect(state: &GmailState) -> Result<()> {
+    let mut slot = state
+        .0
+        .lock()
+        .map_err(|_| "The Gmail session is unavailable.")?;
+    slot.generation = slot.generation.wrapping_add(1);
+    slot.credential = None;
+    Ok(())
+}
+
+fn folder_id(name: &str) -> String {
+    name.as_bytes().iter().map(|b| format!("{b:02x}")).collect()
+}
+fn folder_name(id: &str) -> Result<String> {
+    if id.len() < 2 || id.len() > 512 || !id.len().is_multiple_of(2) || !id.is_ascii() {
+        return Err("Invalid Gmail folder.");
+    }
+    let mut bytes = Vec::new();
+    for pos in (0..id.len()).step_by(2) {
+        bytes.push(u8::from_str_radix(&id[pos..pos + 2], 16).map_err(|_| "Invalid Gmail folder.")?);
+    }
+    let name = String::from_utf8(bytes).map_err(|_| "Invalid Gmail folder.")?;
+    if name.chars().any(char::is_control) || folder_id(&name) != id {
+        return Err("Invalid Gmail folder.");
+    }
+    Ok(name)
+}
+fn email_id(folder_id: &str, validity: u32, uid: u32) -> String {
+    format!("{folder_id}-{validity}-{uid}")
+}
+fn email_location(id: &str) -> Result<(&str, String, u32, u32)> {
+    let mut parts = id.split('-');
+    let folder = parts.next().ok_or("Invalid Gmail message.")?;
+    let number = |part: Option<&str>| {
+        part.and_then(|p| p.parse::<u32>().ok())
+            .filter(|i| *i > 0)
+            .ok_or("Invalid Gmail message.")
+    };
+    let validity = number(parts.next())?;
+    let uid = number(parts.next())?;
+    if parts.next().is_some() {
+        return Err("Invalid Gmail message.");
+    }
+    Ok((folder, folder_name(folder)?, validity, uid))
+}
+fn folder_role(name: &str, attributes: &[imap::types::NameAttribute<'_>]) -> Option<&'static str> {
+    if name.eq_ignore_ascii_case("INBOX") {
+        return Some("inbox");
+    }
+    // Gmail advertises RFC 6154 special-use flags, even for localized display names.
+    for attribute in attributes {
+        if let imap::types::NameAttribute::Custom(flag) = attribute {
+            for (wire, role) in [
+                ("\\Sent", "sent"),
+                ("\\Drafts", "drafts"),
+                ("\\Trash", "trash"),
+                ("\\Junk", "junk"),
+                ("\\All", "archive"),
+                ("\\Flagged", "flagged"),
+                ("\\Important", "important"),
+            ] {
+                if flag.eq_ignore_ascii_case(wire) {
+                    return Some(role);
+                }
+            }
+        }
+    }
+    None
+}
+
+pub fn mailboxes(state: &GmailState, account: &str) -> Result<Folders> {
+    let creds = session(state, account)?;
+    let mut imap = imap_session(&creds)?;
+    let result = list_folders(&mut imap)?;
+    let _ = imap.logout();
+    Ok(result)
+}
+
+fn list_folders<T: std::io::Read + std::io::Write>(imap: &mut imap::Session<T>) -> Result<Folders> {
+    let names = imap
+        .list(None, Some("*"))
+        .map_err(|_| "Gmail could not list folders.")?;
+    let mut candidates: Vec<_> = names
+        .iter()
+        .filter(|n| {
+            !n.attributes()
+                .contains(&imap::types::NameAttribute::NoSelect)
+        })
+        .filter(|n| n.name().len() <= 256 && !n.name().chars().any(char::is_control))
+        .map(|n| {
+            (
+                n.name().to_owned(),
+                folder_role(n.name(), n.attributes()),
+                n.delimiter().map(String::from),
+            )
+        })
+        .collect();
+    if candidates.len() > 500 {
+        return Err("This Gmail account exceeds the current folder limit.");
+    }
+    candidates.sort_by_key(|(name, role, _)| {
+        (
+            if *role == Some("inbox") { 0 } else { 1 },
+            name.to_lowercase(),
+        )
+    });
+    let known: std::collections::HashSet<_> =
+        candidates.iter().map(|(n, _, _)| n.clone()).collect();
+    let mut mailboxes = Vec::new();
+    for (index, (raw, role, delimiter)) in candidates.into_iter().enumerate() {
+        let parent_id = delimiter
+            .as_deref()
+            .and_then(|separator| raw.rsplit_once(separator))
+            .filter(|(prefix, _)| known.contains(*prefix))
+            .map(|(prefix, _)| folder_id(prefix));
+        let wanted_counts = role == Some("inbox");
+        let mut total_emails = 0;
+        let mut unread_emails = 0;
+        if wanted_counts && imap.status(&raw, "(MESSAGES UNSEEN)").is_ok() {
+            // imap 2.x delivers STATUS attributes on its unsolicited-response queue.
+            for response in imap.unsolicited_responses.try_iter() {
+                if let imap::types::UnsolicitedResponse::Status {
+                    mailbox,
+                    attributes,
+                } = response
+                {
+                    if !mailbox.eq_ignore_ascii_case(&raw) {
+                        continue;
+                    }
+                    for attribute in attributes {
+                        match attribute {
+                            imap::types::StatusAttribute::Messages(count) => total_emails = count,
+                            imap::types::StatusAttribute::Unseen(count) => unread_emails = count,
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        }
+        let name = raw
+            .rsplit('/')
+            .next()
+            .unwrap_or(&raw)
+            .chars()
+            .take(256)
+            .collect();
+        mailboxes.push(Folder {
+            id: folder_id(&raw),
+            name,
+            parent_id,
+            role,
+            sort_order: index as u32,
+            total_emails,
+            unread_emails,
+        });
+    }
+    Ok(Folders {
+        state: "gmail".into(),
+        mailboxes,
+    })
+}
+
+fn query_text(text: Option<&str>) -> Result<String> {
+    match text.map(str::trim).filter(|s| !s.is_empty()) {
+        None => Ok("ALL".into()),
+        Some(text) if text.len() <= 400 && !text.chars().any(char::is_control) => Ok(format!(
+            "CHARSET UTF-8 TEXT \"{}\"",
+            text.replace('\\', "\\\\").replace('"', "\\\"")
+        )),
+        _ => Err("Search is limited to 400 bytes and cannot include control characters."),
+    }
+}
+fn parsed_addresses(raw: Option<String>) -> Vec<Address> {
+    raw.and_then(|v| mailparse::addrparse(&v).ok())
+        .into_iter()
+        .flat_map(|v| v.into_inner())
+        .flat_map(|a| match a {
+            MailAddr::Single(a) => vec![a],
+            MailAddr::Group(g) => g.addrs,
+        })
+        .take(100)
+        .map(|a| Address {
+            email: a.addr.chars().take(384).collect(),
+            name: a.display_name.map(|s| s.chars().take(256).collect()),
+        })
+        .collect()
+}
+fn flags(fetch: &imap::types::Fetch) -> Value {
+    let mut keys = serde_json::Map::new();
+    for (flag, name) in [
+        (imap::types::Flag::Seen, "$seen"),
+        (imap::types::Flag::Flagged, "$flagged"),
+        (imap::types::Flag::Answered, "$answered"),
+        (imap::types::Flag::Draft, "$draft"),
+    ] {
+        if fetch.flags().contains(&flag) {
+            keys.insert(name.into(), Value::Bool(true));
+        }
+    }
+    Value::Object(keys)
+}
+fn summary(fetch: &imap::types::Fetch, folder: &str, validity: u32) -> Result<Email> {
+    let uid = fetch.uid.ok_or("Gmail omitted a message identifier.")?;
+    let id = email_id(folder, validity, uid);
+    let headers = fetch
+        .header()
+        .and_then(|h| mailparse::parse_headers(h).ok().map(|(headers, _)| headers));
+    let get = |key| headers.as_ref().and_then(|h| h.get_first_value(key));
+    Ok(Email {
+        id: id.clone(),
+        thread_id: id,
+        subject: get("Subject")
+            .unwrap_or_default()
+            .chars()
+            .take(1024)
+            .collect(),
+        from: parsed_addresses(get("From")),
+        to: parsed_addresses(get("To")),
+        received_at: fetch.internal_date().map(|d| d.to_rfc3339()),
+        preview: String::new(),
+        has_attachment: false,
+        keywords: flags(fetch),
+        mailbox_ids: json!({(folder):true}),
+        text_body: None,
+        html_body: None,
+    })
+}
+fn mailbox_epoch(mailbox: &imap::types::Mailbox) -> Result<u32> {
+    mailbox
+        .uid_validity
+        .filter(|&x| x > 0)
+        .ok_or("Gmail omitted the mailbox UID validity.")
+}
+pub fn email_query(
+    state: &GmailState,
+    account: &str,
+    folder: &str,
+    position: u64,
+    limit: u32,
+    search: Option<&str>,
+) -> Result<Page> {
+    if !(1..=100).contains(&limit) || position > MAX_QUERY_RESULTS as u64 {
+        return Err("Invalid Gmail page request.");
+    }
+    let folder_name = folder_name(folder)?;
+    let search = query_text(search)?;
+    let creds = session(state, account)?;
+    let mut imap = imap_session(&creds)?;
+    let page = read_page(&mut imap, &folder_name, folder, position, limit, &search)?;
+    let _ = imap.logout();
+    Ok(page)
+}
+
+fn read_page<T: std::io::Read + std::io::Write>(
+    imap: &mut imap::Session<T>,
+    name: &str,
+    folder: &str,
+    position: u64,
+    limit: u32,
+    search: &str,
+) -> Result<Page> {
+    let mailbox = imap
+        .examine(name)
+        .map_err(|_| "Gmail could not open that folder.")?;
+    let validity = mailbox_epoch(&mailbox)?;
+    if search == "ALL" {
+        let total = mailbox.exists;
+        let end = total.saturating_sub(position as u32);
+        if end == 0 {
+            return Ok(Page {
+                position,
+                total: Some(total.into()),
+                emails: vec![],
+            });
+        }
+        let start = (end + 1).saturating_sub(limit).max(1);
+        let fetches = imap
+            .fetch(format!("{start}:{end}"), HEADERS)
+            .map_err(|_| "Gmail could not read those message headers.")?;
+        let mut rows: Vec<_> = fetches
+            .iter()
+            .filter(|f| f.uid.is_some() && (start..=end).contains(&f.message))
+            .collect();
+        rows.sort_unstable_by_key(|f| std::cmp::Reverse(f.message));
+        let emails = rows
+            .into_iter()
+            .map(|f| summary(f, folder, validity))
+            .collect::<Result<_>>()?;
+        return Ok(Page {
+            position,
+            total: Some(total.into()),
+            emails,
+        });
+    }
+    let hits = imap
+        .uid_search(&search)
+        .map_err(|_| "Gmail could not search that folder.")?;
+    if hits.len() > MAX_QUERY_RESULTS {
+        return Err("That folder search exceeds the current message limit.");
+    }
+    let mut ids: Vec<_> = hits.into_iter().collect();
+    ids.sort_unstable_by(|a, b| b.cmp(a));
+    let total = ids.len() as u64;
+    let page: Vec<_> = ids
+        .into_iter()
+        .skip(position as usize)
+        .take(limit as usize)
+        .collect();
+    if page.is_empty() {
+        return Ok(Page {
+            position,
+            total: Some(total),
+            emails: vec![],
+        });
+    }
+    let seq = page
+        .iter()
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    let fetches = imap
+        .uid_fetch(seq, HEADERS)
+        .map_err(|_| "Gmail could not read those message headers.")?;
+    let mut by_id = HashMap::new();
+    for row in fetches.iter() {
+        let m = summary(row, folder, validity)?;
+        if let Some(uid) = row.uid {
+            by_id.insert(uid, m);
+        }
+    }
+    let emails = page.iter().filter_map(|uid| by_id.remove(uid)).collect();
+    Ok(Page {
+        position,
+        total: Some(total),
+        emails,
+    })
+}
+fn is_attachment(part: &mailparse::ParsedMail<'_>) -> bool {
+    let disposition = part.get_content_disposition();
+    disposition.disposition == mailparse::DispositionType::Attachment
+        || disposition.params.contains_key("filename")
+}
+fn contains_attachment(part: &mailparse::ParsedMail<'_>) -> bool {
+    is_attachment(part) || part.subparts.iter().any(contains_attachment)
+}
+fn body_part(part: &mailparse::ParsedMail<'_>, mimetype: &str) -> Option<String> {
+    if is_attachment(part) {
+        return None;
+    }
+    if part.ctype.mimetype.eq_ignore_ascii_case(mimetype) {
+        return part.get_body().ok();
+    }
+    part.subparts
+        .iter()
+        .find_map(|sub| body_part(sub, mimetype))
+}
+pub fn email_get(state: &GmailState, account: &str, id: &str) -> Result<Email> {
+    let creds = session(state, account)?;
+    let mut imap = imap_session(&creds)?;
+    let result = read_email(&mut imap, id)?;
+    let _ = imap.logout();
+    Ok(result)
+}
+
+fn read_email<T: std::io::Read + std::io::Write>(
+    imap: &mut imap::Session<T>,
+    id: &str,
+) -> Result<Email> {
+    let (folder, name, validity, uid) = email_location(id)?;
+    let mailbox = imap
+        .examine(name)
+        .map_err(|_| "Gmail could not open that folder.")?;
+    if mailbox_epoch(&mailbox)? != validity {
+        return Err("The Gmail folder changed; reload it before opening this message.");
+    }
+    let header = imap
+        .uid_fetch(uid.to_string(), HEADERS)
+        .map_err(|_| "Gmail could not open that message.")?;
+    let result = header
+        .iter()
+        .find(|r| r.uid == Some(uid))
+        .ok_or("This Gmail message is no longer available.")?;
+    let mut m = summary(result, folder, validity)?;
+    if result.size.is_none_or(|size| size > MAX_BODY) {
+        m.text_body = Some(
+            "This message exceeds the current 1 MB reading limit. Open Gmail to view it.".into(),
+        );
+    } else {
+        let fetch = imap
+            .uid_fetch(
+                uid.to_string(),
+                format!("(UID BODY.PEEK[]<0.{}>)", MAX_BODY + 1),
+            )
+            .map_err(|_| "Gmail could not read the message text.")?;
+        let content = fetch
+            .iter()
+            .find(|r| r.uid == Some(uid))
+            .and_then(|r| r.body())
+            .filter(|b| b.len() <= MAX_BODY as usize)
+            .ok_or("Gmail did not return readable message text.")?;
+        let mail = mailparse::parse_mail(content)
+            .map_err(|_| "Gmail returned an unreadable MIME message.")?;
+        m.has_attachment = contains_attachment(&mail);
+        m.text_body = body_part(&mail, "text/plain").map(|s| s.chars().take(128_000).collect());
+        if m.text_body.is_none() {
+            // This is untrusted HTML text. The renderer must convert it to text, never mount it.
+            m.html_body = body_part(&mail, "text/html").map(|s| s.chars().take(128_000).collect());
+        }
+    }
+    Ok(m)
+}
+
+pub fn identities(state: &GmailState, account: &str) -> Result<Vec<Identity>> {
+    let creds = session(state, account)?;
+    Ok(vec![Identity {
+        id: USER_ACCOUNT,
+        name: creds.username.clone(),
+        email: creds.username.clone(),
+    }])
+}
+fn message(
+    creds: &CredentialsOnly,
+    to: Vec<Address>,
+    subject: String,
+    body: String,
+) -> Result<Message> {
+    if to.is_empty()
+        || to.len() > 50
+        || body.len() > 256_000
+        || subject.len() > 998
+        || subject.chars().any(char::is_control)
+    {
+        return Err("Check the recipients, subject and message length.");
+    }
+    let sender = creds
+        .username
+        .parse()
+        .map_err(|_| "Invalid Gmail sender.")?;
+    let mut builder = Message::builder().from(sender).subject(subject);
+    for address in to {
+        let email = address
+            .email
+            .parse()
+            .map_err(|_| "Invalid recipient email address.")?;
+        if address
+            .name
+            .as_ref()
+            .is_some_and(|name| name.len() > 256 || name.chars().any(char::is_control))
+        {
+            return Err("Invalid recipient display name.");
+        }
+        builder = builder.to(SmtpMailbox::new(address.name, email));
+    }
+    builder
+        .header(header::ContentType::TEXT_PLAIN)
+        .body(body)
+        .map_err(|_| "Could not compose the message.")
+}
+pub fn send(
+    state: &GmailState,
+    account: &str,
+    identity: &str,
+    to: Vec<Address>,
+    subject: String,
+    body: String,
+) -> Result<SendOutcome> {
+    if identity != USER_ACCOUNT {
+        return Err("This Gmail sender is unavailable.");
+    }
+    let creds = session(state, account)?;
+    let msg = message(&creds, to, subject, body)?;
+    // Implicit TLS. No client retry, no IMAP append duplicating Gmail's own Sent filing.
+    let smtp = SmtpTransport::relay(SMTP_HOST)
+        .map_err(|_| "Could not start secure Gmail SMTP.")?
+        .credentials(Credentials::new(
+            creds.username.clone(),
+            creds.password.clone(),
+        ))
+        .timeout(Some(TIMEOUT))
+        .build();
+    if !Arc::ptr_eq(&creds, &session(state, account)?) {
+        return Err("The Gmail account changed before sending.");
+    }
+    Ok(deliver(&smtp, &msg, |error| error.is_permanent()))
+}
+
+fn deliver<T: Transport>(
+    transport: &T,
+    message: &Message,
+    definitive_failure: impl FnOnce(&T::Error) -> bool,
+) -> SendOutcome {
+    match transport.send(message) {
+        Ok(_)=>SendOutcome::Submitted{email_id:None,sent_copy:"unknown"},
+        Err(error) if definitive_failure(&error)=>SendOutcome::Rejected{reason:"Gmail explicitly rejected the message. Check the recipients and your account's SMTP permissions."},
+        Err(_)=>SendOutcome::Uncertain{reason:"Gmail did not confirm submission. Check Sent before retrying; no automatic retry was performed."},
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn validates_location_and_escapes_search() {
+        let folder = folder_id("[Gmail]/Sent Mail");
+        assert_eq!(
+            email_location(&email_id(&folder, 291, 471)).unwrap(),
+            (folder.as_str(), "[Gmail]/Sent Mail".into(), 291, 471)
+        );
+        assert!(email_location(&email_id("0a", 1, 2)).is_err());
+        assert!(query_text(Some("x\nUID STORE")).is_err());
+        assert_eq!(
+            query_text(Some("a \"b\"")),
+            Ok("CHARSET UTF-8 TEXT \"a \\\"b\\\"\"".into())
+        );
+    }
+    #[test]
+    fn validates_app_password_and_builds_plain_mime_without_secret() {
+        assert_eq!(
+            app_password("abcd efgH 1234 ijkl"),
+            Ok("abcdefgH1234ijkl".into())
+        );
+        assert!(app_password("short-password").is_err());
+        let credentials = CredentialsOnly {
+            username: "sender@example.test".into(),
+            password: "testSecret1234567".into(),
+        };
+        let m = message(
+            &credentials,
+            vec![Address {
+                email: "recipient@example.test".into(),
+                name: None,
+            }],
+            "Hello".into(),
+            "The body".into(),
+        )
+        .unwrap();
+        let bytes = String::from_utf8(m.formatted()).unwrap();
+        assert!(bytes.contains("Content-Type: text/plain"));
+        assert!(bytes.contains("recipient@example.test"));
+        assert!(!bytes.contains(&credentials.password));
+    }
+    #[test]
+    fn prefers_plain_text_and_skips_plain_attachments() {
+        let data=b"MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=test\r\n\r\n--test\r\nContent-Type: text/html\r\n\r\n<b>HTML</b>\r\n--test\r\nContent-Type: text/plain\r\nContent-Disposition: attachment; filename=test.txt\r\n\r\nsecret attachment\r\n--test\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nReadable body\r\n--test--\r\n";
+        assert_eq!(
+            body_part(&mailparse::parse_mail(data).unwrap(), "text/plain").as_deref(),
+            Some("Readable body")
+        );
+    }
+
+    struct ScriptedImap {
+        responses: std::io::Cursor<Vec<u8>>,
+        requests: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
+    }
+    impl std::io::Read for ScriptedImap {
+        fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
+            self.responses.read(bytes)
+        }
+    }
+    impl std::io::Write for ScriptedImap {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.requests.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn imap_wire_lists_folders_and_reads_bounded_headers_and_html_only() {
+        let header = "Subject: Fixture subject\r\nFrom: Sender <sender@example.test>\r\nTo: tester@example.test\r\n\r\n";
+        let body = "Subject: Fixture subject\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>Fixture only</p>";
+        let header_response = format!("* 2 FETCH (UID 501 FLAGS (\\Seen) INTERNALDATE \"01-Dec-2026 09:31:00 +0000\" BODY[HEADER]<0> {{{}}}\r\n{} RFC822.SIZE {})\r\n",
+            header.len(), header, body.len());
+        let examine = "* 2 EXISTS\r\n* OK [UIDVALIDITY 42] UIDs valid\r\n";
+        let script = format!(
+            "* OK Offline IMAP fixture\r\na1 OK Logged in\r\n\
+             * LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n\
+             * LIST (\\HasNoChildren \\Sent) \"/\" \"[Gmail]/Sent Mail\"\r\na2 OK LIST\r\n\
+             * STATUS INBOX (MESSAGES 2 UNSEEN 1)\r\na3 OK STATUS\r\n\
+             {examine}a4 OK [READ-ONLY] EXAMINE\r\n{header_response}a5 OK FETCH\r\n\
+             {examine}a6 OK [READ-ONLY] EXAMINE\r\n{header_response}a7 OK FETCH\r\n\
+             * 2 FETCH (UID 501 BODY[]<0> {{{}}}\r\n{})\r\na8 OK FETCH\r\n",
+            body.len(),
+            body,
+        );
+        let requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut client = imap::Client::new(ScriptedImap {
+            responses: std::io::Cursor::new(script.into_bytes()),
+            requests: requests.clone(),
+        });
+        client.read_greeting().unwrap();
+        let mut imap = client
+            .login("tester@example.test", "test-only-password")
+            .ok()
+            .unwrap();
+        let folders = list_folders(&mut imap).unwrap().mailboxes;
+        assert_eq!(folders[0].role, Some("inbox"));
+        assert_eq!(folders[0].unread_emails, 1);
+        assert_eq!(folders[1].role, Some("sent"));
+        let page = read_page(&mut imap, "INBOX", &folders[0].id, 0, 1, "ALL").unwrap();
+        assert_eq!(page.total, Some(2));
+        let row = &page.emails[0];
+        assert_eq!(row.subject, "Fixture subject");
+        assert_eq!(row.from[0].email, "sender@example.test");
+        assert!(row.received_at.is_some());
+        assert_eq!(row.keywords["$seen"], true);
+        let detail = read_email(&mut imap, &row.id).unwrap();
+        assert_eq!(detail.html_body.as_deref(), Some("<p>Fixture only</p>"));
+        assert!(detail.text_body.is_none());
+        let commands = String::from_utf8(requests.lock().unwrap().clone()).unwrap();
+        assert!(commands.contains("FETCH 2:2"));
+        assert!(commands.contains("BODY.PEEK[HEADER]<0.32768>"));
+        assert!(commands.contains("UID FETCH 501 (UID BODY.PEEK[]<0.1048577>)"));
+        assert!(!commands.contains("UID SEARCH ALL"));
+        assert!(!commands.contains(" STORE "));
+    }
+
+    #[test]
+    fn smtp_fixture_never_retries_and_distinguishes_accepted_from_unknown() {
+        use lettre::transport::stub::StubTransport;
+        let creds = CredentialsOnly {
+            username: "sender@example.test".into(),
+            password: "not-real-app-pwd".into(),
+        };
+        let message = message(
+            &creds,
+            vec![Address {
+                email: "receiver@example.test".into(),
+                name: None,
+            }],
+            "Hello".into(),
+            "Body".into(),
+        )
+        .unwrap();
+        let accepted = StubTransport::new_ok();
+        assert!(matches!(
+            deliver(&accepted, &message, |_| false),
+            SendOutcome::Submitted {
+                sent_copy: "unknown",
+                ..
+            }
+        ));
+        assert_eq!(accepted.messages().len(), 1);
+        let failed = StubTransport::new_error();
+        assert!(matches!(
+            deliver(&failed, &message, |_| false),
+            SendOutcome::Uncertain { .. }
+        ));
+        assert_eq!(failed.messages().len(), 1);
+        let rejected = StubTransport::new_error();
+        assert!(matches!(
+            deliver(&rejected, &message, |_| true),
+            SendOutcome::Rejected { .. }
+        ));
+        assert_eq!(rejected.messages().len(), 1);
+    }
+}

@@ -1,7 +1,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod gmail_commands;
+mod jmap_commands;
 mod profile;
 
+use inlark_tauri_preview::jmap_live;
 use profile::{PreviewProfile, Theme};
 use serde::Serialize;
 use tauri::{webview::NewWindowResponse, Manager, State, Url, WebviewWindowBuilder};
@@ -61,8 +64,27 @@ fn allowed_navigation(url: &Url, dev_url: Option<&Url>) -> bool {
 
 fn main() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![preview_runtime_info, preview_set_theme])
+        .invoke_handler(tauri::generate_handler![
+            preview_runtime_info,
+            preview_set_theme,
+            jmap_commands::jmap_connect,
+            jmap_commands::jmap_disconnect,
+            jmap_commands::jmap_mailboxes,
+            jmap_commands::jmap_email_query,
+            jmap_commands::jmap_email_get,
+            jmap_commands::jmap_identities,
+            jmap_commands::jmap_send,
+            gmail_commands::gmail_connect,
+            gmail_commands::gmail_disconnect,
+            gmail_commands::gmail_mailboxes,
+            gmail_commands::gmail_email_query,
+            gmail_commands::gmail_email_get,
+            gmail_commands::gmail_identities,
+            gmail_commands::gmail_send
+        ])
         .setup(|app| {
+            app.manage(jmap_live::JmapState::default());
+            app.manage(inlark_tauri_preview::gmail::GmailState::default());
             app.manage(PreviewProfile::new(app.path().app_data_dir()?));
             let config = app.config();
             let dev_url = if tauri::is_dev() {

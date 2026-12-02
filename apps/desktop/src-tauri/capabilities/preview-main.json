@@ -1,7 +1,26 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "preview-main",
-  "description": "Expose only the versioned preview preferences to the main app window.",
-  "windows": ["main"],
-  "permissions": ["allow-preview-runtime-info", "allow-preview-set-theme"]
+  "description": "Allow the main app window to use the isolated profile and explicit Gmail and JMAP mail operations.",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "allow-preview-runtime-info",
+    "allow-preview-set-theme",
+    "allow-jmap-connect",
+    "allow-jmap-disconnect",
+    "allow-jmap-mailboxes",
+    "allow-jmap-email-query",
+    "allow-jmap-email-get",
+    "allow-jmap-identities",
+    "allow-jmap-send",
+    "allow-gmail-connect",
+    "allow-gmail-disconnect",
+    "allow-gmail-mailboxes",
+    "allow-gmail-email-query",
+    "allow-gmail-email-get",
+    "allow-gmail-identities",
+    "allow-gmail-send"
+  ]
 }
