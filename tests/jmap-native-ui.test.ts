@@ -1,12 +1,14 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
   chooseFolder,
+  messageGroups,
   nativeGmail,
   nativeJmap,
   normalizeGmailPassword,
   parseRecipients,
   sendStatus,
   type NativeFolder,
+  type NativeMessage,
 } from '../apps/desktop/src/renderer/src/jmap-native'
 
 describe('native JMAP renderer contract', () => {
@@ -96,6 +98,32 @@ describe('native JMAP renderer contract', () => {
     expect(chooseFolder(folders, 'arch')).toBe('arch')
     expect(chooseFolder(folders, 'unavailable')).toBe('mail')
     expect(chooseFolder([], '')).toBe('')
+  })
+
+  it('groups known dates without reordering messages within a bucket or inventing a date', () => {
+    const now = new Date(2026, 11, 2, 15)
+    const item = (id: string, date?: Date) =>
+      ({
+        id,
+        threadId: id,
+        hasAttachment: false,
+        receivedAt: date?.toISOString() ?? null,
+      }) satisfies NativeMessage
+    const messages = [
+      item('old', new Date(2026, 10, 30, 16)),
+      item('today-1', new Date(2026, 11, 2, 13)),
+      item('yesterday', new Date(2026, 11, 1, 18)),
+      item('today-2', new Date(2026, 11, 2, 8)),
+      item('undated'),
+    ]
+    expect(
+      messageGroups(messages, now).map(([label, rows]) => [label, rows.map((r) => r.id)]),
+    ).toEqual([
+      ['Today', ['today-1', 'today-2']],
+      ['Yesterday', ['yesterday']],
+      ['Earlier', ['old']],
+      ['Date unavailable', ['undated']],
+    ])
   })
 
   it('distinguishes acceptance, failed filing, rejection, and uncertainty without telling a user to retry', () => {

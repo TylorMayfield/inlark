@@ -16,7 +16,8 @@ export type NativeMessage = {
   subject?: string | null
   from?: NativeAddress[] | null
   to?: NativeAddress[] | null
-  receivedAt: string
+  receivedAt?: string | null
+  keywords?: Record<string, boolean>
   preview?: string | null
   hasAttachment: boolean
 }
@@ -111,4 +112,28 @@ export function sendStatus(result: NativeSend): string {
   return result.sentCopy === 'filed'
     ? 'Submitted to your mail server; a copy was filed in Sent.'
     : 'Submitted to your mail server. A copy in Sent could not be confirmed.'
+}
+
+export function messageGroups(messages: NativeMessage[], now = new Date()) {
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+  const yesterday = new Date(today)
+  yesterday.setDate(yesterday.getDate() - 1)
+  const buckets = new Map<string, NativeMessage[]>([
+    ['Today', []],
+    ['Yesterday', []],
+    ['Earlier', []],
+    ['Date unavailable', []],
+  ])
+  for (const message of messages) {
+    const time = message.receivedAt ? Date.parse(message.receivedAt) : NaN
+    const group = !Number.isFinite(time)
+      ? 'Date unavailable'
+      : time >= today.valueOf()
+        ? 'Today'
+        : time >= yesterday.valueOf()
+          ? 'Yesterday'
+          : 'Earlier'
+    buckets.get(group)?.push(message)
+  }
+  return [...buckets].filter(([, entries]) => entries.length)
 }

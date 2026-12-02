@@ -130,7 +130,7 @@ function DesktopRoot() {
               className="rounded px-2 py-1 underline hover:bg-hover"
               onClick={() => setLive(true)}
             >
-              Connect a JMAP account
+              Open Rust mail
             </button>
           )}
         </aside>

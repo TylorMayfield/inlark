@@ -1,8 +1,32 @@
+import {
+  Archive,
+  ChevronLeft,
+  ChevronRight,
+  FileText,
+  Folder,
+  Inbox,
+  Key,
+  Mail as MailGlyph,
+  MailMinus,
+  Paperclip,
+  RefreshCw,
+  Search,
+  Send,
+  ShieldX,
+  SquarePen,
+  Star,
+  Trash2,
+  UserRound,
+  X,
+  type IconComponent,
+} from '@inlark/ui/icons'
+import appIcon from '../../../resources/icon-mark.svg?no-inline'
 import { invoke } from '@tauri-apps/api/core'
 import { convert } from 'html-to-text'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   chooseFolder,
+  messageGroups,
   nativeGmail,
   nativeJmap,
   normalizeGmailPassword,
@@ -15,6 +39,7 @@ import {
   type NativeIdentity,
   type NativeJmap,
   type NativeList,
+  type NativeMessage,
   type NativeSession,
 } from './jmap-native'
 
@@ -24,7 +49,9 @@ type Provider = 'gmail' | 'jmap'
 const pageSize = 30
 const button =
   'rounded-md border border-border-strong bg-surface px-3 py-1.5 text-sm font-medium hover:bg-hover disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-2'
-const primary = button + ' border-accent'
+const primary = button + ' border-primary/45 text-primary'
+const composeButton =
+  'inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-primary-solid px-3 text-sm font-semibold text-white hover:brightness-110 disabled:opacity-40 focus-visible:outline-2'
 const input =
   'w-full rounded-md border border-border-strong bg-surface px-3 py-2 text-sm text-foreground focus-visible:outline-2'
 const label = 'grid gap-1.5 text-sm font-medium'
@@ -65,10 +92,117 @@ function addresses(list?: NativeAddress[] | null): string {
       .join(', ') || 'Unknown sender'
   )
 }
-function when(date: string): string {
+function when(date?: string | null): string {
+  if (!date) return ''
   const parsed = new Date(date)
   return Number.isNaN(parsed.valueOf()) ? '' : parsed.toLocaleString()
 }
+const roleIcons = new Map<string, IconComponent>([
+  ['inbox', Inbox],
+  ['sent', Send],
+  ['drafts', FileText],
+  ['archive', Archive],
+  ['junk', ShieldX],
+  ['trash', Trash2],
+  ['flagged', Star],
+  ['starred', Star],
+  ['important', Star],
+])
+
+function dateChip(date?: string | null): string {
+  if (!date) return ''
+  const parsed = new Date(date)
+  if (Number.isNaN(parsed.valueOf())) return ''
+  const today = new Date()
+  return parsed.toDateString() === today.toDateString()
+    ? parsed.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+    : parsed.toLocaleDateString([], { month: 'short', day: 'numeric' })
+}
+
+function initials(address?: NativeAddress): string {
+  const words = (address?.name || address?.email.split('@')[0] || '')
+    .split(/[ ._-]+/)
+    .filter(Boolean)
+  return (
+    words
+      .slice(0, 2)
+      .map((word) => Array.from(word)[0])
+      .join('')
+      .toUpperCase() || '?'
+  )
+}
+
+function MessageRow({
+  item,
+  picked,
+  choose,
+}: {
+  item: NativeMessage
+  picked: boolean
+  choose: () => void
+}) {
+  const unread = item.keywords !== undefined && !item.keywords.$seen
+  const flagged = item.keywords?.$flagged === true
+  const address = item.from?.[0]
+  const sender = address?.name || address?.email || 'Unknown sender'
+  return (
+    <li className="px-2 py-px">
+      <button
+        type="button"
+        onClick={choose}
+        aria-pressed={picked}
+        className={
+          'group grid w-full grid-cols-[2.1rem_minmax(0,1fr)_auto] gap-2.5 rounded-lg p-2.5 text-left hover:bg-hover focus-visible:outline-2 ' +
+          (picked ? 'bg-selected ring-1 ring-inset ring-primary/25' : '')
+        }
+      >
+        <span
+          aria-hidden
+          className={
+            'mt-0.5 grid size-8 place-items-center rounded-full text-[10px] font-semibold ' +
+            (unread
+              ? 'bg-primary-tint text-primary ring-1 ring-primary/20'
+              : 'bg-raised text-muted')
+          }
+        >
+          {initials(address)}
+        </span>
+        <span className="min-w-0">
+          <span
+            className={
+              'block truncate text-[13px] ' +
+              (unread ? 'font-semibold text-strong' : 'font-medium text-foreground')
+            }
+          >
+            {sender}
+          </span>
+          <span
+            className={
+              'mt-0.5 block truncate text-[13px] ' +
+              (unread ? 'font-semibold text-strong' : 'text-foreground')
+            }
+          >
+            {item.subject || '(No subject)'}
+          </span>
+          {item.preview && (
+            <span className="mt-0.5 block truncate text-xs text-muted">{item.preview}</span>
+          )}
+        </span>
+        <span className="mt-0.5 flex flex-col items-end gap-2 text-[11px] text-muted">
+          {dateChip(item.receivedAt)}
+          <span className="flex items-center gap-1.5">
+            {flagged && <Star size={12} className="text-star" aria-label="Starred" />}
+            {item.hasAttachment && <Paperclip size={12} aria-label="Has attachments" />}
+            {unread && (
+              <span className="size-1.5 rounded-full bg-primary" role="img" aria-label="Unread" />
+            )}
+          </span>
+        </span>
+      </button>
+    </li>
+  )
+}
+
 function messageText(message: NativeBody): string {
   if (message.textBody?.trim()) return message.textBody
   if (message.htmlBody) {
@@ -162,7 +296,10 @@ function Connect({
     <main className="grid h-full overflow-auto place-items-center px-6 py-10">
       <div className="w-full max-w-md grid gap-5">
         <header>
-          <p className="text-xs uppercase tracking-widest text-muted">inlark · Rust desktop</p>
+          <div className="mb-4 flex items-center gap-2">
+            <img src={appIcon} alt="" className="size-8" />
+            <p className="text-xs uppercase tracking-widest text-muted">inlark · Rust desktop</p>
+          </div>
           <h1 className="mt-1 text-2xl font-semibold">
             {provider === 'gmail' ? 'Connect Gmail' : 'Connect a JMAP account'}
           </h1>
@@ -259,6 +396,7 @@ function Connect({
           )}
           <div className="flex flex-wrap gap-2">
             <button className={primary} disabled={pending} type="submit">
+              <Key size={15} className="mr-1 inline-block" aria-hidden />
               {pending ? 'Connecting…' : 'Connect'}
             </button>
             <button className={button} disabled={pending} type="button" onClick={back}>
@@ -458,6 +596,7 @@ function Mail({
   const [folder, setFolder] = useState('')
   const [page, setPage] = useState(0)
   const [searchInput, setSearchInput] = useState('')
+  const searchField = useRef<HTMLInputElement>(null)
   const [search, setSearch] = useState('')
   const [selected, setSelected] = useState('')
   const [refresh, setRefresh] = useState(0)
@@ -486,6 +625,34 @@ function Mail({
     () => client.identities(accountId),
   )
   const title = folders.find((f) => f.id === folderId)?.name ?? 'Mailbox'
+  const inboxGroups = messageGroups(list.value?.emails ?? [])
+  const folderSections: [string, NativeFolder[]][] = [
+    ['Mailboxes', folders.filter((folder) => folder.role)],
+    ['Folders', folders.filter((folder) => !folder.role)],
+  ]
+  const canCompose = account?.isReadOnly === false && !compose && !disconnecting
+  useEffect(() => {
+    const shortcuts = (event: KeyboardEvent) => {
+      if (
+        !(event.metaKey || event.ctrlKey) ||
+        event.altKey ||
+        event.repeat ||
+        event.defaultPrevented
+      )
+        return
+      if (!event.shiftKey && event.key.toLowerCase() === 'k' && searchField.current) {
+        event.preventDefault()
+        searchField.current.focus()
+      }
+      if (event.shiftKey && event.key.toLowerCase() === 'n' && canCompose) {
+        event.preventDefault()
+        setNotice('')
+        setCompose(true)
+      }
+    }
+    window.addEventListener('keydown', shortcuts)
+    return () => window.removeEventListener('keydown', shortcuts)
+  }, [canCompose])
 
   function applySearch(text: string) {
     setSearch(text.trim())
@@ -516,43 +683,32 @@ function Mail({
 
   return (
     <main className="flex h-full min-h-0 flex-col">
-      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border-strong bg-sidebar px-4 py-2.5">
-        <div>
-          <h1 className="text-base font-semibold">
-            inlark <span className={muted}>· Rust mail</span>
-          </h1>
-          <p className="text-xs text-muted">
+      <header className="flex min-h-14 flex-wrap items-center justify-between gap-2 border-b border-border-strong bg-sidebar px-4 py-2">
+        <div className="flex items-center gap-2.5">
+          <img src={appIcon} alt="" className="size-8 shrink-0" />
+          <h1 className="text-base font-semibold tracking-tight">inlark</h1>
+          <span className="rounded-full border border-border-strong bg-raised px-2 py-0.5 text-[11px] text-muted">
             {client === gmail || client === jmap
               ? provider === 'gmail'
                 ? 'Gmail · Session only'
                 : 'JMAP · Session only'
               : 'Fixture UI test · No real mail'}
-          </p>
+          </span>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
           <button
-            className={button}
+            className={button + ' inline-flex items-center gap-1.5'}
             onClick={() => setRefresh((n) => n + 1)}
             disabled={disconnecting}
           >
-            Refresh
+            <RefreshCw size={15} aria-hidden /> Refresh
           </button>
           <button
-            className={primary}
-            onClick={() => {
-              setNotice('')
-              setCompose(true)
-            }}
-            disabled={account?.isReadOnly !== false || compose || disconnecting}
-          >
-            Compose
-          </button>
-          <button
-            className={button}
+            className={button + ' inline-flex items-center gap-1.5'}
             onClick={() => void disconnect()}
             disabled={sendBusy || disconnecting}
           >
-            {disconnecting ? 'Disconnecting…' : 'Disconnect'}
+            <MailMinus size={15} aria-hidden /> {disconnecting ? 'Disconnecting…' : 'Disconnect'}
           </button>
         </div>
       </header>
@@ -561,13 +717,27 @@ function Mail({
           {notice}
         </p>
       )}
-      <div className="grid min-h-0 flex-1 grid-cols-[minmax(8rem,0.65fr)_minmax(12rem,1.1fr)_minmax(16rem,1.55fr)]">
+      <div className="grid min-h-0 flex-1 grid-cols-[minmax(136px,0.7fr)_minmax(231px,1.3fr)_minmax(300px,1.95fr)]">
         <aside
           aria-label="Mail accounts and folders"
           className="min-w-0 overflow-auto border-r border-border-strong bg-sidebar p-3"
         >
+          <button
+            className={composeButton + ' mb-5'}
+            type="button"
+            title="Compose · Ctrl/⌘ + Shift + N"
+            onClick={() => {
+              setNotice('')
+              setCompose(true)
+            }}
+            disabled={!canCompose}
+          >
+            <SquarePen size={17} aria-hidden /> Compose
+          </button>
           <label className={label}>
-            Account
+            <span className="flex items-center gap-1.5 text-xs text-muted">
+              <UserRound size={13} aria-hidden /> Account
+            </span>
             <select
               className={input}
               value={accountId}
@@ -586,22 +756,46 @@ function Mail({
           </label>
           {account?.isReadOnly && <p className={muted + ' mt-2'}>Read-only account</p>}
           <nav className="mt-4 grid gap-0.5" aria-label="Folders">
-            {folders.map((item) => (
-              <button
-                key={item.id}
-                aria-current={item.id === folderId ? 'page' : undefined}
-                className={
-                  'flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-hover ' +
-                  (item.id === folderId ? 'bg-hover font-semibold' : '')
-                }
-                onClick={() => switchFolder(item.id)}
-              >
-                <span className="truncate">{item.name}</span>
-                {item.unreadEmails > 0 && (
-                  <span className="text-xs text-muted">{item.unreadEmails}</span>
-                )}
-              </button>
-            ))}
+            {folderSections.map(([heading, items]) => {
+              if (!items.length) return null
+              return (
+                <div key={heading} className="mb-3 grid gap-0.5">
+                  <h2 className="mb-1 px-2 text-[11px] font-semibold uppercase tracking-wider text-muted">
+                    {heading}
+                  </h2>
+                  {items.map((item) => {
+                    const Icon = roleIcons.get(item.role ?? '') ?? Folder
+                    const active = item.id === folderId
+                    return (
+                      <button
+                        key={item.id}
+                        aria-current={active ? 'page' : undefined}
+                        type="button"
+                        className={
+                          'flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm hover:bg-hover focus-visible:outline-2 ' +
+                          (active
+                            ? 'bg-primary-tint font-semibold text-primary'
+                            : 'text-foreground')
+                        }
+                        onClick={() => switchFolder(item.id)}
+                        title={item.name}
+                      >
+                        <Icon size={16} strokeWidth={1.65} className="shrink-0" aria-hidden />
+                        <span className="min-w-0 flex-1 truncate">{item.name}</span>
+                        {item.unreadEmails > 0 && (
+                          <span
+                            className="rounded-full bg-raised px-1.5 text-[11px] tabular-nums"
+                            aria-label={`${item.unreadEmails} unread`}
+                          >
+                            {item.unreadEmails}
+                          </span>
+                        )}
+                      </button>
+                    )
+                  })}
+                </div>
+              )
+            })}
             {!folders.length && (
               <p className={muted}>
                 {folderResult.error
@@ -617,9 +811,14 @@ function Mail({
           aria-label={title}
           className="flex min-h-0 min-w-0 flex-col border-r border-border-strong"
         >
-          <h2 className="truncate border-b border-border-strong px-3 py-2 font-semibold">
-            {title}
-          </h2>
+          <div className="flex min-w-0 items-center justify-between gap-2 px-3 pt-3">
+            <h2 className="truncate text-lg font-semibold">{title}</h2>
+            {list.value?.total != null && (
+              <span className="shrink-0 rounded-full bg-raised px-2 py-0.5 text-[11px] tabular-nums text-muted">
+                {list.value.total.toLocaleString()} messages
+              </span>
+            )}
+          </div>
           {folderId && (
             <form
               className="flex flex-wrap gap-1.5 border-b border-border-strong p-2"
@@ -628,15 +827,28 @@ function Mail({
                 applySearch(searchInput)
               }}
             >
-              <input
-                className={input + ' min-w-24 flex-1'}
-                type="search"
-                aria-label="Search this folder"
-                placeholder="Search this folder"
-                value={searchInput}
-                maxLength={250}
-                onChange={(e) => setSearchInput(e.target.value)}
-              />
+              <div className="relative min-w-24 flex-1">
+                <Search
+                  size={15}
+                  className="pointer-events-none absolute top-2.5 left-2.5 text-muted"
+                  aria-hidden
+                />
+                <input
+                  ref={searchField}
+                  className={input + ' pr-8 pl-8'}
+                  type="search"
+                  aria-label="Search this folder"
+                  placeholder="Search this folder"
+                  value={searchInput}
+                  maxLength={250}
+                  onChange={(e) => setSearchInput(e.target.value)}
+                />
+                {!searchInput && (
+                  <kbd className="pointer-events-none absolute top-2.5 right-2 text-[10px] text-faint">
+                    ⌘K
+                  </kbd>
+                )}
+              </div>
               <button className={button} type="submit">
                 Search
               </button>
@@ -649,28 +861,28 @@ function Mail({
                     applySearch('')
                   }}
                 >
-                  Clear
+                  <X size={14} aria-hidden /> <span className="sr-only">Clear search</span>
                 </button>
               )}
             </form>
           )}
           <div className="min-h-0 flex-1 overflow-auto">
-            {list.value?.emails.map((item) => (
-              <button
-                key={item.id}
-                aria-pressed={selected === item.id}
-                className={
-                  'block w-full border-b border-border-strong p-3 text-left hover:bg-hover ' +
-                  (selected === item.id ? 'bg-hover' : '')
-                }
-                onClick={() => setSelected(item.id)}
-              >
-                <span className="block truncate text-xs text-muted">{addresses(item.from)}</span>
-                <span className="block truncate text-sm font-medium">
-                  {item.subject || '(No subject)'}
-                </span>
-                <span className="block truncate text-xs text-muted">{item.preview ?? ''}</span>
-              </button>
+            {inboxGroups.map(([heading, items]) => (
+              <section key={heading} aria-label={heading}>
+                <h3 className="sticky top-0 z-10 bg-background/95 px-3 pt-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-muted">
+                  {heading}
+                </h3>
+                <ul>
+                  {items.map((item) => (
+                    <MessageRow
+                      key={item.id}
+                      item={item}
+                      picked={selected === item.id}
+                      choose={() => setSelected(item.id)}
+                    />
+                  ))}
+                </ul>
+              </section>
             ))}
             {folderId && !list.value?.emails.length && (
               <p className={muted + ' p-3'}>
@@ -692,7 +904,7 @@ function Mail({
                   setSelected('')
                 }}
               >
-                Previous
+                <ChevronLeft size={14} className="inline-block" aria-hidden /> Previous
               </button>
               <span className="text-xs text-muted">Page {page + 1}</span>
               <button
@@ -708,7 +920,7 @@ function Mail({
                   setSelected('')
                 }}
               >
-                Next
+                Next <ChevronRight size={14} className="inline-block" aria-hidden />
               </button>
             </footer>
           )}
@@ -740,14 +952,20 @@ function Mail({
             </section>
           )
         ) : (
-          <article className="min-w-0 overflow-auto p-5" aria-label="Message reader">
+          <article
+            className="min-w-0 overflow-auto bg-surface px-5 py-6 xl:px-8"
+            aria-label="Message reader"
+          >
             {message.value ? (
               <>
                 <header className="mb-4 grid gap-1.5 border-b border-border-strong pb-4">
-                  <h2 className="break-words text-xl font-semibold">
+                  <h2 className="mb-1 break-words text-2xl font-semibold tracking-tight">
                     {message.value.subject || '(No subject)'}
                   </h2>
-                  <p className={muted + ' break-words'}>From: {addresses(message.value.from)}</p>
+                  <p className={muted + ' flex items-baseline gap-1.5 break-words'}>
+                    <MailGlyph size={14} className="relative top-0.5 shrink-0" aria-hidden />{' '}
+                    {addresses(message.value.from)}
+                  </p>
                   {!!message.value.to?.length && (
                     <p className={muted + ' break-words'}>To: {addresses(message.value.to)}</p>
                   )}
