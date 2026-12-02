@@ -45,6 +45,7 @@ import {
   LaptopIcon as LaptopGlyph,
   LaptopPhoneSyncIcon as DeviceSyncGlyph,
   Link2 as Link2Glyph,
+  LinkForwardIcon as MailForwardGlyph,
   List as ListGlyph,
   LoaderCircle as LoaderCircleGlyph,
   LockKeyhole as LockKeyholeGlyph,
@@ -149,6 +150,7 @@ export const LockOpen = icon(LockOpenGlyph)
 export const Mail = icon(MailGlyph)
 export const MailMinus = icon(MailMinusGlyph)
 export const MailOpen = icon(MailOpenGlyph)
+export const MailForward = icon(MailForwardGlyph)
 export const Minus = icon(MinusGlyph)
 export const Monitor = icon(MonitorGlyph)
 export const Moon = icon(MoonGlyph)

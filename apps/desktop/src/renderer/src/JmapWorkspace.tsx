@@ -4,7 +4,6 @@ import {
   Calendar,
   Check,
   Download,
-  Forward,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -15,6 +14,7 @@ import {
   List,
   Mail as MailGlyph,
   MailMinus,
+  MailForward,
   Paperclip,
   RefreshCw,
   Reply,
@@ -35,7 +35,7 @@ import { Wordmark } from '@inlark/ui/components/wordmark'
 import appIcon from '../../../resources/icon-mark.svg?no-inline'
 import { invoke } from '@tauri-apps/api/core'
 import { convert } from 'html-to-text'
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import {
   blankGmailDraft,
   chooseFolder,
@@ -1439,6 +1439,77 @@ function UnsubscribeButton({
   )
 }
 
+function MessageCard({
+  open,
+  onOpenChange,
+  summary,
+  children,
+  onRespond,
+  allowReply = true,
+  surface,
+}: {
+  open: boolean
+  onOpenChange?: (open: boolean) => void
+  summary: ReactNode
+  children: ReactNode
+  onRespond?: (mode: ResponseMode) => void
+  allowReply?: boolean
+  surface: string
+}) {
+  const action =
+    'grid size-7 place-items-center rounded-md text-muted hover:bg-hover hover:text-foreground focus-visible:outline-2'
+  return (
+    <div className="relative min-w-0">
+      <details
+        className={
+          'group/message peer min-w-0 rounded-lg border border-border-strong/70 ' + surface
+        }
+        open={open}
+        onToggle={onOpenChange && ((event) => onOpenChange(event.currentTarget.open))}
+      >
+        <summary
+          className={
+            'min-h-8 cursor-pointer rounded px-3 py-2 text-xs text-foreground focus-visible:outline-2' +
+            (onRespond ? ' group-open/message:pe-20' : '')
+          }
+        >
+          {summary}
+        </summary>
+        {children}
+      </details>
+      {onRespond && (
+        // Keep the buttons outside the disclosure target so they never toggle the message.
+        <div
+          role="group"
+          aria-label="Message response actions"
+          className="absolute end-1.5 top-0.5 hidden gap-0.5 peer-open:flex"
+        >
+          {allowReply && (
+            <button
+              type="button"
+              className={action}
+              aria-label="Reply"
+              title="Reply"
+              onClick={() => onRespond('reply')}
+            >
+              <Reply size={15} aria-hidden />
+            </button>
+          )}
+          <button
+            type="button"
+            className={action}
+            aria-label="Forward"
+            title="Forward"
+            onClick={() => onRespond('forward')}
+          >
+            <MailForward size={15} aria-hidden />
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}
+
 function ConversationMessage({
   item,
   accountId,
@@ -1457,19 +1528,26 @@ function ConversationMessage({
     open ? JSON.stringify([accountId, item.id, refresh]) : '',
     () => gmail.message(accountId, item.id),
   )
+  const loadedBody = body.value
   return (
-    <details
-      className="min-w-0 rounded-lg border border-border-strong/70 bg-raised/20"
+    <MessageCard
       open={open}
-      onToggle={(event) => setOpen(event.currentTarget.open)}
+      onOpenChange={setOpen}
+      surface="bg-raised/20"
+      allowReply={!item.sent}
+      onRespond={onRespond && loadedBody ? (mode) => onRespond(mode, loadedBody) : undefined}
+      summary={
+        <>
+          <span className="break-words font-medium">{addresses(item.from)}</span>
+          {item.sent && (
+            <span className="ml-2 rounded bg-raised px-1.5 py-0.5 text-[10px] text-muted">
+              Sent
+            </span>
+          )}
+          <span className="ml-2 text-[11px] text-muted">{when(item.receivedAt)}</span>
+        </>
+      }
     >
-      <summary className="cursor-pointer rounded px-3 py-2 text-xs text-foreground focus-visible:outline-2">
-        <span className="break-words font-medium">{addresses(item.from)}</span>
-        {item.sent && (
-          <span className="ml-2 rounded bg-raised px-1.5 py-0.5 text-[10px] text-muted">Sent</span>
-        )}
-        <span className="ml-2 text-[11px] text-muted">{when(item.receivedAt)}</span>
-      </summary>
       {open && (
         <div className="grid gap-3 border-t border-border px-3 py-3">
           {item.to?.length ? (
@@ -1477,26 +1555,6 @@ function ConversationMessage({
           ) : null}
           {body.value ? (
             <>
-              {onRespond && (
-                <div className="flex flex-wrap gap-1" aria-label="Message actions">
-                  {!item.sent && (
-                    <button
-                      type="button"
-                      className={button + ' inline-flex items-center gap-1 text-xs'}
-                      onClick={() => body.value && onRespond('reply', body.value)}
-                    >
-                      <Reply size={14} aria-hidden /> Reply
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className={button + ' inline-flex items-center gap-1 text-xs'}
-                    onClick={() => body.value && onRespond('forward', body.value)}
-                  >
-                    <Forward size={14} aria-hidden /> Forward
-                  </button>
-                </div>
-              )}
               <div className="whitespace-pre-wrap break-words text-sm leading-relaxed">
                 {messageText(body.value)}
               </div>
@@ -1520,7 +1578,7 @@ function ConversationMessage({
           )}
         </div>
       )}
-    </details>
+    </MessageCard>
   )
 }
 
@@ -2549,24 +2607,27 @@ function Mail({
                             onRespond={canCompose ? respond : undefined}
                           />
                         ))}
-                        <details
+                        <MessageCard
                           key={selected}
                           open={timeline.after.length === 0}
-                          className="min-w-0 rounded-lg border border-border-strong/70 bg-surface"
-                        >
-                          <summary className="cursor-pointer rounded px-3 py-2 text-xs text-foreground focus-visible:outline-2">
-                            <span className="break-words font-medium">
-                              {addresses(message.value.from)}
-                            </span>
-                            {timeline.anchorSent && (
-                              <span className="ml-2 rounded bg-raised px-1.5 py-0.5 text-[10px] text-muted">
-                                Sent
+                          surface="bg-surface"
+                          onRespond={provider === 'gmail' && canCompose ? respond : undefined}
+                          summary={
+                            <>
+                              <span className="break-words font-medium">
+                                {addresses(message.value.from)}
                               </span>
-                            )}
-                            <span className="ml-2 text-[11px] text-muted">
-                              {when(message.value.receivedAt)}
-                            </span>
-                          </summary>
+                              {timeline.anchorSent && (
+                                <span className="ml-2 rounded bg-raised px-1.5 py-0.5 text-[10px] text-muted">
+                                  Sent
+                                </span>
+                              )}
+                              <span className="ml-2 text-[11px] text-muted">
+                                {when(message.value.receivedAt)}
+                              </span>
+                            </>
+                          }
+                        >
                           <div className="border-t border-border px-3 py-3">
                             <header className="mb-3 grid gap-1.5">
                               {!!message.value.to?.length && (
@@ -2633,24 +2694,6 @@ function Mail({
                                   className="mt-2 flex flex-wrap gap-0.5 border-y border-border-strong/65 py-1"
                                   aria-label="Message actions"
                                 >
-                                  <button
-                                    type="button"
-                                    className="rounded px-2 py-1.5 text-xs text-muted hover:bg-hover hover:text-foreground disabled:opacity-45 focus-visible:outline-2"
-                                    disabled={!canCompose}
-                                    onClick={() => respond('reply')}
-                                  >
-                                    <Reply size={14} className="mr-1 inline-block" aria-hidden />{' '}
-                                    Reply
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="rounded px-2 py-1.5 text-xs text-muted hover:bg-hover hover:text-foreground disabled:opacity-45 focus-visible:outline-2"
-                                    disabled={!canCompose}
-                                    onClick={() => respond('forward')}
-                                  >
-                                    <Forward size={14} className="mr-1 inline-block" aria-hidden />{' '}
-                                    Forward
-                                  </button>
                                   <button
                                     type="button"
                                     className="rounded px-2 py-1.5 text-xs text-muted hover:bg-hover hover:text-foreground disabled:opacity-45 focus-visible:outline-2"
@@ -2753,7 +2796,7 @@ function Mail({
                               {messageText(message.value)}
                             </div>
                           </div>
-                        </details>
+                        </MessageCard>
                         {timeline.after.map((item, index) => (
                           <ConversationMessage
                             key={item.id}
