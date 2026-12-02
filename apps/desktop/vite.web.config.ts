@@ -8,6 +8,7 @@ const avatars = new SenderAvatarResolver()
 
 export default defineConfig({
   root: 'src/renderer',
+  define: { __INLARK_TAURI_PREVIEW__: 'false' },
   resolve: { alias: { '@': fileURLToPath(new URL('./src/renderer/src', import.meta.url)) } },
   plugins: [
     react(),

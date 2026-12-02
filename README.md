@@ -140,6 +140,13 @@ Gmail and Google Workspace work with an app password, and setup walks you throug
 
 Optional OpenPGP email encryption is available for each sending address under **Settings → Encryption**. Read the [encryption guide](docs/encryption.md) for setup, backups, protected drafts, key discovery and device transfer. Cross-platform and Thunderbird release checks remain required before publishing this feature.
 
+## Experimental Tauri/Rust preview
+
+Run `pnpm dev:tauri` with the [Tauri v2 prerequisites](https://v2.tauri.app/start/prerequisites/).
+The preview uses sample mail only; keep using the existing Electron build for
+real accounts. See the [migration guide](docs/tauri-migration.md) for build
+commands, the native Rust preference service, and remaining mail backend work.
+
 ## Build from source
 
 You'll need Node 24 and pnpm 12.3.4.

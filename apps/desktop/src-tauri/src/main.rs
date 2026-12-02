@@ -1,0 +1,100 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod profile;
+
+use profile::{PreviewProfile, Theme};
+use serde::Serialize;
+use tauri::{webview::NewWindowResponse, Manager, State, Url, WebviewWindowBuilder};
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RuntimeInfo {
+    api_version: u8,
+    mode: &'static str,
+    real_mail: bool,
+    version: String,
+    theme: Option<&'static str>,
+}
+
+#[tauri::command]
+async fn preview_runtime_info(
+    profile: State<'_, PreviewProfile>,
+    app: tauri::AppHandle,
+) -> Result<RuntimeInfo, &'static str> {
+    Ok(RuntimeInfo {
+        api_version: 1,
+        mode: "tauri-preview",
+        real_mail: false,
+        version: app.package_info().version.to_string(),
+        theme: profile
+            .theme()
+            .map_err(|_| "Could not read the preview preferences.")?
+            .map(Theme::as_str),
+    })
+}
+
+#[tauri::command]
+async fn preview_set_theme(
+    profile: State<'_, PreviewProfile>,
+    theme: String,
+) -> Result<(), &'static str> {
+    let theme = Theme::parse(&theme).ok_or("Unsupported preview theme.")?;
+    profile
+        .set_theme(theme)
+        .map_err(|_| "Could not save the preview theme.")
+}
+
+fn allowed_navigation(url: &Url, dev_url: Option<&Url>) -> bool {
+    // Tauri serves its assets as tauri://localhost on Unix and http://tauri.localhost
+    // on Windows. Ignore paths/fragments so router history remains available.
+    let is_app = match (url.scheme(), url.host_str(), url.port()) {
+        ("tauri", Some("localhost"), None) | ("http", Some("tauri.localhost"), None) => true,
+        _ => false,
+    };
+    is_app
+        || dev_url.is_some_and(|dev| {
+            url.scheme() == dev.scheme()
+                && url.host_str() == dev.host_str()
+                && url.port_or_known_default() == dev.port_or_known_default()
+        })
+}
+
+fn main() {
+    tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![preview_runtime_info, preview_set_theme])
+        .setup(|app| {
+            app.manage(PreviewProfile::new(app.path().app_data_dir()?));
+            let config = app.config();
+            let dev_url = if tauri::is_dev() {
+                config.build.dev_url.clone()
+            } else {
+                None
+            };
+            WebviewWindowBuilder::from_config(app, &config.app.windows[0])?
+                .on_navigation(move |url| allowed_navigation(url, dev_url.as_ref()))
+                .on_new_window(|_, _| NewWindowResponse::Deny)
+                .build()?;
+            Ok(())
+        })
+        .run(tauri::generate_context!())
+        .expect("could not start the inlark Tauri preview");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn restricts_navigation_to_tauri_assets_and_explicit_development_origin() {
+        let dev = Url::parse("http://127.0.0.1:1420").unwrap();
+        let allowed = |url: &str, dev| allowed_navigation(&Url::parse(url).unwrap(), dev);
+        assert!(allowed("tauri://localhost/index.html#/inbox", None));
+        assert!(allowed("http://tauri.localhost/index.html", None));
+        assert!(allowed("http://127.0.0.1:1420/index.html", Some(&dev)));
+        assert!(!allowed("http://127.0.0.1:1420/index.html", None));
+        assert!(!allowed("http://127.0.0.1:1421", Some(&dev)));
+        assert!(!allowed("https://tauri.localhost.evil.test", Some(&dev)));
+        assert!(!allowed("http://tauri.localhost:8080", None));
+        assert!(!allowed("file:///tmp/index.html", None));
+    }
+}

@@ -1,6 +1,10 @@
 import { afterEach, expect, it, vi } from 'vitest'
 vi.mock('../apps/desktop/node_modules/idb', () => ({ openDB: async () => ({}) }))
-vi.mock('../apps/desktop/src/renderer/src/api', () => ({ isDemo: true, api: {} }))
+vi.mock('../apps/desktop/src/renderer/src/api', () => ({
+  isDemo: true,
+  isTauriPreview: false,
+  api: {},
+}))
 afterEach(() => vi.unstubAllGlobals())
 
 it('excludes derived authentication values from persisted messages, including encrypted mail', async () => {

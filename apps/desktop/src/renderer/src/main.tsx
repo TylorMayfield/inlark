@@ -12,6 +12,7 @@ import {
 import { TooltipProvider } from '@inlark/ui'
 import { queryClient, restoreCache } from './cache'
 import { App } from './App'
+import { isTauriPreview } from './api'
 import { ShortcutsProvider } from './ShortcutsProvider'
 import '@inlark/ui/styles.css'
 import './styles.css'
@@ -87,6 +88,7 @@ class ErrorBoundary extends React.Component<{ children: React.ReactNode }, { err
     )
   }
 }
+if (isTauriPreview) document.getElementById('root')?.classList.add('flex', 'flex-col')
 void restoreCache().finally(() =>
   createRoot(document.getElementById('root')!).render(
     <React.StrictMode>
@@ -95,15 +97,25 @@ void restoreCache().finally(() =>
         aria-hidden
         className="titlebar fixed inset-x-0 top-0 h-(--titlebar-height) bg-sidebar [app-region:drag]"
       />
-      <ErrorBoundary>
-        <QueryClientProvider client={queryClient}>
-          <TooltipProvider delay={500}>
-            <ShortcutsProvider>
-              <RouterProvider router={router} />
-            </ShortcutsProvider>
-          </TooltipProvider>
-        </QueryClientProvider>
-      </ErrorBoundary>
+      {isTauriPreview && (
+        <aside
+          aria-label="Tauri preview"
+          className="flex-none border-b border-border-strong bg-sidebar px-3 py-1.5 text-center text-xs text-foreground"
+        >
+          Tauri preview · Sample mail only. Use the Electron app for real accounts.
+        </aside>
+      )}
+      <div className={isTauriPreview ? 'min-h-0 flex-1' : 'contents'}>
+        <ErrorBoundary>
+          <QueryClientProvider client={queryClient}>
+            <TooltipProvider delay={500}>
+              <ShortcutsProvider>
+                <RouterProvider router={router} />
+              </ShortcutsProvider>
+            </TooltipProvider>
+          </QueryClientProvider>
+        </ErrorBoundary>
+      </div>
     </React.StrictMode>,
   ),
 )

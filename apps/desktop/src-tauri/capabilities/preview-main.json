@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "preview-main",
+  "description": "Expose only the versioned preview preferences to the main app window.",
+  "windows": ["main"],
+  "permissions": ["allow-preview-runtime-info", "allow-preview-set-theme"]
+}

@@ -1,0 +1,35 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "inlark Tauri Preview",
+  "version": "0.3.0",
+  "identifier": "com.inlark.tauripreview",
+  "build": {
+    "beforeDevCommand": "pnpm dev:tauri:renderer",
+    "devUrl": "http://127.0.0.1:1420",
+    "beforeBuildCommand": "pnpm build:tauri:renderer",
+    "frontendDist": "../dist/tauri"
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [
+      {
+        "label": "main",
+        "create": false,
+        "title": "inlark · Tauri Preview (sample mail only)",
+        "width": 1320,
+        "height": 880,
+        "minWidth": 760,
+        "minHeight": 540
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; frame-src 'self' blob:; connect-src 'self' ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'",
+      "devCsp": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; frame-src 'self' blob:; connect-src 'self' ipc: http://ipc.localhost ws://127.0.0.1:1420; object-src 'none'; base-uri 'none'",
+      "capabilities": ["preview-main"]
+    }
+  },
+  "bundle": {
+    "active": false,
+    "icon": ["../resources/icon.png"]
+  }
+}

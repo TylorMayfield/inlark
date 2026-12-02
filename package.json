@@ -5,6 +5,8 @@
   "packageManager": "pnpm@12.3.4",
   "scripts": {
     "dev": "pnpm --filter @inlark/desktop dev",
+    "dev:tauri": "pnpm --filter @inlark/desktop dev:tauri",
+    "build:tauri": "pnpm --filter @inlark/desktop build:tauri",
     "dev:web": "pnpm --filter @inlark/desktop dev:web",
     "dev:marketing": "pnpm --filter @inlark/marketing dev",
     "build": "turbo build",

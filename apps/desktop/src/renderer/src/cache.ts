@@ -1,15 +1,17 @@
 import { openDB } from 'idb'
 import { QueryClient, dehydrate, hydrate } from '@tanstack/react-query'
 import type { Draft } from '@inlark/core'
-import { isDemo, api } from './api'
+import { isDemo, isTauriPreview, api } from './api'
 
 const database = openDB(
   'inlark-' +
-    (isDemo
-      ? new URLSearchParams(location.search).has('stress')
-        ? 'demo-stress'
-        : 'demo'
-      : 'mail'),
+    (isTauriPreview
+      ? 'tauri-preview'
+      : isDemo
+        ? new URLSearchParams(location.search).has('stress')
+          ? 'demo-stress'
+          : 'demo'
+        : 'mail'),
   1,
   {
     upgrade(db) {

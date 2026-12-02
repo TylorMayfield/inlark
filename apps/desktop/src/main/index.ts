@@ -1,3 +1,4 @@
+import { dispatchMail, type MailHandlers } from './mail-dispatch'
 import { openCryptoWorker } from './crypto-open'
 import {
   app,
@@ -312,7 +313,7 @@ else {
       // Native surfaces such as the window controls and menus follow inlark's theme setting.
       nativeTheme.themeSource = service.settings.theme
       nativeTheme.on('updated', followTheme)
-      const handlers: Record<keyof typeof ipcSchemas, (...args: any[]) => unknown> = {
+      const handlers: MailHandlers = {
         startupStatus: async () => {
           await startupReady
           return startup.status()
@@ -403,12 +404,10 @@ else {
         },
         diagnostics: service.diagnostics,
       }
-      for (const [name, schema] of Object.entries(ipcSchemas))
+      for (const name of Object.keys(ipcSchemas))
         ipcMain.handle('mail:' + name, async (event, ...args: unknown[]) => {
           if (!trusted(event)) throw new Error('Untrusted application frame.')
-          const parsed = schema.safeParse(args)
-          if (!parsed.success) throw new Error('Invalid input. Check the fields and try again.')
-          return handlers[name as keyof typeof ipcSchemas](...parsed.data)
+          return dispatchMail(handlers, name, args)
         })
       try {
         tray = new Tray(trayImage())
