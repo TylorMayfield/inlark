@@ -38,6 +38,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { convert } from 'html-to-text'
 import { NativeMailBody } from './NativeMailBody'
 import { ContactsDirectory } from './ContactsDirectory'
+import { GmailDraftsPanel } from './GmailDraftsPanel'
 import { buildGmailSearch, emptyGmailFilters, gmailSearchFolder } from './gmail-search'
 import { SenderCleanupPanel, useSenderCleanup } from './SenderCleanup'
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
@@ -1098,6 +1099,7 @@ function Composer({
           <label className={label}>
             Message
             <textarea
+              aria-label="Message"
               className={input + ' min-h-40 resize-y'}
               value={body}
               onChange={(e) => autosave({ body: e.target.value })}
@@ -1656,6 +1658,9 @@ function Mail({
   const [showFollowUps, setShowFollowUps] = useState(false)
   const [showCleanup, setShowCleanup] = useState(false)
   const [showContacts, setShowContacts] = useState(false)
+  const [showDrafts, setShowDrafts] = useState(false)
+  const [draftRevision, setDraftRevision] = useState(0)
+  const [draftSupportRevision, setDraftSupportRevision] = useState(0)
   const [editingFollowUp, setEditingFollowUp] = useState('')
   const [activeFollowUp, setActiveFollowUp] = useState('')
   const [followUps, setFollowUps] = useState<FollowUp[]>([])
@@ -1694,6 +1699,8 @@ function Mail({
     () => client.message(accountId, selected),
   )
   const activeFolder = folders.find((f) => f.id === folderId)
+  const gmailDraftFolder =
+    provider === 'gmail' ? folders.find((f) => f.role === 'drafts') : undefined
   const conversationEnabled =
     provider === 'gmail' &&
     !!selected &&
@@ -1726,11 +1733,15 @@ function Mail({
     () => client.identities(accountId),
   )
   const draftSupport = useRemote<boolean>(
-    provider === 'gmail' ? accountId : '',
+    provider === 'gmail' ? JSON.stringify([accountId, draftSupportRevision]) : '',
     gmailDrafts.supported,
   )
   const draftResult = useRemote<GmailDraft | null>(
-    draftSupport.value === true && compose ? JSON.stringify([accountId, composeEpoch]) : '',
+    draftSupport.value === true && (compose || !account?.isReadOnly)
+      ? compose
+        ? JSON.stringify([accountId, 'edit', composeEpoch])
+        : JSON.stringify([accountId, 'summary', draftRevision, refresh])
+      : '',
     () => gmailDrafts.load(accountId),
   )
   const cleanupEnabled =
@@ -1750,7 +1761,11 @@ function Mail({
 
   const draftReady =
     provider !== 'gmail' || draftSupport.value === false || draftResult.value !== undefined
-  const title = search ? 'Search results' : (activeFolder?.name ?? 'Mailbox')
+  const title = search
+    ? 'Search results'
+    : gmailDraftFolder?.id === folderId
+      ? 'Gmail drafts'
+      : (activeFolder?.name ?? 'Mailbox')
   const canArchive = queryFolder === folderId && activeFolder?.role === 'inbox'
   const canUseSmart = provider === 'gmail' && activeFolder?.role === 'inbox' && !search
   const smartMode = canUseSmart ? inboxMode : 'classic'
@@ -1833,7 +1848,8 @@ function Mail({
         !showOutbox &&
         !showFollowUps &&
         !showCleanup &&
-        !showContacts
+        !showContacts &&
+        !showDrafts
       ) {
         event.preventDefault()
         setSearchOpen(true)
@@ -1847,16 +1863,17 @@ function Mail({
         setShowFollowUps(false)
         setShowCleanup(false)
         setShowContacts(false)
+        setShowDrafts(false)
         setComposeEpoch((epoch) => epoch + 1)
         setCompose(true)
       }
     }
     window.addEventListener('keydown', shortcuts)
     return () => window.removeEventListener('keydown', shortcuts)
-  }, [canCompose, folderId, showOutbox, showFollowUps, showCleanup, showContacts])
+  }, [canCompose, folderId, showOutbox, showFollowUps, showCleanup, showContacts, showDrafts])
 
   useEffect(() => {
-    if (compose || showOutbox || showFollowUps || showCleanup || showContacts) return
+    if (compose || showOutbox || showFollowUps || showCleanup || showContacts || showDrafts) return
     function navigate(event: KeyboardEvent) {
       if (
         event.defaultPrevented ||
@@ -1889,7 +1906,7 @@ function Mail({
     }
     window.addEventListener('keydown', navigate)
     return () => window.removeEventListener('keydown', navigate)
-  }, [compose, showOutbox, showFollowUps, showCleanup, showContacts])
+  }, [compose, showOutbox, showFollowUps, showCleanup, showContacts, showDrafts])
 
   function updateSchedule(next: ScheduledEntry[]) {
     const previous = scheduled.current
@@ -2111,6 +2128,7 @@ function Mail({
       setShowFollowUps(false)
       setShowCleanup(false)
       setShowContacts(false)
+      setShowDrafts(false)
       setShowOutbox(false)
     } catch {
       setNotice(
@@ -2167,6 +2185,7 @@ function Mail({
     setShowFollowUps(false)
     setShowCleanup(false)
     setShowContacts(false)
+    setShowDrafts(false)
     setSearchOpen(false)
     clearSearch()
   }
@@ -2227,6 +2246,42 @@ function Mail({
     }
   }
 
+  const draftsActive =
+    showDrafts ||
+    (activeFolder?.role === 'drafts' &&
+      !showOutbox &&
+      !showFollowUps &&
+      !showContacts &&
+      !showCleanup)
+  const draftShortcut = provider === 'gmail' && (
+    <button
+      type="button"
+      aria-label="Drafts"
+      aria-current={draftsActive ? 'page' : undefined}
+      disabled={compose || disconnecting}
+      className={`flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-[12px] hover:bg-hover focus-visible:outline-2 disabled:opacity-40 ${draftsActive ? 'bg-selected font-semibold text-strong' : 'text-muted'}`}
+      onClick={() => {
+        closeMessage()
+        setShowOutbox(false)
+        setShowFollowUps(false)
+        setShowCleanup(false)
+        setShowContacts(false)
+        setShowDrafts(true)
+        setDraftRevision((value) => value + 1)
+      }}
+    >
+      <FileText size={16} strokeWidth={1.65} className="shrink-0" aria-hidden /> Drafts
+      {!compose && draftResult.value && (
+        <span
+          className="ml-auto rounded-full bg-raised px-1.5 text-[11px]"
+          title="1 draft on this device"
+        >
+          1
+        </span>
+      )}
+    </button>
+  )
+
   return (
     <main className="relative flex h-full min-h-0 flex-col bg-sidebar">
       {notice && (
@@ -2265,6 +2320,7 @@ function Mail({
                 setShowFollowUps(false)
                 setShowCleanup(false)
                 setShowContacts(false)
+                setShowDrafts(false)
                 setComposeEpoch((epoch) => epoch + 1)
                 setCompose(true)
               }}
@@ -2275,45 +2331,49 @@ function Mail({
           </div>
           <nav className="grid gap-0.5" aria-label="Folders">
             {folderSections.map(([heading, items]) => {
-              if (!items.length) return null
+              if (!items.length && !(heading === 'Mailboxes' && draftShortcut)) return null
               return (
                 <div key={heading} className="mb-3 grid gap-0.5">
                   {heading !== 'Mailboxes' && (
                     <h2 className="mb-1 px-2 text-[10px] font-medium text-faint">{heading}</h2>
                   )}
-                  {items.map((item) => {
-                    const Icon = roleIcons.get(item.role ?? '') ?? Folder
-                    const active =
-                      !showOutbox &&
-                      !showFollowUps &&
-                      !showCleanup &&
-                      !showContacts &&
-                      item.id === folderId
-                    return (
-                      <button
-                        key={item.id}
-                        aria-current={active ? 'page' : undefined}
-                        type="button"
-                        className={
-                          'flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-[12px] hover:bg-hover focus-visible:outline-2 ' +
-                          (active ? 'bg-selected font-semibold text-strong' : 'text-muted')
-                        }
-                        onClick={() => switchFolder(item.id)}
-                        title={item.name}
-                      >
-                        <Icon size={16} strokeWidth={1.65} className="shrink-0" aria-hidden />
-                        <span className="min-w-0 flex-1 truncate">{item.name}</span>
-                        {item.unreadEmails > 0 && (
-                          <span
-                            className="rounded-full bg-raised px-1.5 text-[11px] tabular-nums"
-                            aria-label={`${item.unreadEmails} unread`}
-                          >
-                            {item.unreadEmails}
-                          </span>
-                        )}
-                      </button>
-                    )
-                  })}
+                  {items
+                    .filter((item) => provider !== 'gmail' || item.role !== 'drafts')
+                    .map((item) => {
+                      const Icon = roleIcons.get(item.role ?? '') ?? Folder
+                      const active =
+                        !showOutbox &&
+                        !showFollowUps &&
+                        !showCleanup &&
+                        !showContacts &&
+                        !showDrafts &&
+                        item.id === folderId
+                      return (
+                        <button
+                          key={item.id}
+                          aria-current={active ? 'page' : undefined}
+                          type="button"
+                          className={
+                            'flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-[12px] hover:bg-hover focus-visible:outline-2 ' +
+                            (active ? 'bg-selected font-semibold text-strong' : 'text-muted')
+                          }
+                          onClick={() => switchFolder(item.id)}
+                          title={item.name}
+                        >
+                          <Icon size={16} strokeWidth={1.65} className="shrink-0" aria-hidden />
+                          <span className="min-w-0 flex-1 truncate">{item.name}</span>
+                          {item.unreadEmails > 0 && (
+                            <span
+                              className="rounded-full bg-raised px-1.5 text-[11px] tabular-nums"
+                              aria-label={`${item.unreadEmails} unread`}
+                            >
+                              {item.unreadEmails}
+                            </span>
+                          )}
+                        </button>
+                      )
+                    })}
+                  {heading === 'Mailboxes' && draftShortcut}
                 </div>
               )
             })}
@@ -2328,6 +2388,7 @@ function Mail({
                   setShowFollowUps(false)
                   setShowCleanup(false)
                   setShowContacts(false)
+                  setShowDrafts(false)
                   setShowOutbox(true)
                 }}
               >
@@ -2351,6 +2412,7 @@ function Mail({
                   setShowFollowUps(true)
                   setShowCleanup(false)
                   setShowContacts(false)
+                  setShowDrafts(false)
                 }}
               >
                 <Calendar size={16} className="shrink-0" aria-hidden /> Follow-ups
@@ -2372,6 +2434,7 @@ function Mail({
                   setShowOutbox(false)
                   setShowFollowUps(false)
                   setShowContacts(false)
+                  setShowDrafts(false)
                   setShowCleanup(true)
                 }}
               >
@@ -2388,6 +2451,7 @@ function Mail({
                 setShowOutbox(false)
                 setShowFollowUps(false)
                 setShowCleanup(false)
+                setShowDrafts(false)
                 setShowContacts(true)
               }}
             >
@@ -2452,7 +2516,29 @@ function Mail({
         <div
           className={`grid min-h-0 min-w-0 overflow-hidden rounded-lg border border-border-strong bg-background ${readerOpen ? 'grid-cols-[minmax(245px,0.88fr)_minmax(0,1fr)]' : 'grid-cols-1'}`}
         >
-          {showContacts ? (
+          {showDrafts && !compose ? (
+            <GmailDraftsPanel
+              support={draftSupport.value}
+              failed={!!(draftSupport.error || draftResult.error)}
+              draft={draftResult.value}
+              canCompose={canCompose}
+              server={
+                gmailDraftFolder ? { open: () => switchFolder(gmailDraftFolder.id) } : undefined
+              }
+              reopen={() => {
+                if (!canCompose) return
+                setNotice('')
+                setComposeSeed(undefined)
+                setComposeEpoch((value) => value + 1)
+                setCompose(true)
+              }}
+              retry={() => {
+                if (draftSupport.error) setDraftSupportRevision((value) => value + 1)
+                setDraftRevision((value) => value + 1)
+              }}
+              close={() => setShowDrafts(false)}
+            />
+          ) : showContacts ? (
             <ContactsDirectory
               close={() => setShowContacts(false)}
               compose={
@@ -2462,6 +2548,7 @@ function Mail({
                       setComposeSeed({ mode: 'new', draft: { ...blankGmailDraft(), recipient } })
                       setComposeEpoch((epoch) => epoch + 1)
                       setShowContacts(false)
+                      setShowDrafts(false)
                       setCompose(true)
                     }
                   : undefined
@@ -2685,6 +2772,11 @@ function Mail({
                   </div>
                 )}
                 <div ref={messageList} className="@container min-h-0 flex-1 overflow-auto">
+                  {provider === 'gmail' && activeFolder?.role === 'drafts' && !search && (
+                    <p className="border-b border-border px-4 py-2 text-xs text-muted">
+                      Drafts saved in Gmail · Read-only here
+                    </p>
+                  )}
                   {dueInInbox.length > 0 && (
                     <FollowUpList
                       entries={dueInInbox}
@@ -2804,11 +2896,15 @@ function Mail({
                     }
                     seed={composeSeed}
                     loadedDraft={provider === 'gmail' ? draftResult.value : undefined}
-                    close={() => setCompose(false)}
+                    close={() => {
+                      setCompose(false)
+                      setDraftRevision((value) => value + 1)
+                    }}
                     busyChange={setSendBusy}
                     onSent={(text) => {
                       setNotice(text)
                       setCompose(false)
+                      setDraftRevision((value) => value + 1)
                       setRefresh((n) => n + 1)
                     }}
                   />
@@ -2821,7 +2917,13 @@ function Mail({
                           ? 'No sending identities could be loaded.'
                           : 'Opening composer…'}
                     </p>
-                    <button className={button + ' mt-3'} onClick={() => setCompose(false)}>
+                    <button
+                      className={button + ' mt-3'}
+                      onClick={() => {
+                        setCompose(false)
+                        setDraftRevision((value) => value + 1)
+                      }}
+                    >
                       Close compose
                     </button>
                   </section>

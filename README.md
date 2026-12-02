@@ -32,7 +32,8 @@ directly.
   Download or attach files explicitly.
 - Switch between Classic, Focused, and Unread inbox views. Focused and Unread
   group Gmail messages on the current page without changing Gmail labels.
-- Edit and recover a local Gmail draft on macOS or Linux. Unconfirmed sends
+- Open Drafts in the sidebar to resume the draft saved on this device (macOS
+  and Linux) or browse drafts stored in Gmail separately. Unconfirmed sends
   are never retried automatically.
 - Set local follow-up reminders that return to the top of the inbox when due.
 - Unsubscribe in one click when Gmail provides enough evidence that the sender
