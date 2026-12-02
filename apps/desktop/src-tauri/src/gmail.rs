@@ -25,7 +25,7 @@ use std::{
 
 #[path = "gmail_threads.rs"]
 mod threads;
-pub use threads::{conversation, Conversation};
+pub use threads::{conversation, project_resolve_thread, project_thread_key, Conversation};
 mod gmail_actions;
 pub use gmail_actions::{archive, set_read};
 mod unsubscribe;

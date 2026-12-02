@@ -406,6 +406,43 @@ mod tests {
             log,
         )
     }
+    #[test]
+    fn project_links_identity_and_reopens_a_verified_uid_after_archive() {
+        let (mut stale, log) =
+            wire("* 2 EXISTS\r\n* OK [UIDVALIDITY 88] fixture\r\na2 OK examine\r\n".to_string());
+        let original = email_id(&folder_id("INBOX"), 42, 501);
+        assert!(project_thread_key_at(&mut stale, &original).is_err());
+        assert!(!String::from_utf8(log.lock().unwrap().clone())
+            .unwrap()
+            .contains("UID FETCH"));
+
+        let (mut source, _) = wire(
+            "* 2 EXISTS\r\n* OK [UIDVALIDITY 42] fixture\r\na2 OK examine\r\n* 1 FETCH (UID 501 FLAGS (\\Seen) X-GM-THRID 18446744073709551615 X-GM-MSGID 900)\r\na3 OK fetch\r\n".to_string()
+        );
+        assert_eq!(
+            project_thread_key_at(&mut source, &original).unwrap(),
+            "18446744073709551615"
+        );
+
+        let (mut archive, log) = wire(concat!(
+            "* LIST (\\HasNoChildren \\All) \"/\" \"[Gmail]/Localized Archive\"\r\na2 OK list\r\n",
+            "* 4 EXISTS\r\n* OK [UIDVALIDITY 919] fixture\r\na3 OK examine\r\n",
+            "* SEARCH 700 701 702\r\na4 OK search\r\n",
+            "* 1 FETCH (UID 700 FLAGS (\\Seen) X-GM-THRID 18446744073709551615 X-GM-MSGID 900)\r\n",
+            "* 2 FETCH (UID 701 FLAGS (\\Draft) X-GM-THRID 18446744073709551615 X-GM-MSGID 901)\r\n",
+            "* 3 FETCH (UID 702 FLAGS () X-GM-THRID 777 X-GM-MSGID 902)\r\n",
+            "* 4 FETCH (UID 999 FLAGS () X-GM-THRID 18446744073709551615 X-GM-MSGID 903)\r\na5 OK fetch\r\n",
+        ).to_owned());
+        assert_eq!(
+            project_resolve_thread_at(&mut archive, u64::MAX).unwrap(),
+            email_id(&folder_id("[Gmail]/Localized Archive"), 919, 700)
+        );
+        let commands = String::from_utf8(log.lock().unwrap().clone()).unwrap();
+        assert!(commands.contains("UID SEARCH X-GM-THRID 18446744073709551615 UNDRAFT"));
+        assert!(!commands.contains(" STORE "));
+        assert!(!commands.contains("BODY"));
+    }
+
     fn header(seq: u32, uid: u32, sender: &str, labels: &str) -> String {
         // All fixtures deliberately share the same subject.
         let header = format!(
@@ -550,4 +587,84 @@ mod tests {
             .unwrap()
             .contains("EXAMINE"));
     }
+}
+
+/// Return only Gmail's server-issued conversation identity, after verifying the
+/// original mailbox generation. Mailbox UIDs are deliberately not persisted.
+pub fn project_thread_key(state: &GmailState, account: &str, id: &str) -> Result<String> {
+    let creds = session(state, account)?;
+    let mut imap = imap_session(&creds)?;
+    let result = project_thread_key_at(&mut imap, id);
+    let _ = imap.logout();
+    result
+}
+
+fn project_thread_key_at<T: Read + Write>(imap: &mut imap::Session<T>, id: &str) -> Result<String> {
+    let (_, folder, expected_epoch, uid) = email_location(id)?;
+    let mailbox = imap
+        .examine(&folder)
+        .map_err(|_| "Could not open the original Gmail folder.")?;
+    if mailbox_epoch(&mailbox)? != expected_epoch {
+        return Err("The original Gmail folder changed. Reopen the message before linking it.");
+    }
+    let rows = metadata(imap, &format!("UID FETCH {uid} {THREAD_FIELDS}"))?;
+    rows.into_iter()
+        .find(|row| row.uid == uid && !row.draft)
+        .map(|row| row.thread.to_string())
+        .ok_or("Gmail could not identify this conversation.")
+}
+
+pub fn project_resolve_thread(state: &GmailState, account: &str, thread: u64) -> Result<String> {
+    let creds = session(state, account)?;
+    let mut imap = imap_session(&creds)?;
+    let result = project_resolve_thread_at(&mut imap, thread);
+    let _ = imap.logout();
+    result
+}
+
+fn project_resolve_thread_at<T: Read + Write>(
+    imap: &mut imap::Session<T>,
+    thread: u64,
+) -> Result<String> {
+    if thread == 0 {
+        return Err("The linked conversation is invalid.");
+    }
+    let names = imap
+        .list(None, Some("*"))
+        .map_err(|_| "Could not locate Gmail All Mail.")?;
+    let mut all = names.iter().filter(|n| {
+        !n.attributes()
+            .contains(&imap_proto::types::NameAttribute::NoSelect)
+            && folder_role(n.name(), n.attributes()) == Some("archive")
+    });
+    let archive = all
+        .next()
+        .filter(|_| all.next().is_none())
+        .map(|n| n.name().to_owned())
+        .ok_or("Gmail All Mail is not available over IMAP.")?;
+    let folder = folder_id(&archive);
+    folder_name(&folder)?;
+    let mailbox = imap
+        .examine(&archive)
+        .map_err(|_| "Could not open Gmail All Mail.")?;
+    let epoch = mailbox_epoch(&mailbox)?;
+    let mut ids = imap
+        .uid_search(format!("X-GM-THRID {thread} UNDRAFT"))
+        .map_err(|_| "Could not find this Gmail conversation.")?
+        .into_iter()
+        .filter(|id| *id > 0)
+        .collect::<Vec<_>>();
+    ids.sort_unstable_by(|a, b| b.cmp(a));
+    ids.truncate(24);
+    if ids.is_empty() {
+        return Err("This conversation is no longer available in Gmail All Mail.");
+    }
+    let sequence = ids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
+    let rows = metadata(imap, &format!("UID FETCH {sequence} {THREAD_FIELDS}"))?;
+    rows.into_iter()
+        .filter(|row| row.thread == thread && !row.draft && ids.contains(&row.uid))
+        .map(|row| row.uid)
+        .max()
+        .map(|uid| email_id(&folder, epoch, uid))
+        .ok_or("Could not verify the linked conversation in Gmail.")
 }

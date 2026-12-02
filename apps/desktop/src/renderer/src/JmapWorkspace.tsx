@@ -1,3 +1,4 @@
+import { ProjectLink, ProjectsPanel } from './Projects'
 import {
   Archive,
   BadgeCheck,
@@ -1657,6 +1658,9 @@ function Mail({
   const [showOutbox, setShowOutbox] = useState(false)
   const [showFollowUps, setShowFollowUps] = useState(false)
   const [showCleanup, setShowCleanup] = useState(false)
+  const [showProjects, setShowProjects] = useState(false)
+  const [activeProject, setActiveProject] = useState('')
+  const [projectRevision, setProjectRevision] = useState(0)
   const [showContacts, setShowContacts] = useState(false)
   const [showDrafts, setShowDrafts] = useState(false)
   const [draftRevision, setDraftRevision] = useState(0)
@@ -1704,7 +1708,8 @@ function Mail({
   const conversationEnabled =
     provider === 'gmail' &&
     !!selected &&
-    !['drafts', 'junk', 'trash'].includes(folders.find((f) => f.id === queryFolder)?.role ?? '')
+    (showProjects ||
+      !['drafts', 'junk', 'trash'].includes(folders.find((f) => f.id === queryFolder)?.role ?? ''))
   const conversation = useRemote<NativeConversation>(
     conversationEnabled ? JSON.stringify([accountId, selected, refresh]) : '',
     () => gmail.conversation(accountId, selected),
@@ -1766,7 +1771,7 @@ function Mail({
     : gmailDraftFolder?.id === folderId
       ? 'Gmail drafts'
       : (activeFolder?.name ?? 'Mailbox')
-  const canArchive = queryFolder === folderId && activeFolder?.role === 'inbox'
+  const canArchive = !showProjects && queryFolder === folderId && activeFolder?.role === 'inbox'
   const canUseSmart = provider === 'gmail' && activeFolder?.role === 'inbox' && !search
   const smartMode = canUseSmart ? inboxMode : 'classic'
   const entries = list.value?.emails ?? []
@@ -1849,7 +1854,8 @@ function Mail({
         !showFollowUps &&
         !showCleanup &&
         !showContacts &&
-        !showDrafts
+        !showDrafts &&
+        !showProjects
       ) {
         event.preventDefault()
         setSearchOpen(true)
@@ -1857,6 +1863,7 @@ function Mail({
       }
       if (event.shiftKey && event.key.toLowerCase() === 'n' && canCompose) {
         event.preventDefault()
+        setShowProjects(false)
         setNotice('')
         setComposeSeed(undefined)
         setShowOutbox(false)
@@ -1870,10 +1877,28 @@ function Mail({
     }
     window.addEventListener('keydown', shortcuts)
     return () => window.removeEventListener('keydown', shortcuts)
-  }, [canCompose, folderId, showOutbox, showFollowUps, showCleanup, showContacts, showDrafts])
+  }, [
+    canCompose,
+    folderId,
+    showOutbox,
+    showFollowUps,
+    showCleanup,
+    showContacts,
+    showDrafts,
+    showProjects,
+  ])
 
   useEffect(() => {
-    if (compose || showOutbox || showFollowUps || showCleanup || showContacts || showDrafts) return
+    if (
+      compose ||
+      showOutbox ||
+      showFollowUps ||
+      showCleanup ||
+      showContacts ||
+      showDrafts ||
+      showProjects
+    )
+      return
     function navigate(event: KeyboardEvent) {
       if (
         event.defaultPrevented ||
@@ -1906,7 +1931,7 @@ function Mail({
     }
     window.addEventListener('keydown', navigate)
     return () => window.removeEventListener('keydown', navigate)
-  }, [compose, showOutbox, showFollowUps, showCleanup, showContacts, showDrafts])
+  }, [compose, showOutbox, showFollowUps, showCleanup, showContacts, showDrafts, showProjects])
 
   function updateSchedule(next: ScheduledEntry[]) {
     const previous = scheduled.current
@@ -2033,6 +2058,9 @@ function Mail({
       }
       setCompose(false)
       setSelected('')
+      setShowProjects(false)
+      setShowDrafts(false)
+      setDraftRevision((value) => value + 1)
       setShowOutbox(true)
       return true
     } finally {
@@ -2122,6 +2150,7 @@ function Mail({
     try {
       const id = await gmailFollowUp.resolve(accountId, entry.id)
       if (disconnectingNow.current) return
+      setShowProjects(false)
       setActiveFollowUp(entry.id)
       setEditingFollowUp('')
       setSelected(id)
@@ -2180,6 +2209,7 @@ function Mail({
     }
   }
   function switchFolder(id: string) {
+    setShowProjects(false)
     setFolder(id)
     setShowOutbox(false)
     setShowFollowUps(false)
@@ -2252,7 +2282,8 @@ function Mail({
       !showOutbox &&
       !showFollowUps &&
       !showContacts &&
-      !showCleanup)
+      !showCleanup &&
+      !showProjects)
   const draftShortcut = provider === 'gmail' && (
     <button
       type="button"
@@ -2266,6 +2297,7 @@ function Mail({
         setShowFollowUps(false)
         setShowCleanup(false)
         setShowContacts(false)
+        setShowProjects(false)
         setShowDrafts(true)
         setDraftRevision((value) => value + 1)
       }}
@@ -2314,6 +2346,7 @@ function Mail({
               aria-label="Compose"
               title="Compose · Ctrl/⌘ + Shift + N"
               onClick={() => {
+                setShowProjects(false)
                 setNotice('')
                 setComposeSeed(undefined)
                 setShowOutbox(false)
@@ -2347,6 +2380,7 @@ function Mail({
                         !showCleanup &&
                         !showContacts &&
                         !showDrafts &&
+                        !showProjects &&
                         item.id === folderId
                       return (
                         <button
@@ -2389,6 +2423,7 @@ function Mail({
                   setShowCleanup(false)
                   setShowContacts(false)
                   setShowDrafts(false)
+                  setShowProjects(false)
                   setShowOutbox(true)
                 }}
               >
@@ -2409,6 +2444,7 @@ function Mail({
                 onClick={() => {
                   closeMessage()
                   setShowOutbox(false)
+                  setShowProjects(false)
                   setShowFollowUps(true)
                   setShowCleanup(false)
                   setShowContacts(false)
@@ -2435,10 +2471,31 @@ function Mail({
                   setShowFollowUps(false)
                   setShowContacts(false)
                   setShowDrafts(false)
+                  setShowProjects(false)
                   setShowCleanup(true)
                 }}
               >
                 <Trash2 size={16} className="shrink-0" aria-hidden /> Sender cleanup
+              </button>
+            )}
+            {provider === 'gmail' && (
+              <button
+                type="button"
+                aria-current={showProjects ? 'page' : undefined}
+                disabled={compose || disconnecting}
+                className={`flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-hover focus-visible:outline-2 disabled:opacity-40 ${showProjects ? 'bg-selected font-semibold text-strong' : 'text-foreground'}`}
+                onClick={() => {
+                  setShowOutbox(false)
+                  setShowFollowUps(false)
+                  setShowCleanup(false)
+                  setShowContacts(false)
+                  clearSearch()
+                  setSearchOpen(false)
+                  setShowDrafts(false)
+                  setShowProjects(true)
+                }}
+              >
+                <Folder size={16} className="shrink-0" aria-hidden /> Projects
               </button>
             )}
             <button
@@ -2452,6 +2509,7 @@ function Mail({
                 setShowFollowUps(false)
                 setShowCleanup(false)
                 setShowDrafts(false)
+                setShowProjects(false)
                 setShowContacts(true)
               }}
             >
@@ -2484,6 +2542,7 @@ function Mail({
                     onChange={(e) => {
                       setRules(new Map())
                       setAccountId(e.target.value)
+                      setActiveProject('')
                       switchFolder('')
                     }}
                   >
@@ -2549,6 +2608,7 @@ function Mail({
                       setComposeEpoch((epoch) => epoch + 1)
                       setShowContacts(false)
                       setShowDrafts(false)
+                      setShowProjects(false)
                       setCompose(true)
                     }
                   : undefined
@@ -2583,9 +2643,25 @@ function Mail({
             />
           ) : (
             <>
+              {showProjects && (
+                <ProjectsPanel
+                  key={accountId + '/' + projectRevision}
+                  accountId={accountId}
+                  activeId={activeProject}
+                  onSelect={(id) => {
+                    if (id !== activeProject) closeMessage()
+                    setActiveProject(id)
+                  }}
+                  onOpen={chooseMessage}
+                />
+              )}
               <section
                 aria-label={title}
-                className={`flex min-h-0 min-w-0 flex-col ${readerOpen ? 'border-r border-border-strong' : ''}`}
+                className={
+                  showProjects
+                    ? 'hidden'
+                    : `flex min-h-0 min-w-0 flex-col ${readerOpen ? 'border-r border-border-strong' : ''}`
+                }
               >
                 <div className="px-5 pt-4">
                   <div className="flex min-w-0 items-center gap-2 pb-3">
@@ -2935,8 +3011,20 @@ function Mail({
                 >
                   <button
                     type="button"
-                    aria-label={search ? 'Back to search results' : 'Close message'}
-                    title={search ? 'Back to search results' : 'Close message'}
+                    aria-label={
+                      showProjects
+                        ? 'Back to project'
+                        : search
+                          ? 'Back to search results'
+                          : 'Close message'
+                    }
+                    title={
+                      showProjects
+                        ? 'Back to project'
+                        : search
+                          ? 'Back to search results'
+                          : 'Close message'
+                    }
                     className="float-right ml-2 rounded-md p-1.5 text-muted hover:bg-hover focus-visible:outline-2"
                     onClick={closeMessage}
                   >
@@ -2947,6 +3035,18 @@ function Mail({
                       <h2 className="mb-4 break-words text-2xl font-semibold tracking-tight">
                         {message.value.subject || '(No subject)'}
                       </h2>
+                      {conversationEnabled && !compose && (
+                        <ProjectLink
+                          key={selected}
+                          accountId={accountId}
+                          emailId={selected}
+                          subject={message.value.subject ?? ''}
+                          onLinked={(name) => {
+                            setNotice('Conversation linked to ' + name + '.')
+                            setProjectRevision((value) => value + 1)
+                          }}
+                        />
+                      )}
                       {conversationEnabled && !conversation.value && (
                         <p className="mb-3 text-xs text-muted" role="status">
                           {conversation.error

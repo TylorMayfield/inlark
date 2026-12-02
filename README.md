@@ -45,6 +45,9 @@ directly.
   tags. Preview vCard and Google-style CSV imports before adding contacts;
   matching email addresses and identical cards are skipped, not overwritten. Export
   the book to Downloads as vCard or CSV. There is no cloud sync.
+- Create Projects for a connected Gmail account and link conversations from
+  the reader. A project stores local links, not email bodies. Unlinking or
+  deleting a project does not change Gmail.
 - Connect to a generic JMAP server using its exact HTTPS session URL.
 
 This is a work-in-progress fork, not a feature-equivalent release. No signed
