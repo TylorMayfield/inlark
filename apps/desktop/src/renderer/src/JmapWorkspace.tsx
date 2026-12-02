@@ -37,6 +37,7 @@ import appIcon from '../../../resources/icon-mark.svg?no-inline'
 import { invoke } from '@tauri-apps/api/core'
 import { convert } from 'html-to-text'
 import { NativeMailBody } from './NativeMailBody'
+import { SenderCleanupPanel, useSenderCleanup } from './SenderCleanup'
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import {
   blankGmailDraft,
@@ -1626,6 +1627,7 @@ function Mail({
   const disconnectingNow = useRef(false)
   const [showOutbox, setShowOutbox] = useState(false)
   const [showFollowUps, setShowFollowUps] = useState(false)
+  const [showCleanup, setShowCleanup] = useState(false)
   const [editingFollowUp, setEditingFollowUp] = useState('')
   const [activeFollowUp, setActiveFollowUp] = useState('')
   const [followUps, setFollowUps] = useState<FollowUp[]>([])
@@ -1700,6 +1702,21 @@ function Mail({
     draftSupport.value === true && compose ? JSON.stringify([accountId, composeEpoch]) : '',
     () => gmailDrafts.load(accountId),
   )
+  const cleanupEnabled =
+    provider === 'gmail' && draftSupport.value === true && account?.isReadOnly === false
+  const cleanup = useSenderCleanup(
+    accountId,
+    cleanupEnabled,
+    !disconnecting && !compose && !selected,
+  )
+  const cleanedVersion = useRef(0)
+  useEffect(() => {
+    if (cleanup.revision !== cleanedVersion.current) {
+      cleanedVersion.current = cleanup.revision
+      setRefresh((value) => value + 1)
+    }
+  }, [cleanup.revision])
+
   const draftReady =
     provider !== 'gmail' || draftSupport.value === false || draftResult.value !== undefined
   const title = activeFolder?.name ?? 'Mailbox'
@@ -1770,7 +1787,8 @@ function Mail({
         event.key.toLowerCase() === 'k' &&
         folderId &&
         !showOutbox &&
-        !showFollowUps
+        !showFollowUps &&
+        !showCleanup
       ) {
         event.preventDefault()
         setSearchOpen(true)
@@ -1782,16 +1800,17 @@ function Mail({
         setComposeSeed(undefined)
         setShowOutbox(false)
         setShowFollowUps(false)
+        setShowCleanup(false)
         setComposeEpoch((epoch) => epoch + 1)
         setCompose(true)
       }
     }
     window.addEventListener('keydown', shortcuts)
     return () => window.removeEventListener('keydown', shortcuts)
-  }, [canCompose, folderId, showOutbox, showFollowUps])
+  }, [canCompose, folderId, showOutbox, showFollowUps, showCleanup])
 
   useEffect(() => {
-    if (compose || showOutbox || showFollowUps) return
+    if (compose || showOutbox || showFollowUps || showCleanup) return
     function navigate(event: KeyboardEvent) {
       if (
         event.defaultPrevented ||
@@ -1824,7 +1843,7 @@ function Mail({
     }
     window.addEventListener('keydown', navigate)
     return () => window.removeEventListener('keydown', navigate)
-  }, [compose, showOutbox, showFollowUps])
+  }, [compose, showOutbox, showFollowUps, showCleanup])
 
   function updateSchedule(next: ScheduledEntry[]) {
     const previous = scheduled.current
@@ -2039,6 +2058,7 @@ function Mail({
       setEditingFollowUp('')
       setSelected(id)
       setShowFollowUps(false)
+      setShowCleanup(false)
       setShowOutbox(false)
     } catch {
       setNotice(
@@ -2077,6 +2097,7 @@ function Mail({
     setFolder(id)
     setShowOutbox(false)
     setShowFollowUps(false)
+    setShowCleanup(false)
     setSearchOpen(false)
     setSearchInput('')
     applySearch('')
@@ -2174,6 +2195,7 @@ function Mail({
                 setComposeSeed(undefined)
                 setShowOutbox(false)
                 setShowFollowUps(false)
+                setShowCleanup(false)
                 setComposeEpoch((epoch) => epoch + 1)
                 setCompose(true)
               }}
@@ -2192,7 +2214,8 @@ function Mail({
                   )}
                   {items.map((item) => {
                     const Icon = roleIcons.get(item.role ?? '') ?? Folder
-                    const active = !showOutbox && !showFollowUps && item.id === folderId
+                    const active =
+                      !showOutbox && !showFollowUps && !showCleanup && item.id === folderId
                     return (
                       <button
                         key={item.id}
@@ -2230,6 +2253,7 @@ function Mail({
                 onClick={() => {
                   closeMessage()
                   setShowFollowUps(false)
+                  setShowCleanup(false)
                   setShowOutbox(true)
                 }}
               >
@@ -2251,6 +2275,7 @@ function Mail({
                   closeMessage()
                   setShowOutbox(false)
                   setShowFollowUps(true)
+                  setShowCleanup(false)
                 }}
               >
                 <Calendar size={16} className="shrink-0" aria-hidden /> Follow-ups
@@ -2259,6 +2284,22 @@ function Mail({
                     {due.length}
                   </span>
                 )}
+              </button>
+            )}
+            {cleanupEnabled && (
+              <button
+                type="button"
+                aria-current={showCleanup ? 'page' : undefined}
+                disabled={compose || disconnecting}
+                className={`flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-hover focus-visible:outline-2 disabled:opacity-40 ${showCleanup ? 'bg-selected font-semibold text-strong' : 'text-foreground'}`}
+                onClick={() => {
+                  closeMessage()
+                  setShowOutbox(false)
+                  setShowFollowUps(false)
+                  setShowCleanup(true)
+                }}
+              >
+                <Trash2 size={16} className="shrink-0" aria-hidden /> Sender cleanup
               </button>
             )}
             {!folders.length && (
@@ -2320,7 +2361,9 @@ function Mail({
         <div
           className={`grid min-h-0 min-w-0 overflow-hidden rounded-lg border border-border-strong bg-background ${readerOpen ? 'grid-cols-[minmax(245px,0.88fr)_minmax(0,1fr)]' : 'grid-cols-1'}`}
         >
-          {showFollowUps ? (
+          {showCleanup ? (
+            <SenderCleanupPanel cleanup={cleanup} close={() => setShowCleanup(false)} />
+          ) : showFollowUps ? (
             <FollowUpList
               full
               entries={followUps}

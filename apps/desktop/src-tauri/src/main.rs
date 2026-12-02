@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod gmail_cleanup_commands;
 mod gmail_commands;
 mod gmail_drafts;
 mod gmail_followups;
@@ -81,6 +82,10 @@ fn main() {
             preview_runtime_info,
             preview_set_theme,
             open_mail_link,
+            gmail_cleanup_commands::gmail_cleanup_list,
+            gmail_cleanup_commands::gmail_cleanup_add,
+            gmail_cleanup_commands::gmail_cleanup_remove,
+            gmail_cleanup_commands::gmail_cleanup_tick,
             jmap_commands::jmap_connect,
             jmap_commands::jmap_disconnect,
             jmap_commands::jmap_mailboxes,
@@ -123,6 +128,7 @@ fn main() {
             app.manage(gmail_drafts::Store::new(profile.clone()));
             app.manage(gmail_schedule::Store::new(profile.clone()));
             app.manage(gmail_followups::Store::new(profile.clone()));
+            app.manage(gmail_cleanup_commands::Store::new(profile.clone()));
             app.manage(PreviewProfile::new(profile));
             let config = app.config();
             let dev_url = if tauri::is_dev() {

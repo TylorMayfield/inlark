@@ -87,6 +87,10 @@ mod unix {
             Self(path.join("gmail-schedule-v1"))
         }
 
+        pub(crate) fn cleanup(path: PathBuf) -> Self {
+            Self(path.join("gmail-cleanup-v1"))
+        }
+
         pub(crate) fn followups(path: PathBuf) -> Self {
             Self(path.join("gmail-followups-v1"))
         }

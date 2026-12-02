@@ -34,6 +34,10 @@ pub use unsubscribe::{
     submit as unsubscribe_submit,
 };
 
+#[path = "gmail_cleanup.rs"]
+mod cleanup;
+pub use cleanup::{cleanup_sender, run_cleanup, CleanupRule, MAX_CLEANUP_RULES};
+
 const USER_IDENTITY: &str = "gmail";
 const IMAP_HOST: &str = "imap.gmail.com";
 const SMTP_HOST: &str = "smtp.gmail.com";
