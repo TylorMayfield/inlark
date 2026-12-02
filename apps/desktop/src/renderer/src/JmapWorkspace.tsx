@@ -7,6 +7,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   FileText,
   Folder,
   Inbox,
@@ -98,7 +99,11 @@ import {
 
 import { FollowUpEditor, FollowUpList } from './FollowUpControls'
 import { dueFollowUps, followUpMessageFilter } from './follow-up'
-import { conversationTimeline } from './gmail-conversation'
+import {
+  conversationPageSize,
+  conversationTimeline,
+  visibleConversation,
+} from './gmail-conversation'
 
 const jmap = nativeJmap(invoke)
 const gmail = nativeGmail(invoke)
@@ -1439,74 +1444,64 @@ function UnsubscribeButton({
   )
 }
 
-function MessageCard({
-  open,
-  onOpenChange,
-  summary,
+function ThreadMessage({
+  message,
+  sent,
   children,
   onRespond,
   allowReply = true,
-  surface,
 }: {
-  open: boolean
-  onOpenChange?: (open: boolean) => void
-  summary: ReactNode
+  message: NativeMessage
+  sent?: boolean
   children: ReactNode
   onRespond?: (mode: ResponseMode) => void
   allowReply?: boolean
-  surface: string
 }) {
   const action =
     'grid size-7 place-items-center rounded-md text-muted hover:bg-hover hover:text-foreground focus-visible:outline-2'
   return (
-    <div className="relative min-w-0">
-      <details
-        className={
-          'group/message peer min-w-0 rounded-lg border border-border-strong/70 ' + surface
-        }
-        open={open}
-        onToggle={onOpenChange && ((event) => onOpenChange(event.currentTarget.open))}
-      >
-        <summary
-          className={
-            'min-h-8 cursor-pointer rounded px-3 py-2 text-xs text-foreground focus-visible:outline-2' +
-            (onRespond ? ' group-open/message:pe-20' : '')
-          }
-        >
-          {summary}
-        </summary>
-        {children}
-      </details>
-      {onRespond && (
-        // Keep the buttons outside the disclosure target so they never toggle the message.
-        <div
-          role="group"
-          aria-label="Message response actions"
-          className="absolute end-1.5 top-0.5 hidden gap-0.5 peer-open:flex"
-        >
-          {allowReply && (
+    <section className="min-w-0 border-t border-border pt-3 pb-5" aria-label="Conversation message">
+      <header className="flex min-w-0 items-start justify-between gap-3">
+        <div className="min-w-0 pt-1 text-xs">
+          <span className="break-words font-semibold text-foreground">
+            {addresses(message.from)}
+          </span>
+          {sent && (
+            <span className="ml-2 rounded bg-raised px-1.5 py-0.5 text-[10px] text-muted">
+              Sent
+            </span>
+          )}
+          <span className="ml-2 inline-block text-[11px] text-muted">
+            {when(message.receivedAt)}
+          </span>
+        </div>
+        {onRespond && (
+          <div role="group" aria-label="Message response actions" className="flex shrink-0 gap-0.5">
+            {allowReply && (
+              <button
+                type="button"
+                className={action}
+                aria-label="Reply"
+                title="Reply"
+                onClick={() => onRespond('reply')}
+              >
+                <Reply size={15} aria-hidden />
+              </button>
+            )}
             <button
               type="button"
               className={action}
-              aria-label="Reply"
-              title="Reply"
-              onClick={() => onRespond('reply')}
+              aria-label="Forward"
+              title="Forward"
+              onClick={() => onRespond('forward')}
             >
-              <Reply size={15} aria-hidden />
+              <MailForward size={15} aria-hidden />
             </button>
-          )}
-          <button
-            type="button"
-            className={action}
-            aria-label="Forward"
-            title="Forward"
-            onClick={() => onRespond('forward')}
-          >
-            <MailForward size={15} aria-hidden />
-          </button>
-        </div>
-      )}
-    </div>
+          </div>
+        )}
+      </header>
+      {children}
+    </section>
   )
 }
 
@@ -1514,71 +1509,74 @@ function ConversationMessage({
   item,
   accountId,
   refresh,
-  newest,
   onRespond,
 }: {
   item: NativeMessage
   accountId: string
   refresh: number
-  newest: boolean
   onRespond?: (mode: ResponseMode, body: NativeBody) => void
 }) {
-  const [open, setOpen] = useState(newest)
-  const body = useRemote<NativeBody>(
-    open ? JSON.stringify([accountId, item.id, refresh]) : '',
-    () => gmail.message(accountId, item.id),
+  const body = useRemote<NativeBody>(JSON.stringify([accountId, item.id, refresh]), () =>
+    gmail.message(accountId, item.id),
   )
   const loadedBody = body.value
   return (
-    <MessageCard
-      open={open}
-      onOpenChange={setOpen}
-      surface="bg-raised/20"
+    <ThreadMessage
+      message={item}
+      sent={item.sent}
       allowReply={!item.sent}
       onRespond={onRespond && loadedBody ? (mode) => onRespond(mode, loadedBody) : undefined}
-      summary={
-        <>
-          <span className="break-words font-medium">{addresses(item.from)}</span>
-          {item.sent && (
-            <span className="ml-2 rounded bg-raised px-1.5 py-0.5 text-[10px] text-muted">
-              Sent
-            </span>
-          )}
-          <span className="ml-2 text-[11px] text-muted">{when(item.receivedAt)}</span>
-        </>
-      }
     >
-      {open && (
-        <div className="grid gap-3 border-t border-border px-3 py-3">
-          {item.to?.length ? (
-            <p className="break-words text-xs text-muted">To: {addresses(item.to)}</p>
-          ) : null}
-          {body.value ? (
-            <>
-              <div className="whitespace-pre-wrap break-words text-sm leading-relaxed">
-                {messageText(body.value)}
-              </div>
-              {!!body.value.attachments?.length && (
-                <ul className="grid gap-1.5" aria-label="Attachments">
-                  {body.value.attachments.map((file) => (
-                    <FileDownload
-                      key={file.id}
-                      accountId={accountId}
-                      emailId={item.id}
-                      file={file}
-                    />
-                  ))}
-                </ul>
-              )}
-            </>
-          ) : (
-            <p className={muted} role={body.error ? 'status' : undefined}>
-              {body.error ? 'Could not load this message. Try Refresh.' : 'Loading message…'}
-            </p>
-          )}
-        </div>
-      )}
-    </MessageCard>
+      <div className="mt-2 grid gap-2.5">
+        {item.to?.length ? (
+          <p className="break-words text-xs text-muted">To: {addresses(item.to)}</p>
+        ) : null}
+        {loadedBody ? (
+          <>
+            <div className="whitespace-pre-wrap break-words text-sm leading-relaxed">
+              {messageText(loadedBody)}
+            </div>
+            {!!loadedBody.attachments?.length && (
+              <ul className="grid gap-1.5" aria-label="Attachments">
+                {loadedBody.attachments.map((file) => (
+                  <FileDownload key={file.id} accountId={accountId} emailId={item.id} file={file} />
+                ))}
+              </ul>
+            )}
+          </>
+        ) : (
+          <p className={muted} role={body.error ? 'status' : undefined}>
+            {body.error ? 'Could not load this message. Try Refresh.' : 'Loading message…'}
+          </p>
+        )}
+      </div>
+    </ThreadMessage>
+  )
+}
+
+function LoadThreadMessages({
+  direction,
+  count,
+  onClick,
+}: {
+  direction: 'earlier' | 'later'
+  count: number
+  onClick: () => void
+}) {
+  const Arrow = direction === 'earlier' ? ChevronUp : ChevronDown
+  const batch = Math.min(count, conversationPageSize)
+  return (
+    <div className="flex items-center justify-between gap-2 border-t border-border py-2">
+      <button
+        type="button"
+        className="inline-flex items-center gap-1.5 rounded-md px-2 py-1.5 text-xs text-muted hover:bg-hover hover:text-foreground focus-visible:outline-2"
+        onClick={onClick}
+      >
+        <Arrow size={14} aria-hidden />
+        Show {batch} {direction} {batch === 1 ? 'message' : 'messages'}
+      </button>
+      <span className="text-[11px] text-muted">{count} more</span>
+    </div>
   )
 }
 
@@ -1669,6 +1667,24 @@ function Mail({
     () => gmail.conversation(accountId, selected),
   )
   const timeline = conversationTimeline(conversation.value?.messages ?? [], message.value)
+  const threadKey = JSON.stringify([accountId, selected])
+  const [threadExpansion, setThreadExpansion] = useState({
+    threadKey: '',
+    before: 0,
+    after: 0,
+  })
+  const thread = visibleConversation(
+    timeline,
+    threadExpansion.threadKey === threadKey ? threadExpansion : undefined,
+  )
+
+  function loadThreadMessages(side: 'before' | 'after') {
+    setThreadExpansion((current) => {
+      const next = current.threadKey === threadKey ? current : { threadKey, before: 0, after: 0 }
+      return { ...next, [side]: next[side] + conversationPageSize }
+    })
+  }
+
   const identities = useRemote<NativeIdentity[]>(
     account?.isReadOnly === false && compose ? accountId : '',
     () => client.identities(accountId),
@@ -2008,6 +2024,7 @@ function Mail({
   function chooseMessage(id: string) {
     setActiveFollowUp('')
     setEditingFollowUp('')
+    setThreadExpansion({ threadKey: '', before: 0, after: 0 })
     setSelected(id)
   }
   async function chooseFollowUp(entry: FollowUp) {
@@ -2581,7 +2598,7 @@ function Mail({
                   </button>
                   {message.value ? (
                     <>
-                      <h2 className="mb-3 break-words text-2xl font-semibold tracking-tight">
+                      <h2 className="mb-4 break-words text-2xl font-semibold tracking-tight">
                         {message.value.subject || '(No subject)'}
                       </h2>
                       {conversationEnabled && !conversation.value && (
@@ -2596,39 +2613,34 @@ function Mail({
                           Showing the latest 100 messages and the selected message.
                         </p>
                       )}
-                      <div className="grid min-w-0 gap-2" aria-label="Conversation messages">
-                        {timeline.before.map((item) => (
+                      <div
+                        role="group"
+                        className="clear-both min-w-0"
+                        aria-label="Conversation messages"
+                      >
+                        {thread.hiddenBefore > 0 && (
+                          <LoadThreadMessages
+                            direction="earlier"
+                            count={thread.hiddenBefore}
+                            onClick={() => loadThreadMessages('before')}
+                          />
+                        )}
+                        {thread.before.map((item) => (
                           <ConversationMessage
                             key={item.id}
                             item={item}
                             accountId={accountId}
                             refresh={refresh}
-                            newest={false}
                             onRespond={canCompose ? respond : undefined}
                           />
                         ))}
-                        <MessageCard
+                        <ThreadMessage
                           key={selected}
-                          open={timeline.after.length === 0}
-                          surface="bg-surface"
+                          message={message.value}
+                          sent={timeline.anchorSent}
                           onRespond={provider === 'gmail' && canCompose ? respond : undefined}
-                          summary={
-                            <>
-                              <span className="break-words font-medium">
-                                {addresses(message.value.from)}
-                              </span>
-                              {timeline.anchorSent && (
-                                <span className="ml-2 rounded bg-raised px-1.5 py-0.5 text-[10px] text-muted">
-                                  Sent
-                                </span>
-                              )}
-                              <span className="ml-2 text-[11px] text-muted">
-                                {when(message.value.receivedAt)}
-                              </span>
-                            </>
-                          }
                         >
-                          <div className="border-t border-border px-3 py-3">
+                          <div className="mt-2">
                             <header className="mb-3 grid gap-1.5">
                               {!!message.value.to?.length && (
                                 <p className={muted + ' break-words'}>
@@ -2796,17 +2808,23 @@ function Mail({
                               {messageText(message.value)}
                             </div>
                           </div>
-                        </MessageCard>
-                        {timeline.after.map((item, index) => (
+                        </ThreadMessage>
+                        {thread.after.map((item) => (
                           <ConversationMessage
                             key={item.id}
                             item={item}
                             accountId={accountId}
                             refresh={refresh}
-                            newest={index === timeline.after.length - 1}
                             onRespond={canCompose ? respond : undefined}
                           />
                         ))}
+                        {thread.hiddenAfter > 0 && (
+                          <LoadThreadMessages
+                            direction="later"
+                            count={thread.hiddenAfter}
+                            onClick={() => loadThreadMessages('after')}
+                          />
+                        )}
                       </div>
                     </>
                   ) : (
