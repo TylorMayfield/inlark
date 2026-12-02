@@ -3,6 +3,7 @@ fn main() {
         tauri_build::AppManifest::new().commands(&[
             "preview_runtime_info",
             "preview_set_theme",
+            "open_mail_link",
             "jmap_connect",
             "jmap_disconnect",
             "jmap_mailboxes",

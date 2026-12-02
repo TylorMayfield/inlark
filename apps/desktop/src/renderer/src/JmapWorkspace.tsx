@@ -36,6 +36,7 @@ import { Wordmark } from '@inlark/ui/components/wordmark'
 import appIcon from '../../../resources/icon-mark.svg?no-inline'
 import { invoke } from '@tauri-apps/api/core'
 import { convert } from 'html-to-text'
+import { NativeMailBody } from './NativeMailBody'
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import {
   blankGmailDraft,
@@ -1533,9 +1534,11 @@ function ConversationMessage({
         ) : null}
         {loadedBody ? (
           <>
-            <div className="whitespace-pre-wrap break-words text-sm leading-relaxed">
-              {messageText(loadedBody)}
-            </div>
+            <NativeMailBody
+              key={item.id}
+              html={loadedBody.htmlBody}
+              text={messageText(loadedBody)}
+            />
             {!!loadedBody.attachments?.length && (
               <ul className="grid gap-1.5" aria-label="Attachments">
                 {loadedBody.attachments.map((file) => (
@@ -2804,9 +2807,11 @@ function Mail({
                                 )
                               )}
                             </header>
-                            <div className="whitespace-pre-wrap break-words text-sm leading-relaxed">
-                              {messageText(message.value)}
-                            </div>
+                            <NativeMailBody
+                              key={selected}
+                              html={message.value.htmlBody}
+                              text={messageText(message.value)}
+                            />
                           </div>
                         </ThreadMessage>
                         {thread.after.map((item) => (

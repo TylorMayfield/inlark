@@ -5,6 +5,7 @@ mod gmail_drafts;
 mod gmail_followups;
 mod gmail_schedule;
 mod jmap_commands;
+mod mail_link;
 mod profile;
 
 use inlark_tauri_preview::jmap_live;
@@ -65,11 +66,21 @@ fn allowed_navigation(url: &Url, dev_url: Option<&Url>) -> bool {
         })
 }
 
+#[tauri::command]
+async fn open_mail_link(url: String) -> Result<(), &'static str> {
+    let url = mail_link::validated_web_url(&url).ok_or("This is not a valid web link.")?;
+    tauri::async_runtime::spawn_blocking(move || open::that_detached(url.as_str()))
+        .await
+        .map_err(|_| "Could not start your browser.")?
+        .map_err(|_| "Could not open this link in your browser.")
+}
+
 fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             preview_runtime_info,
             preview_set_theme,
+            open_mail_link,
             jmap_commands::jmap_connect,
             jmap_commands::jmap_disconnect,
             jmap_commands::jmap_mailboxes,

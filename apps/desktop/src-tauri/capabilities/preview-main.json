@@ -6,6 +6,7 @@
   "permissions": [
     "allow-preview-runtime-info",
     "allow-preview-set-theme",
+    "allow-open-mail-link",
     "allow-jmap-connect",
     "allow-jmap-disconnect",
     "allow-jmap-mailboxes",
