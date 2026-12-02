@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
-import { ArrowUpRight, RefreshCw, Settings, X } from '@inlark/ui/icons'
+import { ArrowUpRight, RefreshCw, Settings, ShieldCheck, Terminal, X } from '@inlark/ui/icons'
+import './codex-settings.css'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 
 type Status = {
@@ -103,7 +104,7 @@ export function CodexControls({ children }: { children: ReactNode }) {
     setSettingsNotice('')
     try {
       setStatus(await invoke<Status>('codex_update'))
-      setSettingsNotice('The updater finished. The installed version is shown below.')
+      setSettingsNotice('Update finished. The version above reflects the installed CLI.')
     } catch (error) {
       setStatus(undefined)
       setSettingsError(errorText(error))
@@ -254,112 +255,157 @@ export function CodexControls({ children }: { children: ReactNode }) {
       <dialog
         ref={dialog}
         aria-labelledby="codex-settings-title"
-        className="m-auto w-120 max-w-[calc(100%-2rem)] rounded-xl border border-border-strong bg-surface p-5 text-foreground shadow-2xl backdrop:bg-black/35"
+        className="codex-settings m-auto rounded-2xl border border-border-strong bg-surface text-foreground"
       >
-        <header className="flex items-start justify-between gap-3 border-b border-border-strong pb-3">
-          <div>
-            <h2 id="codex-settings-title" className="text-lg font-semibold">
+        <div className="codex-settings-grid">
+          <aside aria-label="Settings section" className="codex-settings-rail">
+            <h2 id="codex-settings-title" className="px-2 text-sm font-semibold text-strong">
               Settings
             </h2>
-            <p className={subtle}>Codex integration</p>
-          </div>
-          <button
-            type="button"
-            className={grip}
-            aria-label="Close Settings"
-            onClick={() => dialog.current?.close()}
-          >
-            <X size={17} aria-hidden />
-          </button>
-        </header>
-        <div className="space-y-3 pt-4">
-          <label className="flex items-center justify-between gap-4">
-            <span>
-              <span className="block text-sm font-semibold">Enable Codex</span>
-              <span className={subtle}>Show the command bar in the bottom-right corner.</span>
-            </span>
-            <input
-              type="checkbox"
-              checked={enabled ?? false}
-              disabled={blocked || enabled === undefined}
-              onChange={(e) => void preference(e.currentTarget.checked)}
-            />
-          </label>
-          <dl className="grid grid-cols-[1fr_auto] gap-x-3 gap-y-2 rounded-lg border border-border-strong p-3 text-xs">
-            <dt className="text-muted">Integration</dt>
-            <dd>{readiness}</dd>
-            <dt className="text-muted">Installed CLI</dt>
-            <dd>
-              {checking ? 'Checking…' : status ? (status.version ?? 'Not found') : 'Not checked'}
-            </dd>
-            <dt className="text-muted">Sign-in</dt>
-            <dd>{checking ? 'Checking…' : auth}</dd>
-          </dl>
-          {status && (!status.installed || status.auth === 'signedOut' || !status.update) && (
-            <p className={subtle}>
-              {!status.installed
-                ? 'Install the Codex CLI, then check status again.'
-                : status.auth === 'signedOut'
-                  ? 'Run codex login in your terminal, then check status again.'
-                  : 'In-app updating is unavailable for this install. Use the installer you originally used.'}
-            </p>
-          )}
-          {settingsError && (
-            <p role="alert" className={subtle}>
-              {settingsError}
-            </p>
-          )}
-          {settingsNotice && (
-            <p role="status" className={subtle}>
-              {settingsNotice}
-            </p>
-          )}
-          <div className="flex flex-wrap gap-2">
+            <div className="codex-settings-section" aria-current="page">
+              <Terminal size={16} strokeWidth={1.7} aria-hidden />
+              Codex
+            </div>
+          </aside>
+          <div className="codex-settings-content">
             <button
               type="button"
-              className={button + ' inline-flex items-center gap-1.5'}
-              disabled={blocked}
-              onClick={() => void check()}
+              className={grip + ' codex-settings-close'}
+              aria-label="Close Settings"
+              onClick={() => dialog.current?.close()}
             >
-              <RefreshCw size={13} aria-hidden /> Check status
+              <X size={17} aria-hidden />
             </button>
-            {status?.update && !confirm && (
-              <button
-                type="button"
-                className={button}
-                disabled={blocked}
-                onClick={() => setConfirm(true)}
-              >
-                Update Codex
-              </button>
-            )}
-          </div>
-          {confirm && (
-            <div className="space-y-2 rounded-lg border border-border-strong p-2">
-              <p className={subtle}>
-                Run the Codex CLI’s built-in updater? This may download and replace the installed
-                version.
-              </p>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  className={button}
-                  disabled={blocked}
-                  onClick={() => void update()}
-                >
-                  Confirm update
-                </button>
-                <button
-                  type="button"
-                  className={button}
-                  disabled={blocked}
-                  onClick={() => setConfirm(false)}
-                >
-                  Cancel
-                </button>
+            <header className="codex-settings-heading">
+              <div className="codex-settings-mark" aria-hidden>
+                <Terminal size={24} strokeWidth={1.65} />
               </div>
+              <div className="min-w-0 flex-1">
+                <h3 className="text-2xl leading-tight font-semibold tracking-tight text-strong">
+                  Codex
+                </h3>
+                <p className="mt-1 text-sm text-muted">Use your local Codex CLI in inlark.</p>
+              </div>
+              <span className="codex-health" data-active={readiness === 'Active'}>
+                <span aria-hidden />
+                {readiness}
+              </span>
+            </header>
+            <div className="codex-preference">
+              <div>
+                <label
+                  htmlFor="codex-enable-switch"
+                  className="block text-sm font-medium text-strong"
+                >
+                  Enable Codex
+                </label>
+                <p id="codex-enable-help" className="mt-1 text-xs leading-relaxed text-muted">
+                  Show Ask Codex in the bottom-right corner.
+                </p>
+              </div>
+              <button
+                id="codex-enable-switch"
+                className="codex-switch"
+                type="button"
+                role="switch"
+                aria-checked={enabled ?? false}
+                aria-describedby="codex-enable-help"
+                disabled={blocked || enabled === undefined}
+                onClick={() => void preference(!enabled)}
+              >
+                <span aria-hidden />
+                <span className="sr-only">Enable Codex</span>
+              </button>
             </div>
-          )}
+
+            <section aria-labelledby="codex-installation-title" className="mt-6">
+              <h4 id="codex-installation-title" className="mb-2 text-xs font-semibold text-muted">
+                Local installation
+              </h4>
+              <div className="codex-installation">
+                <dl className="m-0 text-sm">
+                  <div className="codex-install-row">
+                    <dt>CLI version</dt>
+                    <dd className="font-mono text-xs text-strong">
+                      {checking
+                        ? 'Checking…'
+                        : (status?.version ?? (status ? 'Not found' : 'Not checked'))}
+                    </dd>
+                  </div>
+                  <div className="codex-install-row">
+                    <dt>Account</dt>
+                    <dd className="text-strong">{checking ? 'Checking…' : auth}</dd>
+                  </div>
+                </dl>
+                <div className="codex-install-actions">
+                  <button
+                    type="button"
+                    className={button + ' inline-flex items-center gap-1.5'}
+                    disabled={blocked}
+                    onClick={() => void check()}
+                  >
+                    <RefreshCw size={13} aria-hidden /> Check status
+                  </button>
+                  {status?.update && !confirm && (
+                    <button
+                      type="button"
+                      className={button}
+                      disabled={blocked}
+                      onClick={() => setConfirm(true)}
+                    >
+                      Update Codex
+                    </button>
+                  )}
+                </div>
+                {confirm && (
+                  <div className="codex-install-confirm">
+                    <p className={subtle}>
+                      This may download and replace your installed Codex CLI.
+                    </p>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        className={button}
+                        disabled={blocked}
+                        onClick={() => void update()}
+                      >
+                        Confirm update
+                      </button>
+                      <button
+                        type="button"
+                        className={button}
+                        disabled={blocked}
+                        onClick={() => setConfirm(false)}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+              {status && (!status.installed || status.auth === 'signedOut' || !status.update) && (
+                <p className="mt-2 text-xs leading-relaxed text-muted">
+                  {!status.installed
+                    ? 'Install the Codex CLI, then check status again.'
+                    : status.auth === 'signedOut'
+                      ? 'Run codex login in your terminal, then check status again.'
+                      : 'Use your original installer to update this copy of Codex.'}
+                </p>
+              )}
+              {(settingsError || settingsNotice) && (
+                <p
+                  className="mt-2 text-xs leading-relaxed text-muted"
+                  role={settingsError ? 'alert' : 'status'}
+                >
+                  {settingsError || settingsNotice}
+                </p>
+              )}
+            </section>
+            <p className="codex-privacy">
+              <ShieldCheck size={15} strokeWidth={1.7} aria-hidden />
+              <span>Only your prompt is sent. inlark doesn’t attach email or project data.</span>
+            </p>
+          </div>
         </div>
       </dialog>
     </>
