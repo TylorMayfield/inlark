@@ -8,7 +8,7 @@ import {
 
 export type ResponseMode = 'reply' | 'forward'
 export type ComposeSeed = {
-  mode: ResponseMode
+  mode: ResponseMode | 'new'
   draft: GmailDraft
   original?: { emailId: string; attachments: NativeAttachment[] }
 }

@@ -1,5 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod contacts;
+mod contacts_commands;
+
 mod gmail_cleanup_commands;
 mod gmail_commands;
 mod gmail_drafts;
@@ -82,6 +85,9 @@ fn main() {
             preview_runtime_info,
             preview_set_theme,
             open_mail_link,
+            contacts_commands::contacts_list,
+            contacts_commands::contacts_save,
+            contacts_commands::contacts_export,
             gmail_cleanup_commands::gmail_cleanup_list,
             gmail_cleanup_commands::gmail_cleanup_add,
             gmail_cleanup_commands::gmail_cleanup_remove,
@@ -129,6 +135,7 @@ fn main() {
             app.manage(gmail_schedule::Store::new(profile.clone()));
             app.manage(gmail_followups::Store::new(profile.clone()));
             app.manage(gmail_cleanup_commands::Store::new(profile.clone()));
+            app.manage(contacts::Store::new(profile.clone()));
             app.manage(PreviewProfile::new(profile));
             let config = app.config();
             let dev_url = if tauri::is_dev() {

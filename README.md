@@ -39,6 +39,11 @@ directly.
   supports it, without opening a web page.
 - Schedule Gmail messages on macOS or Linux. The queue stays on this device;
   overdue messages send after you reopen the app and reconnect Gmail.
+- Manage Contacts before or after signing into mail. The local address book
+  supports labeled emails, phones, addresses and websites, birthdays, notes and
+  tags. Preview vCard and Google-style CSV imports before adding contacts;
+  matching email addresses and identical cards are skipped, not overwritten. Export
+  the book to Downloads as vCard or CSV. There is no cloud sync.
 - Connect to a generic JMAP server using its exact HTTPS session URL.
 
 This is a work-in-progress fork, not a feature-equivalent release. No signed

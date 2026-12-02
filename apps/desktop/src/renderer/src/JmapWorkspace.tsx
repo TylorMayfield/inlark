@@ -37,6 +37,7 @@ import appIcon from '../../../resources/icon-mark.svg?no-inline'
 import { invoke } from '@tauri-apps/api/core'
 import { convert } from 'html-to-text'
 import { NativeMailBody } from './NativeMailBody'
+import { ContactsDirectory } from './ContactsDirectory'
 import { buildGmailSearch, emptyGmailFilters, gmailSearchFolder } from './gmail-search'
 import { SenderCleanupPanel, useSenderCleanup } from './SenderCleanup'
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
@@ -391,10 +392,12 @@ function Connect({
   back,
   provider,
   setProvider,
+  contacts,
 }: {
   client: NativeJmap
   complete: (session: NativeSession) => void
   back: () => void
+  contacts?: () => void
   provider: Provider
   setProvider?: (value: Provider) => void
 }) {
@@ -565,6 +568,11 @@ function Connect({
             <button className={button} disabled={pending} type="button" onClick={back}>
               Back to sample inbox
             </button>
+            {contacts && (
+              <button className={button} disabled={pending} type="button" onClick={contacts}>
+                Contacts
+              </button>
+            )}
           </div>
         </form>
         <p className={muted}>
@@ -971,7 +979,11 @@ function Composer({
       <header className="flex items-center justify-between gap-3">
         <div>
           <h2 className="font-semibold">
-            {seed && !loadedDraft ? (seed.mode === 'reply' ? 'Reply' : 'Forward') : 'New message'}
+            {seed && !loadedDraft && seed.mode !== 'new'
+              ? seed.mode === 'reply'
+                ? 'Reply'
+                : 'Forward'
+              : 'New message'}
           </h2>
           <p className={muted} aria-live="polite">
             {!local
@@ -1643,6 +1655,7 @@ function Mail({
   const [showOutbox, setShowOutbox] = useState(false)
   const [showFollowUps, setShowFollowUps] = useState(false)
   const [showCleanup, setShowCleanup] = useState(false)
+  const [showContacts, setShowContacts] = useState(false)
   const [editingFollowUp, setEditingFollowUp] = useState('')
   const [activeFollowUp, setActiveFollowUp] = useState('')
   const [followUps, setFollowUps] = useState<FollowUp[]>([])
@@ -1819,7 +1832,8 @@ function Mail({
         folderId &&
         !showOutbox &&
         !showFollowUps &&
-        !showCleanup
+        !showCleanup &&
+        !showContacts
       ) {
         event.preventDefault()
         setSearchOpen(true)
@@ -1832,16 +1846,17 @@ function Mail({
         setShowOutbox(false)
         setShowFollowUps(false)
         setShowCleanup(false)
+        setShowContacts(false)
         setComposeEpoch((epoch) => epoch + 1)
         setCompose(true)
       }
     }
     window.addEventListener('keydown', shortcuts)
     return () => window.removeEventListener('keydown', shortcuts)
-  }, [canCompose, folderId, showOutbox, showFollowUps, showCleanup])
+  }, [canCompose, folderId, showOutbox, showFollowUps, showCleanup, showContacts])
 
   useEffect(() => {
-    if (compose || showOutbox || showFollowUps || showCleanup) return
+    if (compose || showOutbox || showFollowUps || showCleanup || showContacts) return
     function navigate(event: KeyboardEvent) {
       if (
         event.defaultPrevented ||
@@ -1874,7 +1889,7 @@ function Mail({
     }
     window.addEventListener('keydown', navigate)
     return () => window.removeEventListener('keydown', navigate)
-  }, [compose, showOutbox, showFollowUps, showCleanup])
+  }, [compose, showOutbox, showFollowUps, showCleanup, showContacts])
 
   function updateSchedule(next: ScheduledEntry[]) {
     const previous = scheduled.current
@@ -2095,6 +2110,7 @@ function Mail({
       setSelected(id)
       setShowFollowUps(false)
       setShowCleanup(false)
+      setShowContacts(false)
       setShowOutbox(false)
     } catch {
       setNotice(
@@ -2150,6 +2166,7 @@ function Mail({
     setShowOutbox(false)
     setShowFollowUps(false)
     setShowCleanup(false)
+    setShowContacts(false)
     setSearchOpen(false)
     clearSearch()
   }
@@ -2247,6 +2264,7 @@ function Mail({
                 setShowOutbox(false)
                 setShowFollowUps(false)
                 setShowCleanup(false)
+                setShowContacts(false)
                 setComposeEpoch((epoch) => epoch + 1)
                 setCompose(true)
               }}
@@ -2266,7 +2284,11 @@ function Mail({
                   {items.map((item) => {
                     const Icon = roleIcons.get(item.role ?? '') ?? Folder
                     const active =
-                      !showOutbox && !showFollowUps && !showCleanup && item.id === folderId
+                      !showOutbox &&
+                      !showFollowUps &&
+                      !showCleanup &&
+                      !showContacts &&
+                      item.id === folderId
                     return (
                       <button
                         key={item.id}
@@ -2305,6 +2327,7 @@ function Mail({
                   closeMessage()
                   setShowFollowUps(false)
                   setShowCleanup(false)
+                  setShowContacts(false)
                   setShowOutbox(true)
                 }}
               >
@@ -2327,6 +2350,7 @@ function Mail({
                   setShowOutbox(false)
                   setShowFollowUps(true)
                   setShowCleanup(false)
+                  setShowContacts(false)
                 }}
               >
                 <Calendar size={16} className="shrink-0" aria-hidden /> Follow-ups
@@ -2347,12 +2371,28 @@ function Mail({
                   closeMessage()
                   setShowOutbox(false)
                   setShowFollowUps(false)
+                  setShowContacts(false)
                   setShowCleanup(true)
                 }}
               >
                 <Trash2 size={16} className="shrink-0" aria-hidden /> Sender cleanup
               </button>
             )}
+            <button
+              type="button"
+              aria-current={showContacts ? 'page' : undefined}
+              disabled={compose || disconnecting}
+              className={`flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-hover focus-visible:outline-2 disabled:opacity-40 ${showContacts ? 'bg-selected font-semibold text-strong' : 'text-foreground'}`}
+              onClick={() => {
+                closeMessage()
+                setShowOutbox(false)
+                setShowFollowUps(false)
+                setShowCleanup(false)
+                setShowContacts(true)
+              }}
+            >
+              <UserRound size={16} className="shrink-0" aria-hidden /> Contacts
+            </button>
             {!folders.length && (
               <p className={muted}>
                 {folderResult.error
@@ -2412,7 +2452,22 @@ function Mail({
         <div
           className={`grid min-h-0 min-w-0 overflow-hidden rounded-lg border border-border-strong bg-background ${readerOpen ? 'grid-cols-[minmax(245px,0.88fr)_minmax(0,1fr)]' : 'grid-cols-1'}`}
         >
-          {showCleanup ? (
+          {showContacts ? (
+            <ContactsDirectory
+              close={() => setShowContacts(false)}
+              compose={
+                canCompose
+                  ? (recipient) => {
+                      setNotice('')
+                      setComposeSeed({ mode: 'new', draft: { ...blankGmailDraft(), recipient } })
+                      setComposeEpoch((epoch) => epoch + 1)
+                      setShowContacts(false)
+                      setCompose(true)
+                    }
+                  : undefined
+              }
+            />
+          ) : showCleanup ? (
             <SenderCleanupPanel cleanup={cleanup} close={() => setShowCleanup(false)} />
           ) : showFollowUps ? (
             <FollowUpList
@@ -3039,10 +3094,15 @@ function Mail({
 
 export function JmapWorkspace({ back, client }: { back: () => void; client?: NativeJmap }) {
   const [session, setSession] = useState<NativeSession | null>(null)
+  const [offlineContacts, setOfflineContacts] = useState(false)
   const [provider, setProvider] = useState<Provider>(client ? 'jmap' : 'gmail')
   const active = client ?? (provider === 'gmail' ? gmail : jmap)
   return session ? (
     <Mail client={active} session={session} provider={provider} leave={() => setSession(null)} />
+  ) : offlineContacts && !client ? (
+    <main className="grid h-full min-h-0 bg-background pt-[var(--titlebar-height)]">
+      <ContactsDirectory close={() => setOfflineContacts(false)} />
+    </main>
   ) : (
     <Connect
       client={active}
@@ -3050,6 +3110,7 @@ export function JmapWorkspace({ back, client }: { back: () => void; client?: Nat
       setProvider={client ? undefined : setProvider}
       complete={setSession}
       back={back}
+      contacts={client ? undefined : () => setOfflineContacts(true)}
     />
   )
 }
