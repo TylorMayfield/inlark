@@ -62,6 +62,14 @@ pub struct Address {
     email: String,
     name: Option<String>,
 }
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum SmartCategory {
+    People,
+    Notifications,
+    Newsletters,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Email {
@@ -75,6 +83,8 @@ pub struct Email {
     has_attachment: bool,
     keywords: Value,
     mailbox_ids: Value,
+    smart_category: SmartCategory,
+    is_important: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     text_body: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -419,6 +429,97 @@ fn flags(fetch: &imap::types::Fetch) -> Value {
     }
     Value::Object(keys)
 }
+/// Use only bounded headers already fetched for the inbox. This is a local heuristic,
+/// not Gmail's Primary/Updates/Promotions categorization and not proof of sender identity.
+fn smart_category(
+    headers: Option<&[mailparse::MailHeader<'_>]>,
+    from: &[Address],
+) -> SmartCategory {
+    let header = |key| headers.and_then(|headers| headers.get_first_value(key));
+    let has = |key| header(key).is_some_and(|value| !value.trim().is_empty());
+    let token = |key| {
+        header(key).map(|value| {
+            value
+                .split(';')
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .to_ascii_lowercase()
+        })
+    };
+    let precedence = token("Precedence");
+    // A list identifier or explicit bulk/list precedence provides stronger evidence
+    // than a no-reply sender, which newsletters and transactional messages share.
+    if has("List-ID") || matches!(precedence.as_deref(), Some("bulk" | "list")) {
+        return SmartCategory::Newsletters;
+    }
+    let machine_sender = from.iter().any(|sender| {
+        let local = sender
+            .email
+            .split_once('@')
+            .map(|(local, _)| local)
+            .unwrap_or_default();
+        let normalized: String = local
+            .split('+')
+            .next()
+            .unwrap_or_default()
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric())
+            .map(|c| c.to_ascii_lowercase())
+            .collect();
+        matches!(
+            normalized.as_str(),
+            "noreply"
+                | "donotreply"
+                | "mailerdaemon"
+                | "notifications"
+                | "notification"
+                | "postmaster"
+                | "bounce"
+                | "bounces"
+        )
+    });
+    if machine_sender
+        || token("Auto-Submitted").is_some_and(|value| !value.is_empty() && value != "no")
+    {
+        return SmartCategory::Notifications;
+    }
+    if has("List-Unsubscribe") || has("List-Unsubscribe-Post") {
+        return SmartCategory::Newsletters;
+    }
+    SmartCategory::People
+}
+
+fn explicit_important(fetch: &imap::types::Fetch) -> bool {
+    fetch.flags().iter().any(|flag| match flag {
+        imap::types::Flag::Custom(value) => {
+            value.eq_ignore_ascii_case("\\Important") || value.eq_ignore_ascii_case("$Important")
+        }
+        _ => false,
+    })
+}
+
+/// Gmail's Important label is not a standard IMAP flag. Query it for just the
+/// currently fetched UIDs, without loading bodies or mutating any labels.
+fn gmail_important<T: std::io::Read + std::io::Write>(
+    imap: &mut imap::Session<T>,
+    uids: impl IntoIterator<Item = u32>,
+) -> std::collections::HashSet<u32> {
+    let sequence_set = uids
+        .into_iter()
+        .take(100)
+        .map(|uid| uid.to_string())
+        .collect::<Vec<_>>()
+        .join(",");
+    if sequence_set.is_empty() {
+        return std::collections::HashSet::new();
+    }
+    // A failure here must not discard otherwise valid inbox rows. Retain any
+    // importance flags the provider supplied with those rows.
+    imap.uid_search(format!("UID {sequence_set} X-GM-RAW \"is:important\""))
+        .unwrap_or_default()
+}
+
 fn summary(fetch: &imap::types::Fetch, folder: &str, validity: u32) -> Result<Email> {
     let uid = fetch.uid.ok_or("Gmail omitted a message identifier.")?;
     let id = email_id(folder, validity, uid);
@@ -426,6 +527,8 @@ fn summary(fetch: &imap::types::Fetch, folder: &str, validity: u32) -> Result<Em
         .header()
         .and_then(|h| mailparse::parse_headers(h).ok().map(|(headers, _)| headers));
     let get = |key| headers.as_ref().and_then(|h| h.get_first_value(key));
+    let from = parsed_addresses(get("From"));
+    let smart_category = smart_category(headers.as_deref(), &from);
     Ok(Email {
         id: id.clone(),
         thread_id: id,
@@ -434,13 +537,15 @@ fn summary(fetch: &imap::types::Fetch, folder: &str, validity: u32) -> Result<Em
             .chars()
             .take(1024)
             .collect(),
-        from: parsed_addresses(get("From")),
+        from,
         to: parsed_addresses(get("To")),
         received_at: fetch.internal_date().map(|d| d.to_rfc3339()),
         preview: String::new(),
         has_attachment: false,
         keywords: flags(fetch),
         mailbox_ids: json!({(folder):true}),
+        smart_category,
+        is_important: explicit_important(fetch),
         text_body: None,
         html_body: None,
     })
@@ -502,9 +607,14 @@ fn read_page<T: std::io::Read + std::io::Write>(
             .filter(|f| f.uid.is_some() && (start..=end).contains(&f.message))
             .collect();
         rows.sort_unstable_by_key(|f| std::cmp::Reverse(f.message));
+        let important = gmail_important(imap, rows.iter().filter_map(|f| f.uid));
         let emails = rows
             .into_iter()
-            .map(|f| summary(f, folder, validity))
+            .map(|f| {
+                let mut email = summary(f, folder, validity)?;
+                email.is_important |= f.uid.is_some_and(|uid| important.contains(&uid));
+                Ok(email)
+            })
             .collect::<Result<_>>()?;
         return Ok(Page {
             position,
@@ -548,7 +658,19 @@ fn read_page<T: std::io::Read + std::io::Write>(
             by_id.insert(uid, m);
         }
     }
-    let emails = page.iter().filter_map(|uid| by_id.remove(uid)).collect();
+    let important = gmail_important(
+        imap,
+        page.iter().copied().filter(|uid| by_id.contains_key(uid)),
+    );
+    let emails = page
+        .iter()
+        .filter_map(|uid| {
+            by_id.remove(uid).map(|mut email| {
+                email.is_important |= important.contains(uid);
+                email
+            })
+        })
+        .collect();
     Ok(Page {
         position,
         total: Some(total),
@@ -627,6 +749,7 @@ fn read_email<T: std::io::Read + std::io::Write>(
             m.html_body = body_part(&mail, "text/html").map(|s| s.chars().take(128_000).collect());
         }
     }
+    m.is_important |= gmail_important(imap, [uid]).contains(&uid);
     Ok(m)
 }
 
@@ -789,7 +912,7 @@ mod tests {
 
     #[test]
     fn imap_wire_lists_folders_and_reads_bounded_headers_and_html_only() {
-        let header = "Subject: Fixture subject\r\nFrom: Sender <sender@example.test>\r\nTo: tester@example.test\r\n\r\n";
+        let header = "Subject: Fixture subject\r\nFrom: Sender <sender@example.test>\r\nTo: tester@example.test\r\nList-ID: Fixture list <fixture.example.test>\r\n\r\n";
         let body = "Subject: Fixture subject\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>Fixture only</p>";
         let header_response = format!("* 2 FETCH (UID 501 FLAGS (\\Seen) INTERNALDATE \"01-Dec-2026 09:31:00 +0000\" BODY[HEADER]<0> {{{}}}\r\n{} RFC822.SIZE {})\r\n",
             header.len(), header, body.len());
@@ -800,8 +923,10 @@ mod tests {
              * LIST (\\HasNoChildren \\Sent) \"/\" \"[Gmail]/Sent Mail\"\r\na2 OK LIST\r\n\
              * STATUS INBOX (MESSAGES 2 UNSEEN 1)\r\na3 OK STATUS\r\n\
              {examine}a4 OK [READ-ONLY] EXAMINE\r\n{header_response}a5 OK FETCH\r\n\
-             {examine}a6 OK [READ-ONLY] EXAMINE\r\n{header_response}a7 OK FETCH\r\n\
-             * 2 FETCH (UID 501 BODY[]<0> {{{}}}\r\n{})\r\na8 OK FETCH\r\n",
+             * SEARCH 501\r\na6 OK IMPORTANT\r\n\
+             {examine}a7 OK [READ-ONLY] EXAMINE\r\n{header_response}a8 OK FETCH\r\n\
+             * 2 FETCH (UID 501 BODY[]<0> {{{}}}\r\n{})\r\na9 OK FETCH\r\n\
+             * SEARCH 501\r\na10 OK IMPORTANT\r\n",
             body.len(),
             body,
         );
@@ -826,15 +951,51 @@ mod tests {
         assert_eq!(row.from[0].email, "sender@example.test");
         assert!(row.received_at.is_some());
         assert_eq!(row.keywords["$seen"], true);
+        assert_eq!(row.smart_category, SmartCategory::Newsletters);
+        assert!(row.is_important);
         let detail = read_email(&mut imap, &row.id).unwrap();
+        assert_eq!(detail.smart_category, SmartCategory::Newsletters);
+        assert!(detail.is_important);
         assert_eq!(detail.html_body.as_deref(), Some("<p>Fixture only</p>"));
         assert!(detail.text_body.is_none());
         let commands = String::from_utf8(requests.lock().unwrap().clone()).unwrap();
         assert!(commands.contains("FETCH 2:2"));
         assert!(commands.contains("BODY.PEEK[HEADER]<0.32768>"));
         assert!(commands.contains("UID FETCH 501 (UID BODY.PEEK[]<0.1048577>)"));
+        assert_eq!(
+            commands
+                .matches("UID SEARCH UID 501 X-GM-RAW \"is:important\"")
+                .count(),
+            2
+        );
         assert!(!commands.contains("UID SEARCH ALL"));
         assert!(!commands.contains(" STORE "));
+    }
+
+    #[test]
+    fn smart_categories_use_signal_strength_not_message_content() {
+        let classify = |raw: &[u8]| {
+            let (headers, _) = mailparse::parse_headers(raw).unwrap();
+            smart_category(
+                Some(&headers),
+                &parsed_addresses(headers.get_first_value("From")),
+            )
+        };
+        assert_eq!(classify(b"From: Kris <kris@example.test>\r\nSubject: Your newsletter invoice\r\nAuto-Submitted: NO; owner=me\r\n\r\n"), SmartCategory::People);
+        assert_eq!(classify(b"From: Account <no_reply+receipt@example.test>\r\nList-Unsubscribe: <mailto:stop@example.test>\r\n\r\n"), SmartCategory::Notifications);
+        assert_eq!(
+            classify(
+                b"From: Real Name <named@example.test>\r\nAuto-Submitted: auto-generated\r\n\r\n"
+            ),
+            SmartCategory::Notifications
+        );
+        assert_eq!(classify(b"From: List <notifications@example.test>\r\nList-ID: <releases.example.test>\r\n\r\n"), SmartCategory::Newsletters);
+        assert_eq!(classify(b"From: Sender <sales@example.test>\r\nList-Unsubscribe: <mailto:stop@example.test>\r\n\r\n"), SmartCategory::Newsletters);
+        assert_eq!(
+            classify(b"From: Sender <one@example.test>\r\nPrecedence: bulk\r\n\r\n"),
+            SmartCategory::Newsletters
+        );
+        assert_eq!(smart_category(None, &[]), SmartCategory::People);
     }
 
     #[test]

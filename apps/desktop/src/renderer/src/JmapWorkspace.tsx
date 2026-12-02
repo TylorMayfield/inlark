@@ -1,18 +1,24 @@
 import {
   Archive,
+  BadgeCheck,
+  Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   FileText,
   Folder,
   Inbox,
   Key,
+  List,
   Mail as MailGlyph,
   MailMinus,
   Paperclip,
   RefreshCw,
+  Rows3,
   Search,
   Send,
   ShieldX,
+  SlidersHorizontal,
   SquarePen,
   Star,
   Trash2,
@@ -20,6 +26,7 @@ import {
   X,
   type IconComponent,
 } from '@inlark/ui/icons'
+import { Wordmark } from '@inlark/ui/components/wordmark'
 import appIcon from '../../../resources/icon-mark.svg?no-inline'
 import { invoke } from '@tauri-apps/api/core'
 import { convert } from 'html-to-text'
@@ -43,15 +50,50 @@ import {
   type NativeSession,
 } from './jmap-native'
 
+import {
+  smartCategories,
+  smartGroups,
+  smartSender,
+  type SenderRule,
+  type SmartGroup,
+  type SmartMode,
+} from './smart-inbox'
+
 const jmap = nativeJmap(invoke)
 const gmail = nativeGmail(invoke)
 type Provider = 'gmail' | 'jmap'
 const pageSize = 30
+const smartSections: Record<SmartGroup, [string, IconComponent]> = {
+  priority: ['Priority', BadgeCheck],
+  starred: ['Starred', Star],
+  people: ['People', UserRound],
+  notifications: ['Notifications', MailGlyph],
+  newsletters: ['Newsletters', FileText],
+  seen: ['Seen', Check],
+}
+const inboxModes: [SmartMode, string, IconComponent][] = [
+  ['classic', 'Classic', List],
+  ['focused', 'Focused', SlidersHorizontal],
+  ['unread', 'Unread', Rows3],
+]
+const focusGroups = new Set<SmartGroup>(['priority', 'people'])
+const unreadGroups = new Set<SmartGroup>([
+  'priority',
+  'starred',
+  'people',
+  'notifications',
+  'newsletters',
+])
+const avatarColors = [
+  'bg-violet-500/15 text-violet-600 dark:text-violet-300',
+  'bg-blue-500/15 text-blue-600 dark:text-blue-300',
+  'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
+  'bg-orange-500/15 text-orange-700 dark:text-orange-300',
+]
+
 const button =
   'rounded-md border border-border-strong bg-surface px-3 py-1.5 text-sm font-medium hover:bg-hover disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-2'
 const primary = button + ' border-primary/45 text-primary'
-const composeButton =
-  'inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-primary-solid px-3 text-sm font-semibold text-white hover:brightness-110 disabled:opacity-40 focus-visible:outline-2'
 const input =
   'w-full rounded-md border border-border-strong bg-surface px-3 py-2 text-sm text-foreground focus-visible:outline-2'
 const label = 'grid gap-1.5 text-sm font-medium'
@@ -142,64 +184,112 @@ function MessageRow({
   choose: () => void
 }) {
   const unread = item.keywords !== undefined && !item.keywords.$seen
-  const flagged = item.keywords?.$flagged === true
   const address = item.from?.[0]
   const sender = address?.name || address?.email || 'Unknown sender'
+  let hue = 0
+  for (const char of sender) hue = (hue + char.charCodeAt(0)) % avatarColors.length
+
   return (
-    <li className="px-2 py-px">
+    <li className="border-b border-border/70 last:border-b-0">
       <button
         type="button"
         onClick={choose}
         aria-pressed={picked}
+        title={item.subject || '(No subject)'}
         className={
-          'group grid w-full grid-cols-[2.1rem_minmax(0,1fr)_auto] gap-2.5 rounded-lg p-2.5 text-left hover:bg-hover focus-visible:outline-2 ' +
+          'grid min-h-10 w-full grid-cols-[8px_24px_minmax(3.5rem,0.8fr)_minmax(0,3.5fr)_auto] items-center gap-2 px-3 py-1 text-left text-[12px] hover:bg-hover focus-visible:outline-2 md:px-4 ' +
           (picked ? 'bg-selected ring-1 ring-inset ring-primary/25' : '')
         }
       >
+        <span className="grid place-items-center">
+          {unread && (
+            <span className="size-1.5 rounded-full bg-primary" role="img" aria-label="Unread" />
+          )}
+        </span>
         <span
           aria-hidden
           className={
-            'mt-0.5 grid size-8 place-items-center rounded-full text-[10px] font-semibold ' +
-            (unread
-              ? 'bg-primary-tint text-primary ring-1 ring-primary/20'
-              : 'bg-raised text-muted')
+            'grid size-6 place-items-center rounded-md text-[9px] font-semibold ' +
+            avatarColors[hue]
           }
         >
           {initials(address)}
         </span>
-        <span className="min-w-0">
+        <span className={`truncate ${unread ? 'font-semibold text-strong' : 'text-foreground'}`}>
+          {sender}
+        </span>
+        <span className="flex min-w-0 items-baseline gap-2 overflow-hidden">
           <span
-            className={
-              'block truncate text-[13px] ' +
-              (unread ? 'font-semibold text-strong' : 'font-medium text-foreground')
-            }
-          >
-            {sender}
-          </span>
-          <span
-            className={
-              'mt-0.5 block truncate text-[13px] ' +
-              (unread ? 'font-semibold text-strong' : 'text-foreground')
-            }
+            className={`min-w-0 shrink-[0.35] truncate ${unread ? 'font-semibold text-strong' : 'text-foreground'}`}
           >
             {item.subject || '(No subject)'}
           </span>
-          {item.preview && (
-            <span className="mt-0.5 block truncate text-xs text-muted">{item.preview}</span>
-          )}
+          {item.preview && <span className="min-w-0 truncate text-muted">{item.preview}</span>}
         </span>
-        <span className="mt-0.5 flex flex-col items-end gap-2 text-[11px] text-muted">
-          {dateChip(item.receivedAt)}
-          <span className="flex items-center gap-1.5">
-            {flagged && <Star size={12} className="text-star" aria-label="Starred" />}
-            {item.hasAttachment && <Paperclip size={12} aria-label="Has attachments" />}
-            {unread && (
-              <span className="size-1.5 rounded-full bg-primary" role="img" aria-label="Unread" />
-            )}
-          </span>
+        <span className="flex shrink-0 items-center justify-end gap-2 text-[10px] tabular-nums text-muted">
+          {item.hasAttachment && <Paperclip size={12} aria-label="Has attachments" />}
+          <span>{dateChip(item.receivedAt)}</span>
+          {item.keywords?.$flagged === true && (
+            <Star size={12} className="text-star" aria-label="Starred" />
+          )}
         </span>
       </button>
     </li>
+  )
+}
+
+function SmartSection({
+  group,
+  entries,
+  defaultOpen,
+  selected,
+  choose,
+}: {
+  group: SmartGroup
+  entries: NativeMessage[]
+  defaultOpen: boolean
+  selected: string
+  choose: (id: string) => void
+}) {
+  const [open, setOpen] = useState(defaultOpen)
+  const [name, Icon] = smartSections[group]
+  const unread = entries.filter((entry) => entry.keywords && !entry.keywords.$seen).length
+  const Chevron = open ? ChevronDown : ChevronRight
+  return (
+    <section aria-label={name} className="border-b border-border-strong/70 last:border-b-0">
+      <h3 className="sticky top-0 z-10">
+        <button
+          type="button"
+          className="flex w-full items-center gap-2 bg-sidebar px-4 py-2 text-left text-xs font-semibold hover:bg-hover focus-visible:outline-2"
+          aria-expanded={open}
+          onClick={() => setOpen((value) => !value)}
+        >
+          <Chevron size={13} className="text-muted" aria-hidden />
+          <Icon
+            size={15}
+            className={group === 'priority' ? 'text-primary' : 'text-muted'}
+            aria-hidden
+          />
+          {name}
+          <span className="ml-auto text-[10px] font-normal tabular-nums text-muted">
+            {entries.length} {entries.length === 1 ? 'message' : 'messages'}
+            {unread > 0 ? ` · ${unread} unread` : ''}
+          </span>
+        </button>
+      </h3>
+      {open && (
+        <ul>
+          {entries.map((item) => (
+            <MessageRow
+              key={item.id}
+              item={item}
+              picked={selected === item.id}
+              choose={() => choose(item.id)}
+            />
+          ))}
+        </ul>
+      )}
+    </section>
   )
 }
 
@@ -595,9 +685,12 @@ function Mail({
   )
   const [folder, setFolder] = useState('')
   const [page, setPage] = useState(0)
+  const [searchOpen, setSearchOpen] = useState(false)
   const [searchInput, setSearchInput] = useState('')
   const searchField = useRef<HTMLInputElement>(null)
   const [search, setSearch] = useState('')
+  const [inboxMode, setInboxMode] = useState<SmartMode>('classic')
+  const [rules, setRules] = useState<ReadonlyMap<string, SenderRule>>(() => new Map())
   const [selected, setSelected] = useState('')
   const [refresh, setRefresh] = useState(0)
   const [compose, setCompose] = useState(false)
@@ -624,13 +717,36 @@ function Mail({
     account?.isReadOnly === false && compose ? accountId : '',
     () => client.identities(accountId),
   )
-  const title = folders.find((f) => f.id === folderId)?.name ?? 'Mailbox'
-  const inboxGroups = messageGroups(list.value?.emails ?? [])
+  const activeFolder = folders.find((f) => f.id === folderId)
+  const title = activeFolder?.name ?? 'Mailbox'
+  const canUseSmart = provider === 'gmail' && activeFolder?.role === 'inbox' && !search
+  const smartMode = canUseSmart ? inboxMode : 'classic'
+  const entries = list.value?.emails ?? []
+  const inboxGroups = smartMode === 'classic' ? messageGroups(entries) : []
+  const smart = smartMode !== 'classic' ? smartGroups(entries, smartMode, rules) : []
+  const selectedItem = entries.find((item) => item.id === selected)
+  const sender = selectedItem ? smartSender(selectedItem) : ''
+  const rule = rules.get(sender)
+  const readerOpen = compose || !!selected
+
+  function changeRule(changes: SenderRule) {
+    if (!sender) return
+    setRules((current) => {
+      const next = new Map(current)
+      const merged = { ...current.get(sender), ...changes }
+      if (merged.category !== undefined || merged.priority !== undefined) next.set(sender, merged)
+      else next.delete(sender)
+      return next
+    })
+  }
   const folderSections: [string, NativeFolder[]][] = [
     ['Mailboxes', folders.filter((folder) => folder.role)],
     ['Folders', folders.filter((folder) => !folder.role)],
   ]
   const canCompose = account?.isReadOnly === false && !compose && !disconnecting
+  useEffect(() => {
+    if (searchOpen) searchField.current?.focus()
+  }, [searchOpen])
   useEffect(() => {
     const shortcuts = (event: KeyboardEvent) => {
       if (
@@ -640,9 +756,10 @@ function Mail({
         event.defaultPrevented
       )
         return
-      if (!event.shiftKey && event.key.toLowerCase() === 'k' && searchField.current) {
+      if (!event.shiftKey && event.key.toLowerCase() === 'k' && folderId) {
         event.preventDefault()
-        searchField.current.focus()
+        setSearchOpen(true)
+        searchField.current?.focus()
       }
       if (event.shiftKey && event.key.toLowerCase() === 'n' && canCompose) {
         event.preventDefault()
@@ -652,7 +769,7 @@ function Mail({
     }
     window.addEventListener('keydown', shortcuts)
     return () => window.removeEventListener('keydown', shortcuts)
-  }, [canCompose])
+  }, [canCompose, folderId])
 
   function applySearch(text: string) {
     setSearch(text.trim())
@@ -661,6 +778,7 @@ function Mail({
   }
   function switchFolder(id: string) {
     setFolder(id)
+    setSearchOpen(false)
     setSearchInput('')
     applySearch('')
   }
@@ -682,67 +800,44 @@ function Mail({
   }
 
   return (
-    <main className="flex h-full min-h-0 flex-col">
-      <header className="flex min-h-14 flex-wrap items-center justify-between gap-2 border-b border-border-strong bg-sidebar px-4 py-2">
-        <div className="flex items-center gap-2.5">
-          <img src={appIcon} alt="" className="size-8 shrink-0" />
-          <h1 className="text-base font-semibold tracking-tight">inlark</h1>
-          <span className="rounded-full border border-border-strong bg-raised px-2 py-0.5 text-[11px] text-muted">
-            {client === gmail || client === jmap
-              ? provider === 'gmail'
-                ? 'Gmail · Session only'
-                : 'JMAP · Session only'
-              : 'Fixture UI test · No real mail'}
-          </span>
-        </div>
-        <div className="flex flex-wrap items-center gap-1.5">
-          <button
-            className={button + ' inline-flex items-center gap-1.5'}
-            onClick={() => setRefresh((n) => n + 1)}
-            disabled={disconnecting}
-          >
-            <RefreshCw size={15} aria-hidden /> Refresh
-          </button>
-          <button
-            className={button + ' inline-flex items-center gap-1.5'}
-            onClick={() => void disconnect()}
-            disabled={sendBusy || disconnecting}
-          >
-            <MailMinus size={15} aria-hidden /> {disconnecting ? 'Disconnecting…' : 'Disconnect'}
-          </button>
-        </div>
-      </header>
+    <main className="flex h-full min-h-0 flex-col bg-sidebar">
       {notice && (
         <p role="status" className="border-b border-border-strong px-4 py-2 text-sm">
           {notice}
         </p>
       )}
-      <div className="grid min-h-0 flex-1 grid-cols-[minmax(136px,0.7fr)_minmax(231px,1.3fr)_minmax(300px,1.95fr)]">
-        <aside
-          aria-label="Mail accounts and folders"
-          className="min-w-0 overflow-auto border-r border-border-strong bg-sidebar p-3"
-        >
-          <button
-            className={composeButton + ' mb-5'}
-            type="button"
-            title="Compose · Ctrl/⌘ + Shift + N"
-            onClick={() => {
-              setNotice('')
-              setCompose(true)
-            }}
-            disabled={!canCompose}
-          >
-            <SquarePen size={17} aria-hidden /> Compose
-          </button>
+      <div className="grid min-h-0 flex-1 grid-cols-[minmax(152px,0.2fr)_minmax(0,1fr)] gap-1 pr-1.5 py-1.5">
+        <aside aria-label="Mail accounts and folders" className="min-w-0 overflow-auto px-3">
+          <div className="mb-2 flex h-11 items-center gap-1.5 px-1">
+            <img src={appIcon} alt="" className="size-5 shrink-0 light:brightness-0" />
+            <h1 className="mr-auto min-w-0">
+              <Wordmark className="h-3.5 w-auto text-strong" />
+              <span className="sr-only">inlark</span>
+            </h1>
+            <button
+              className="rounded-md p-1.5 text-muted hover:bg-hover focus-visible:outline-2"
+              type="button"
+              aria-label="Compose"
+              title="Compose · Ctrl/⌘ + Shift + N"
+              onClick={() => {
+                setNotice('')
+                setCompose(true)
+              }}
+              disabled={!canCompose}
+            >
+              <SquarePen size={17} aria-hidden />
+            </button>
+          </div>
           <label className={label}>
-            <span className="flex items-center gap-1.5 text-xs text-muted">
+            <span className="sr-only">
               <UserRound size={13} aria-hidden /> Account
             </span>
             <select
-              className={input}
+              className={input + ' text-xs'}
               value={accountId}
               disabled={compose || disconnecting}
               onChange={(e) => {
+                setRules(new Map())
                 setAccountId(e.target.value)
                 switchFolder('')
               }}
@@ -772,10 +867,8 @@ function Mail({
                         aria-current={active ? 'page' : undefined}
                         type="button"
                         className={
-                          'flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm hover:bg-hover focus-visible:outline-2 ' +
-                          (active
-                            ? 'bg-primary-tint font-semibold text-primary'
-                            : 'text-foreground')
+                          'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-hover focus-visible:outline-2 ' +
+                          (active ? 'bg-selected font-semibold text-strong' : 'text-foreground')
                         }
                         onClick={() => switchFolder(item.id)}
                         title={item.name}
@@ -806,191 +899,334 @@ function Mail({
               </p>
             )}
           </nav>
-        </aside>
-        <section
-          aria-label={title}
-          className="flex min-h-0 min-w-0 flex-col border-r border-border-strong"
-        >
-          <div className="flex min-w-0 items-center justify-between gap-2 px-3 pt-3">
-            <h2 className="truncate text-lg font-semibold">{title}</h2>
-            {list.value?.total != null && (
-              <span className="shrink-0 rounded-full bg-raised px-2 py-0.5 text-[11px] tabular-nums text-muted">
-                {list.value.total.toLocaleString()} messages
-              </span>
-            )}
-          </div>
-          {folderId && (
-            <form
-              className="flex flex-wrap gap-1.5 border-b border-border-strong p-2"
-              onSubmit={(e) => {
-                e.preventDefault()
-                applySearch(searchInput)
-              }}
+          <div className="mt-2 border-t border-border-strong/60 pt-2">
+            <button
+              className="inline-flex items-center gap-1.5 rounded-md px-2 py-1.5 text-xs text-muted hover:bg-hover focus-visible:outline-2"
+              type="button"
+              onClick={() => void disconnect()}
+              disabled={sendBusy || disconnecting}
             >
-              <div className="relative min-w-24 flex-1">
-                <Search
-                  size={15}
-                  className="pointer-events-none absolute top-2.5 left-2.5 text-muted"
-                  aria-hidden
-                />
-                <input
-                  ref={searchField}
-                  className={input + ' pr-8 pl-8'}
-                  type="search"
-                  aria-label="Search this folder"
-                  placeholder="Search this folder"
-                  value={searchInput}
-                  maxLength={250}
-                  onChange={(e) => setSearchInput(e.target.value)}
-                />
-                {!searchInput && (
-                  <kbd className="pointer-events-none absolute top-2.5 right-2 text-[10px] text-faint">
-                    ⌘K
-                  </kbd>
+              <MailMinus size={14} aria-hidden /> {disconnecting ? 'Disconnecting…' : 'Disconnect'}
+            </button>
+            <p className="px-2 py-1 text-[10px] text-muted">
+              {client === gmail || client === jmap
+                ? provider === 'gmail'
+                  ? 'Gmail · Session only'
+                  : 'JMAP · Session only'
+                : 'Fixture UI test · No real mail'}
+            </p>
+          </div>
+        </aside>
+        <div
+          className={`grid min-h-0 min-w-0 overflow-hidden rounded-lg border border-border-strong bg-background ${readerOpen ? 'grid-cols-[minmax(245px,0.88fr)_minmax(0,1fr)]' : 'grid-cols-1'}`}
+        >
+          <section
+            aria-label={title}
+            className={`flex min-h-0 min-w-0 flex-col ${readerOpen ? 'border-r border-border-strong' : ''}`}
+          >
+            <div className="flex min-w-0 items-center gap-2 px-4 pt-3">
+              <h2 className="truncate text-lg font-semibold">{title}</h2>
+              {list.value?.total != null && (
+                <span className="shrink-0 rounded-full bg-raised px-2 py-0.5 text-[10px] tabular-nums text-muted">
+                  {list.value.total.toLocaleString()} messages
+                </span>
+              )}
+              <button
+                type="button"
+                aria-label="Refresh"
+                title="Refresh"
+                className="ml-auto rounded-md p-1.5 text-muted hover:bg-hover focus-visible:outline-2"
+                onClick={() => setRefresh((n) => n + 1)}
+                disabled={disconnecting}
+              >
+                <RefreshCw size={15} aria-hidden />
+              </button>
+              <button
+                type="button"
+                aria-label="Show folder search"
+                title="Search · Ctrl/⌘ + K"
+                aria-expanded={searchOpen}
+                className="rounded-md p-1.5 text-muted hover:bg-hover focus-visible:outline-2"
+                disabled={!folderId}
+                onClick={() => {
+                  if (searchOpen && !search) {
+                    setSearchOpen(false)
+                    setSearchInput('')
+                  } else {
+                    setSearchOpen(true)
+                    searchField.current?.focus()
+                  }
+                }}
+              >
+                <Search size={15} aria-hidden />
+              </button>
+            </div>
+            {folderId && searchOpen && (
+              <form
+                className="flex flex-wrap gap-1.5 border-b border-border-strong/70 px-3 py-2"
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  applySearch(searchInput)
+                }}
+              >
+                <div className="relative min-w-24 flex-1">
+                  <Search
+                    size={15}
+                    className="pointer-events-none absolute top-2.5 left-2.5 text-muted"
+                    aria-hidden
+                  />
+                  <input
+                    ref={searchField}
+                    className={input + ' pr-8 pl-8'}
+                    type="search"
+                    aria-label="Search this folder"
+                    placeholder="Search this folder"
+                    value={searchInput}
+                    maxLength={250}
+                    onChange={(e) => setSearchInput(e.target.value)}
+                  />
+                  {!searchInput && (
+                    <kbd className="pointer-events-none absolute top-2.5 right-2 text-[10px] text-faint">
+                      ⌘K
+                    </kbd>
+                  )}
+                </div>
+                <button className={button} type="submit">
+                  Search
+                </button>
+                {search && (
+                  <button
+                    className={button}
+                    type="button"
+                    onClick={() => {
+                      setSearchInput('')
+                      applySearch('')
+                    }}
+                  >
+                    <X size={14} aria-hidden /> <span className="sr-only">Clear search</span>
+                  </button>
+                )}
+              </form>
+            )}
+            {canUseSmart && (
+              <div
+                role="group"
+                aria-label="Inbox view"
+                className="flex flex-wrap items-center gap-0.5 border-b border-border-strong/70 px-3"
+              >
+                {inboxModes.map(([mode, name, Icon]) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    aria-pressed={inboxMode === mode}
+                    className={`inline-flex items-center gap-1.5 border-b-2 px-2.5 py-2 text-xs font-medium hover:bg-hover focus-visible:outline-2 ${inboxMode === mode ? 'border-primary text-strong' : 'border-transparent text-muted'}`}
+                    onClick={() => setInboxMode(mode)}
+                  >
+                    <Icon size={14} aria-hidden /> {name}
+                  </button>
+                ))}
+                {smartMode !== 'classic' && (
+                  <span className="ml-auto px-2 text-[10px] text-muted">Groups on this page</span>
                 )}
               </div>
-              <button className={button} type="submit">
-                Search
-              </button>
-              {search && (
+            )}
+            <div className="min-h-0 flex-1 overflow-auto">
+              {smart.map(([group, items]) => (
+                <SmartSection
+                  key={JSON.stringify([smartMode, accountId, page, group])}
+                  group={group}
+                  entries={items}
+                  defaultOpen={(smartMode === 'focused' ? focusGroups : unreadGroups).has(group)}
+                  selected={selected}
+                  choose={setSelected}
+                />
+              ))}
+              {inboxGroups.map(([heading, items]) => (
+                <section key={heading} aria-label={heading}>
+                  <h3 className="sticky top-0 z-10 bg-background/95 px-3 pt-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-muted">
+                    {heading}
+                  </h3>
+                  <ul>
+                    {items.map((item) => (
+                      <MessageRow
+                        key={item.id}
+                        item={item}
+                        picked={selected === item.id}
+                        choose={() => setSelected(item.id)}
+                      />
+                    ))}
+                  </ul>
+                </section>
+              ))}
+              {folderId && !list.value?.emails.length && (
+                <p className={muted + ' p-3'}>
+                  {list.error
+                    ? 'Could not load messages. Try Refresh.'
+                    : list.value
+                      ? 'No messages on this page.'
+                      : 'Loading messages…'}
+                </p>
+              )}
+            </div>
+            {folderId && (
+              <footer className="flex flex-wrap items-center justify-between gap-1.5 border-t border-border-strong p-2">
                 <button
                   className={button}
-                  type="button"
+                  disabled={page === 0}
                   onClick={() => {
-                    setSearchInput('')
-                    applySearch('')
+                    setPage((n) => Math.max(0, n - 1))
+                    setSelected('')
                   }}
                 >
-                  <X size={14} aria-hidden /> <span className="sr-only">Clear search</span>
+                  <ChevronLeft size={14} className="inline-block" aria-hidden /> Previous
                 </button>
-              )}
-            </form>
-          )}
-          <div className="min-h-0 flex-1 overflow-auto">
-            {inboxGroups.map(([heading, items]) => (
-              <section key={heading} aria-label={heading}>
-                <h3 className="sticky top-0 z-10 bg-background/95 px-3 pt-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-muted">
-                  {heading}
-                </h3>
-                <ul>
-                  {items.map((item) => (
-                    <MessageRow
-                      key={item.id}
-                      item={item}
-                      picked={selected === item.id}
-                      choose={() => setSelected(item.id)}
-                    />
-                  ))}
-                </ul>
-              </section>
-            ))}
-            {folderId && !list.value?.emails.length && (
-              <p className={muted + ' p-3'}>
-                {list.error
-                  ? 'Could not load messages. Try Refresh.'
-                  : list.value
-                    ? 'No messages on this page.'
-                    : 'Loading messages…'}
-              </p>
+                <span className="text-xs text-muted">Page {page + 1}</span>
+                <button
+                  className={button}
+                  disabled={
+                    !list.value?.emails.length ||
+                    (list.value.total != null
+                      ? (page + 1) * pageSize >= list.value.total
+                      : list.value.emails.length < pageSize)
+                  }
+                  onClick={() => {
+                    setPage((n) => n + 1)
+                    setSelected('')
+                  }}
+                >
+                  Next <ChevronRight size={14} className="inline-block" aria-hidden />
+                </button>
+              </footer>
             )}
-          </div>
-          {folderId && (
-            <footer className="flex flex-wrap items-center justify-between gap-1.5 border-t border-border-strong p-2">
-              <button
-                className={button}
-                disabled={page === 0}
-                onClick={() => {
-                  setPage((n) => Math.max(0, n - 1))
-                  setSelected('')
+          </section>
+          {compose ? (
+            identities.value ? (
+              <Composer
+                client={client}
+                accountId={accountId}
+                identities={identities.value}
+                close={() => setCompose(false)}
+                busyChange={setSendBusy}
+                onSent={(text) => {
+                  setNotice(text)
+                  setCompose(false)
+                  setRefresh((n) => n + 1)
                 }}
-              >
-                <ChevronLeft size={14} className="inline-block" aria-hidden /> Previous
-              </button>
-              <span className="text-xs text-muted">Page {page + 1}</span>
-              <button
-                className={button}
-                disabled={
-                  !list.value?.emails.length ||
-                  (list.value.total != null
-                    ? (page + 1) * pageSize >= list.value.total
-                    : list.value.emails.length < pageSize)
-                }
-                onClick={() => {
-                  setPage((n) => n + 1)
-                  setSelected('')
-                }}
-              >
-                Next <ChevronRight size={14} className="inline-block" aria-hidden />
-              </button>
-            </footer>
-          )}
-        </section>
-        {compose ? (
-          identities.value ? (
-            <Composer
-              client={client}
-              accountId={accountId}
-              identities={identities.value}
-              close={() => setCompose(false)}
-              busyChange={setSendBusy}
-              onSent={(text) => {
-                setNotice(text)
-                setCompose(false)
-                setRefresh((n) => n + 1)
-              }}
-            />
-          ) : (
-            <section className="p-5">
-              <p className={muted}>
-                {identities.error
-                  ? 'No sending identities could be loaded.'
-                  : 'Loading identities…'}
-              </p>
-              <button className={button + ' mt-3'} onClick={() => setCompose(false)}>
-                Close compose
-              </button>
-            </section>
-          )
-        ) : (
-          <article
-            className="min-w-0 overflow-auto bg-surface px-5 py-6 xl:px-8"
-            aria-label="Message reader"
-          >
-            {message.value ? (
-              <>
-                <header className="mb-4 grid gap-1.5 border-b border-border-strong pb-4">
-                  <h2 className="mb-1 break-words text-2xl font-semibold tracking-tight">
-                    {message.value.subject || '(No subject)'}
-                  </h2>
-                  <p className={muted + ' flex items-baseline gap-1.5 break-words'}>
-                    <MailGlyph size={14} className="relative top-0.5 shrink-0" aria-hidden />{' '}
-                    {addresses(message.value.from)}
-                  </p>
-                  {!!message.value.to?.length && (
-                    <p className={muted + ' break-words'}>To: {addresses(message.value.to)}</p>
-                  )}
-                  <p className={muted}>{when(message.value.receivedAt)}</p>
-                  {message.value.hasAttachment && (
-                    <p className={muted}>
-                      Attachments are not available in the Rust workspace yet.
-                    </p>
-                  )}
-                </header>
-                <div className="whitespace-pre-wrap break-words text-sm leading-relaxed">
-                  {messageText(message.value)}
-                </div>
-              </>
+              />
             ) : (
-              <p className={muted}>
-                {message.error
-                  ? 'Could not load this message. Try Refresh.'
-                  : selected
-                    ? 'Loading message…'
-                    : 'Choose a message to read.'}
-              </p>
-            )}
-          </article>
-        )}
+              <section className="p-5">
+                <p className={muted}>
+                  {identities.error
+                    ? 'No sending identities could be loaded.'
+                    : 'Loading identities…'}
+                </p>
+                <button className={button + ' mt-3'} onClick={() => setCompose(false)}>
+                  Close compose
+                </button>
+              </section>
+            )
+          ) : selected ? (
+            <article
+              className="min-w-0 overflow-auto bg-surface px-5 py-6 xl:px-8"
+              aria-label="Message reader"
+            >
+              <button
+                type="button"
+                aria-label="Close message"
+                title="Close message"
+                className="float-right ml-2 rounded-md p-1.5 text-muted hover:bg-hover focus-visible:outline-2"
+                onClick={() => setSelected('')}
+              >
+                <X size={16} aria-hidden />
+              </button>
+              {message.value ? (
+                <>
+                  <header className="mb-4 grid gap-1.5 border-b border-border-strong pb-4">
+                    <h2 className="mb-1 break-words text-2xl font-semibold tracking-tight">
+                      {message.value.subject || '(No subject)'}
+                    </h2>
+                    <p className={muted + ' flex items-baseline gap-1.5 break-words'}>
+                      <MailGlyph size={14} className="relative top-0.5 shrink-0" aria-hidden />{' '}
+                      {addresses(message.value.from)}
+                    </p>
+                    {!!message.value.to?.length && (
+                      <p className={muted + ' break-words'}>To: {addresses(message.value.to)}</p>
+                    )}
+                    <p className={muted}>{when(message.value.receivedAt)}</p>
+                    {canUseSmart && sender && smartMode !== 'classic' && (
+                      <div className="mt-2 grid gap-2 rounded-md border border-border-strong p-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <label className="flex flex-wrap items-center gap-1.5 text-xs text-muted">
+                            Sender category
+                            <select
+                              className="rounded border border-border-strong bg-surface px-1.5 py-1 text-foreground"
+                              value={rule?.category ?? ''}
+                              onChange={(event) => {
+                                const category = smartCategories.find(
+                                  (value) => value === event.target.value,
+                                )
+                                changeRule({ category })
+                              }}
+                            >
+                              <option value="">Automatic</option>
+                              {smartCategories.map((category) => (
+                                <option key={category} value={category}>
+                                  {smartSections[category][0]}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          <button
+                            type="button"
+                            className={button + ' text-xs'}
+                            aria-pressed={rule?.priority ?? selectedItem?.isImportant ?? false}
+                            onClick={() =>
+                              changeRule({
+                                priority: !(rule?.priority ?? selectedItem?.isImportant),
+                              })
+                            }
+                          >
+                            Priority sender
+                          </button>
+                          {rule && (
+                            <button
+                              type="button"
+                              className="text-xs text-primary hover:underline"
+                              onClick={() =>
+                                changeRule({ category: undefined, priority: undefined })
+                              }
+                            >
+                              Reset sender rules
+                            </button>
+                          )}
+                        </div>
+                        <p className="text-[10px] text-muted">
+                          Applies for this session. Does not change Gmail labels.
+                        </p>
+                      </div>
+                    )}
+                    {message.value.hasAttachment && (
+                      <p className={muted}>
+                        Attachments are not available in the Rust workspace yet.
+                      </p>
+                    )}
+                  </header>
+                  <div className="whitespace-pre-wrap break-words text-sm leading-relaxed">
+                    {messageText(message.value)}
+                  </div>
+                </>
+              ) : (
+                <p className={muted}>
+                  {message.error
+                    ? 'Could not load this message. Try Refresh.'
+                    : selected
+                      ? 'Loading message…'
+                      : 'Choose a message to read.'}
+                </p>
+              )}
+            </article>
+          ) : null}
+        </div>
       </div>
     </main>
   )

@@ -38,6 +38,23 @@ Choose **Back to sample inbox** to use fixture data with no network or account.
 Browser-only `pnpm --filter @inlark/desktop dev:tauri:renderer` shows the fixture
 inbox, not a credential form. Do not enter live credentials in a browser fixture.
 
+## Gmail inbox views
+
+The Gmail Inbox starts in **Classic**, the dense chronological list; opening a
+message reveals the reader, and closing it restores the full-width list. **Focused**
+puts priority and people up front and collapses less urgent groups by default.
+**Unread** opens the groups for new mail and folds messages marked as read into
+**Seen**. Important and starred mail stays visible in its own group even after it
+is read. A message appears in only one group.
+
+Groups and counts describe the current page, not the full Gmail mailbox. Search
+results and other folders are chronological. Sender priority and category can be
+corrected in the reader for the current session; no Gmail flags, labels, or read
+state are changed by these controls, and no metadata is sent to a classification
+service. Starred shows existing Gmail stars; this build does not create pins.
+Spark's [inbox views](https://sparkmailapp.com/help/manage-your-inbox/customize-your-inbox)
+are design inspiration, not a service dependency.
+
 ## What is not part of this build
 
 - Non-Gmail IMAP/SMTP, Microsoft Graph and provider OAuth.

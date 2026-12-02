@@ -1,3 +1,5 @@
+import type { SmartCategory } from './smart-inbox'
+
 export type NativeAddress = { name?: string | null; email: string }
 export type NativeAccount = { id: string; name: string; isReadOnly: boolean }
 export type NativeSession = { accounts: NativeAccount[]; primaryAccountId: string }
@@ -20,6 +22,8 @@ export type NativeMessage = {
   keywords?: Record<string, boolean>
   preview?: string | null
   hasAttachment: boolean
+  smartCategory?: SmartCategory
+  isImportant?: boolean
 }
 export type NativeBody = NativeMessage & { textBody?: string | null; htmlBody?: string | null }
 export type NativeList = { position: number; total?: number | null; emails: NativeMessage[] }
