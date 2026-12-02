@@ -22,6 +22,10 @@ pub(super) fn info(headers: &[u8]) -> Option<UnsubscribeInfo> {
 }
 
 fn destination(raw_headers: &[u8]) -> Option<Url> {
+    list_destination(raw_headers, false)
+}
+
+pub(super) fn list_destination(raw_headers: &[u8], require_list_id: bool) -> Option<Url> {
     // A bounded fetch may truncate the endpoint or hide a duplicate header.
     if raw_headers.len() >= MAX_HEADER_BYTES
         || !(raw_headers.ends_with(b"\r\n\r\n") || raw_headers.ends_with(b"\n\n"))
@@ -34,7 +38,7 @@ fn destination(raw_headers: &[u8]) -> Option<Url> {
         return None;
     };
     if post.get_value().trim() != "List-Unsubscribe=One-Click"
-        || !gmail_reports_dkim_coverage(&headers)
+        || !gmail_reports_dkim_coverage(&headers, require_list_id)
     {
         return None;
     }
@@ -65,7 +69,10 @@ fn destination(raw_headers: &[u8]) -> Option<Url> {
 // Rely on Gmail's receiver-side DKIM result (not an independent
 // cryptographic check). Fail closed if Gmail's syntax or attribution is absent
 // or ambiguous, including forwarded/sent mail without this receiver result.
-fn gmail_reports_dkim_coverage(headers: &[mailparse::MailHeader<'_>]) -> bool {
+fn gmail_reports_dkim_coverage(
+    headers: &[mailparse::MailHeader<'_>],
+    require_list_id: bool,
+) -> bool {
     let gmail_results: Vec<String> = headers
         .get_all_headers("Authentication-Results")
         .into_iter()
@@ -158,7 +165,10 @@ fn gmail_reports_dkim_coverage(headers: &[mailparse::MailHeader<'_>]) -> bool {
                     .split(':')
                     .any(|field| field.trim().eq_ignore_ascii_case(key))
             };
-            if contains("list-unsubscribe") && contains("list-unsubscribe-post") {
+            if contains("list-unsubscribe")
+                && contains("list-unsubscribe-post")
+                && (!require_list_id || contains("list-id"))
+            {
                 verified_covering += 1;
             }
         }
@@ -237,6 +247,14 @@ fn fetch_destination<T: std::io::Read + std::io::Write>(
     email: &str,
     expected_host: &str,
 ) -> Result<Url> {
+    fetch_destination_for(imap, email, expected_host, None)
+}
+fn fetch_destination_for<T: std::io::Read + std::io::Write>(
+    imap: &mut imap::Session<T>,
+    email: &str,
+    expected_host: &str,
+    expected_list: Option<&str>,
+) -> Result<Url> {
     let (_, name, validity, uid) = email_location(email)?;
     let mailbox = imap
         .examine(name)
@@ -245,13 +263,25 @@ fn fetch_destination<T: std::io::Read + std::io::Write>(
         return Err("The Gmail folder changed; reload before opening the unsubscribe page.");
     }
     let headers = imap
-        .uid_fetch(uid.to_string(), HEADERS)
+        .uid_fetch(
+            uid.to_string(),
+            if expected_list.is_some() {
+                super::subscriptions::LIST_HEADERS
+            } else {
+                HEADERS
+            },
+        )
         .map_err(|_| "Gmail could not recheck this unsubscribe link.")?;
     let url = headers
         .iter()
         .find(|row| row.uid == Some(uid))
         .and_then(|row| row.header())
-        .and_then(destination)
+        .filter(|raw| {
+            expected_list.is_none_or(|expected| {
+                super::subscriptions::list_identity(raw).is_some_and(|(id, _)| id == expected)
+            })
+        })
+        .and_then(|raw| list_destination(raw, expected_list.is_some()))
         .ok_or("This message has no supported HTTPS unsubscribe link.")?;
     if url.host_str() != Some(expected_host) {
         return Err("The unsubscribe destination changed; reload the message before continuing.");
@@ -260,9 +290,23 @@ fn fetch_destination<T: std::io::Read + std::io::Write>(
 }
 
 pub fn checked_target(state: &GmailState, account: &str, email: &str, host: &str) -> Result<Url> {
+    checked_target_for(state, account, email, host, None)
+}
+
+pub fn checked_target_for(
+    state: &GmailState,
+    account: &str,
+    email: &str,
+    host: &str,
+    list: Option<&str>,
+) -> Result<Url> {
     let creds = session(state, account)?;
     let mut imap = imap_session(&creds)?;
-    let target = fetch_destination(&mut imap, email, host)?;
+    let target = if list.is_some() {
+        fetch_destination_for(&mut imap, email, host, list)?
+    } else {
+        fetch_destination(&mut imap, email, host)?
+    };
     let _ = imap.logout();
     let slot = state
         .0
@@ -585,13 +629,22 @@ mod tests {
         }
         let mailbox = super::super::folder_id("INBOX");
         let uid = 501;
-        for (epoch, expected_host, expected_success) in [
-            (42, "sender.com", true),
-            (42, "other.com", false),
-            (99, "sender.com", false),
+        for (epoch, expected_host, expected_list, signed_list, expected_success) in [
+            (42, "sender.com", None, false, true),
+            (42, "other.com", None, false, false),
+            (99, "sender.com", None, false, false),
+            (42, "sender.com", Some("news.sender.com"), true, true),
+            (42, "sender.com", Some("other.sender.com"), true, false),
+            (42, "sender.com", Some("news.sender.com"), false, false),
         ] {
             let header =
                 String::from_utf8(header("<https://sender.com/unsub?id=private-token>")).unwrap();
+            let header = format!("List-ID: <news.sender.com>\r\n{header}");
+            let header = if signed_list {
+                header.replace("h=from:list-unsubscribe", "h=from:list-id:list-unsubscribe")
+            } else {
+                header
+            };
             let responses = format!(
                 "* OK Offline IMAP fixture\r\na1 OK LOGIN\r\n* 1 EXISTS\r\n* OK [UIDVALIDITY {epoch}] UIDs valid\r\na2 OK [READ-ONLY] EXAMINE\r\n* 1 FETCH (UID {uid} BODY[HEADER]<0> {{{}}}\r\n{})\r\na3 OK FETCH\r\n",
                 header.len(),header,
@@ -604,7 +657,7 @@ mod tests {
             client.read_greeting().unwrap();
             let mut imap = client.login("fixture", "fixture").map_err(|e| e.0).unwrap();
             let id = super::super::email_id(&mailbox, 42, uid);
-            let url = fetch_destination(&mut imap, &id, expected_host);
+            let url = fetch_destination_for(&mut imap, &id, expected_host, expected_list);
             assert_eq!(url.is_ok(), expected_success);
             let output = output.lock().unwrap();
             let commands = std::str::from_utf8(&output).unwrap();

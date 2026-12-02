@@ -2,6 +2,8 @@
 
 mod contacts;
 mod contacts_commands;
+mod subscription_commands;
+mod subscription_store;
 
 mod gmail_cleanup_commands;
 mod gmail_commands;
@@ -94,6 +96,9 @@ fn main() {
             project_commands::projects_edit,
             project_commands::projects_link,
             project_commands::projects_open,
+            subscription_commands::gmail_subscriptions_list,
+            subscription_commands::gmail_subscriptions_scan,
+            subscription_commands::gmail_subscriptions_unsubscribe,
             gmail_cleanup_commands::gmail_cleanup_list,
             gmail_cleanup_commands::gmail_cleanup_add,
             gmail_cleanup_commands::gmail_cleanup_remove,
@@ -143,6 +148,7 @@ fn main() {
             app.manage(gmail_cleanup_commands::Store::new(profile.clone()));
             app.manage(contacts::Store::new(profile.clone()));
             app.manage(projects::Store::new(profile.clone()));
+            app.manage(subscription_store::Store::new(profile.clone()));
             app.manage(PreviewProfile::new(profile));
             let config = app.config();
             let dev_url = if tauri::is_dev() {

@@ -24,8 +24,8 @@ directly.
 - Connect one Gmail account, browse labels, and review and submit a plain-text
   message with To, Cc and Bcc.
 - Press ⌘/Ctrl+K to search Gmail's All Mail (Inbox, Archive and Sent) by
-  conversation. Type Gmail operators such as `from:amazon.com has:attachment
-  newer_than:30d`, or use Filters. Opening a conversation keeps your search
+  conversation. Use Filters or type Gmail search syntax, such as
+  `from:amazon.com has:attachment newer_than:30d`. Opening a conversation keeps your search
   results in place. If Gmail doesn't expose All Mail over IMAP, the search stays
   in the current folder and says so.
 - Reply, forward, mark read or unread, and archive messages without deleting them.
@@ -100,3 +100,5 @@ inlark isn't affiliated with either. We just admire their work.
 ## License
 
 Copyright © 2026 Paul Koeck. inlark is free software under the [GNU Affero General Public License v3](LICENSE) (`AGPL-3.0-only`). The bundled Inter font is under the [SIL Open Font License](packages/ui/src/fonts/OFL.txt); the outlined Hanken Grotesk wordmark is also under the [SIL Open Font License](packages/ui/src/fonts/HankenGrotesk-OFL.txt).
+
+In Contacts → Active Subscriptions, Gmail users can scan up to 200 recent messages for mailing lists and send a verified one-click unsubscribe request to the displayed destination. The local directory distinguishes accepted, rejected, and unconfirmed requests from list discovery.

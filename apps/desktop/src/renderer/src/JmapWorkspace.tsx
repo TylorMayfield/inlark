@@ -2599,6 +2599,7 @@ function Mail({
             />
           ) : showContacts ? (
             <ContactsDirectory
+              gmailAccountId={provider === 'gmail' ? accountId : undefined}
               close={() => setShowContacts(false)}
               compose={
                 canCompose

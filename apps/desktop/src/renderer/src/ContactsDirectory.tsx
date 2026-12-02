@@ -1,3 +1,4 @@
+import { ActiveSubscriptions } from './ActiveSubscriptions'
 import { invoke } from '@tauri-apps/api/core'
 import { Download, Mail, Search, Trash2, UserRound, X } from '@inlark/ui/icons'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -419,7 +420,7 @@ function ContactCard({
   )
 }
 
-export function ContactsDirectory({
+function ContactsBook({
   close,
   compose,
 }: {
@@ -563,7 +564,7 @@ export function ContactsDirectory({
   return (
     <section
       aria-label="Contacts directory"
-      className="flex min-h-0 min-w-0 flex-col overflow-hidden bg-background"
+      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background"
     >
       <header className="flex flex-wrap items-center gap-2 border-b border-border-strong px-4 py-3">
         <div className="min-w-24 flex-1">
@@ -864,5 +865,52 @@ export function ContactsDirectory({
         </div>
       )}
     </section>
+  )
+}
+
+export function ContactsDirectory({
+  close,
+  compose,
+  gmailAccountId,
+}: {
+  close: () => void
+  compose?: (email: string) => void
+  gmailAccountId?: string
+}) {
+  const [subscriptions, selectSubscriptions] = useState(false)
+  const tab = 'border-b-2 px-2 py-2 text-xs font-medium focus-visible:outline-2 hover:text-strong'
+  const active = ' border-primary text-strong'
+  const inactive = ' border-transparent text-muted'
+  return (
+    <div className="flex min-h-0 min-w-0 flex-col">
+      <nav aria-label="Contact views" className="flex gap-3 border-b border-border-strong px-3">
+        <button
+          type="button"
+          className={tab + (subscriptions ? inactive : active)}
+          aria-pressed={!subscriptions}
+          onClick={() => selectSubscriptions(false)}
+        >
+          Contacts
+        </button>
+        <button
+          type="button"
+          className={tab + (subscriptions ? active : inactive)}
+          aria-pressed={subscriptions}
+          onClick={() => selectSubscriptions(true)}
+        >
+          Active Subscriptions
+        </button>
+      </nav>
+      <div className={subscriptions ? 'hidden' : 'flex min-h-0 min-w-0 flex-1 flex-col'}>
+        <ContactsBook close={close} compose={compose} />
+      </div>
+      {subscriptions && (
+        <ActiveSubscriptions
+          key={gmailAccountId ?? 'offline'}
+          accountId={gmailAccountId}
+          close={close}
+        />
+      )}
+    </div>
   )
 }

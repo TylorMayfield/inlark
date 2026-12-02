@@ -28,7 +28,9 @@ mod threads;
 pub use threads::{conversation, project_resolve_thread, project_thread_key, Conversation};
 mod gmail_actions;
 pub use gmail_actions::{archive, set_read};
+mod subscriptions;
 mod unsubscribe;
+pub use subscriptions::{checked_list_target, scan_subscriptions, Subscription};
 pub use unsubscribe::{
     checked_target as unsubscribe_target, resolve_public as unsubscribe_resolve,
     submit as unsubscribe_submit,
@@ -1165,9 +1167,9 @@ mod tests {
         assert!(bytes.contains("recipient@example.test"));
         assert!(!bytes.contains(&credentials.password));
     }
-    struct ScriptedImap {
-        responses: std::io::Cursor<Vec<u8>>,
-        requests: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
+    pub(super) struct ScriptedImap {
+        pub(super) responses: std::io::Cursor<Vec<u8>>,
+        pub(super) requests: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
     }
     impl std::io::Read for ScriptedImap {
         fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
