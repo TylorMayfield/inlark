@@ -1,3 +1,4 @@
+import { CalendarWorkspace } from './CalendarWorkspace'
 import { ProjectLink, ProjectsPanel } from './Projects'
 import {
   Archive,
@@ -405,11 +406,13 @@ function Connect({
   provider,
   setProvider,
   contacts,
+  calendar,
 }: {
   client: NativeJmap
   complete: (session: NativeSession) => void
   back: () => void
   contacts?: () => void
+  calendar?: () => void
   provider: Provider
   setProvider?: (value: Provider) => void
 }) {
@@ -580,6 +583,11 @@ function Connect({
             <button className={button} disabled={pending} type="button" onClick={back}>
               Back to sample inbox
             </button>
+            {calendar && (
+              <button className={button} disabled={pending} type="button" onClick={calendar}>
+                <Calendar size={15} className="mr-1 inline-block" aria-hidden /> Calendar
+              </button>
+            )}
             {contacts && (
               <button className={button} disabled={pending} type="button" onClick={contacts}>
                 Contacts
@@ -1625,11 +1633,15 @@ function Mail({
   session,
   leave,
   provider,
+  calendarOpen,
+  openCalendar,
 }: {
   client: NativeJmap
   session: NativeSession
   leave: () => void
   provider: Provider
+  calendarOpen: boolean
+  openCalendar: () => void
 }) {
   const [accountId, setAccountId] = useState(
     session.accounts.find((a) => a.id === session.primaryAccountId)?.id ??
@@ -1859,6 +1871,7 @@ function Mail({
     if (searchOpen) searchField.current?.focus()
   }, [searchOpen])
   useEffect(() => {
+    if (calendarOpen) return
     const shortcuts = (event: KeyboardEvent) => {
       if (
         !(event.metaKey || event.ctrlKey) ||
@@ -1899,6 +1912,7 @@ function Mail({
     window.addEventListener('keydown', shortcuts)
     return () => window.removeEventListener('keydown', shortcuts)
   }, [
+    calendarOpen,
     canCompose,
     folderId,
     showOutbox,
@@ -1911,6 +1925,7 @@ function Mail({
 
   useEffect(() => {
     if (
+      calendarOpen ||
       compose ||
       showOutbox ||
       showFollowUps ||
@@ -1952,7 +1967,16 @@ function Mail({
     }
     window.addEventListener('keydown', navigate)
     return () => window.removeEventListener('keydown', navigate)
-  }, [compose, showOutbox, showFollowUps, showCleanup, showContacts, showDrafts, showProjects])
+  }, [
+    calendarOpen,
+    compose,
+    showOutbox,
+    showFollowUps,
+    showCleanup,
+    showContacts,
+    showDrafts,
+    showProjects,
+  ])
 
   function updateSchedule(next: ScheduledEntry[]) {
     const previous = scheduled.current
@@ -2581,6 +2605,17 @@ function Mail({
               }}
             >
               <UserRound size={16} className="shrink-0" aria-hidden /> Contacts
+            </button>
+            <button
+              type="button"
+              disabled={compose || disconnecting}
+              className="flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-foreground hover:bg-hover focus-visible:outline-2 disabled:opacity-40"
+              onClick={() => {
+                clearEmailScope?.()
+                openCalendar()
+              }}
+            >
+              <Calendar size={16} className="shrink-0" aria-hidden /> Calendar
             </button>
             {!folders.length && (
               <p className={muted}>
@@ -3375,22 +3410,48 @@ function Mail({
 export function JmapWorkspace({ back, client }: { back: () => void; client?: NativeJmap }) {
   const [session, setSession] = useState<NativeSession | null>(null)
   const [offlineContacts, setOfflineContacts] = useState(false)
+  const [calendarOpen, setCalendarOpen] = useState(false)
+  const calendarOpener = useRef<HTMLElement | null>(null)
   const [provider, setProvider] = useState<Provider>(client ? 'jmap' : 'gmail')
   const active = client ?? (provider === 'gmail' ? gmail : jmap)
-  return session ? (
-    <Mail client={active} session={session} provider={provider} leave={() => setSession(null)} />
-  ) : offlineContacts && !client ? (
-    <main className="grid h-full min-h-0 bg-background pt-[var(--titlebar-height)]">
-      <ContactsDirectory close={() => setOfflineContacts(false)} />
-    </main>
-  ) : (
-    <Connect
-      client={active}
-      provider={provider}
-      setProvider={client ? undefined : setProvider}
-      complete={setSession}
-      back={back}
-      contacts={client ? undefined : () => setOfflineContacts(true)}
-    />
+  const openCalendar = () => {
+    calendarOpener.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null
+    setCalendarOpen(true)
+  }
+  const closeCalendar = () => {
+    setCalendarOpen(false)
+    requestAnimationFrame(() => calendarOpener.current?.focus())
+  }
+  return (
+    <div className="h-full min-h-0 flex-1">
+      <div className="h-full min-h-0" hidden={calendarOpen} inert={calendarOpen}>
+        {session ? (
+          <Mail
+            client={active}
+            session={session}
+            provider={provider}
+            leave={() => setSession(null)}
+            calendarOpen={calendarOpen}
+            openCalendar={openCalendar}
+          />
+        ) : offlineContacts && !client ? (
+          <main className="grid h-full min-h-0 bg-background pt-[var(--titlebar-height)]">
+            <ContactsDirectory close={() => setOfflineContacts(false)} />
+          </main>
+        ) : (
+          <Connect
+            client={active}
+            provider={provider}
+            setProvider={client ? undefined : setProvider}
+            complete={setSession}
+            back={back}
+            contacts={client ? undefined : () => setOfflineContacts(true)}
+            calendar={client ? undefined : openCalendar}
+          />
+        )}
+      </div>
+      {calendarOpen && <CalendarWorkspace close={closeCalendar} />}
+    </div>
   )
 }
