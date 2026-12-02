@@ -2140,13 +2140,6 @@ function Mail({
             >
               <MailMinus size={14} aria-hidden /> {disconnecting ? 'Disconnecting…' : 'Disconnect'}
             </button>
-            <p className="px-2 py-1 text-[10px] text-muted">
-              {client === gmail || client === jmap
-                ? provider === 'gmail'
-                  ? 'Gmail connected'
-                  : 'JMAP · Session only'
-                : 'Fixture UI test · No real mail'}
-            </p>
           </div>
         </aside>
         <div
@@ -2184,13 +2177,6 @@ function Mail({
                 className={`flex min-h-0 min-w-0 flex-col ${readerOpen ? 'border-r border-border-strong' : ''}`}
               >
                 <div className="px-5 pt-4">
-                  <div className="mb-1.5 flex items-center gap-1.5 text-[10px] text-faint">
-                    <span>Mail</span>
-                    <ChevronRight size={11} aria-hidden />
-                    <span className="truncate">
-                      {account?.name || (provider === 'gmail' ? 'Gmail' : 'JMAP')}
-                    </span>
-                  </div>
                   <div className="flex min-w-0 items-center gap-2 pb-3">
                     <h2 className="truncate text-lg font-semibold">{title}</h2>
                     {list.value?.total != null && (
@@ -2345,14 +2331,7 @@ function Mail({
                   )}
                 </div>
                 {folderId && (
-                  <footer className="flex flex-wrap items-center gap-1.5 border-t border-border-strong/75 px-3 py-1.5">
-                    <span
-                      className="mr-auto inline-flex items-center gap-1.5 text-[10px] text-faint"
-                      aria-label="Account connected"
-                    >
-                      <span className="size-1.5 rounded-full bg-emerald-400/80" aria-hidden />{' '}
-                      Connected
-                    </span>
+                  <footer className="flex flex-wrap items-center justify-end gap-1.5 border-t border-border-strong/75 px-3 py-1.5">
                     <button
                       className="rounded px-1.5 py-0.5 text-[11px] text-muted hover:bg-hover disabled:opacity-40 focus-visible:outline-2"
                       disabled={page === 0}
