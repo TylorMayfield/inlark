@@ -2,6 +2,7 @@
 
 mod gmail_commands;
 mod gmail_drafts;
+mod gmail_schedule;
 mod jmap_commands;
 mod profile;
 
@@ -82,7 +83,12 @@ fn main() {
             gmail_commands::gmail_email_get,
             gmail_commands::gmail_identities,
             gmail_commands::gmail_send,
-            gmail_commands::gmail_send_scheduled,
+            gmail_commands::gmail_schedule_list,
+            gmail_commands::gmail_schedule_add,
+            gmail_commands::gmail_schedule_cancel,
+            gmail_commands::gmail_schedule_remove,
+            gmail_commands::gmail_schedule_tick,
+            gmail_commands::gmail_schedule_reconcile,
             gmail_commands::gmail_drafts_supported,
             gmail_commands::gmail_draft_load,
             gmail_commands::gmail_draft_save,
@@ -93,6 +99,7 @@ fn main() {
             app.manage(inlark_tauri_preview::gmail::GmailState::default());
             let profile = app.path().app_data_dir()?;
             app.manage(gmail_drafts::Store::new(profile.clone()));
+            app.manage(gmail_schedule::Store::new(profile.clone()));
             app.manage(PreviewProfile::new(profile));
             let config = app.config();
             let dev_url = if tauri::is_dev() {

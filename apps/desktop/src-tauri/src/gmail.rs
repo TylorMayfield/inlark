@@ -57,7 +57,7 @@ struct Folder {
     unread_emails: u32,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Address {
     pub email: String,
     name: Option<String>,
@@ -776,10 +776,13 @@ pub fn identities(state: &GmailState, account: &str) -> Result<Vec<Identity>> {
         email: creds.username.clone(),
     }])
 }
-#[derive(Default)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Recipients {
     pub to: Vec<Address>,
+    #[serde(default)]
     pub cc: Vec<Address>,
+    #[serde(default)]
     pub bcc: Vec<Address>,
 }
 
@@ -808,21 +811,45 @@ impl Recipients {
     }
 }
 
+pub fn validate_submission(
+    state: &GmailState,
+    account: &str,
+    identity: &str,
+    recipients: &Recipients,
+    subject: &str,
+    body: &str,
+) -> Result<()> {
+    require_account(state, account)?;
+    if identity != USER_IDENTITY {
+        return Err("This Gmail sender is unavailable.");
+    }
+    validate_content(recipients, subject, body)
+}
+
+fn validate_content(recipients: &Recipients, subject: &str, body: &str) -> Result<()> {
+    recipients.validate()?;
+    if body.len() > 256_000 || subject.len() > 998 || subject.chars().any(char::is_control) {
+        return Err("Check the subject and message length.");
+    }
+    Ok(())
+}
+
 fn message(
     creds: &CredentialsOnly,
     recipients: Recipients,
     subject: String,
     body: String,
+    message_id: Option<&str>,
 ) -> Result<Message> {
-    recipients.validate()?;
-    if body.len() > 256_000 || subject.len() > 998 || subject.chars().any(char::is_control) {
-        return Err("Check the subject and message length.");
-    }
+    validate_content(&recipients, &subject, &body)?;
     let sender = creds
         .username
         .parse()
         .map_err(|_| "Invalid Gmail sender.")?;
     let mut builder = Message::builder().from(sender).subject(subject);
+    if let Some(id) = message_id {
+        builder = builder.message_id(Some(id.to_owned()));
+    }
     let mailbox = |address: Address| {
         address
             .email
@@ -853,11 +880,23 @@ pub fn send(
     subject: String,
     body: String,
 ) -> Result<SendOutcome> {
+    send_with_id(state, account, identity, recipients, subject, body, None)
+}
+
+pub fn send_with_id(
+    state: &GmailState,
+    account: &str,
+    identity: &str,
+    recipients: Recipients,
+    subject: String,
+    body: String,
+    message_id: Option<&str>,
+) -> Result<SendOutcome> {
     if identity != USER_IDENTITY {
         return Err("This Gmail sender is unavailable.");
     }
     let creds = session(state, account)?;
-    let msg = message(&creds, recipients, subject, body)?;
+    let msg = message(&creds, recipients, subject, body, message_id)?;
     // Implicit TLS. No client retry, no IMAP append duplicating Gmail's own Sent filing.
     let smtp = SmtpTransport::relay(SMTP_HOST)
         .map_err(|_| "Could not start secure Gmail SMTP.")?
@@ -871,6 +910,75 @@ pub fn send(
         return Err("The Gmail account changed before sending.");
     }
     Ok(deliver(&smtp, &msg, |error| error.is_permanent()))
+}
+
+/// Verify the exact RFC Message-ID in an actual Gmail Sent mailbox without
+/// changing flags, reading bodies or ever retrying SMTP.
+pub fn find_in_sent(state: &GmailState, account: &str, message_id: &str) -> Result<bool> {
+    let creds = session(state, account)?;
+    let mut imap = imap_session(&creds)?;
+    let result = sent_contains_id(&mut imap, message_id);
+    let _ = imap.logout();
+    result
+}
+
+fn sent_contains_id<T: std::io::Read + std::io::Write>(
+    imap: &mut imap::Session<T>,
+    message_id: &str,
+) -> Result<bool> {
+    let unique = message_id
+        .strip_prefix('<')
+        .and_then(|value| value.strip_suffix("@scheduled.inlark.invalid>"))
+        .filter(|value| value.len() == 32 && value.bytes().all(|byte| byte.is_ascii_hexdigit()));
+    if unique.is_none() {
+        return Err("Invalid scheduled Gmail Message-ID.");
+    }
+    let folders = imap
+        .list(None, Some("*"))
+        .map_err(|_| "Could not locate Gmail Sent.")?;
+    let mut sent = folders
+        .iter()
+        .filter(|name| folder_role(name.name(), name.attributes()) == Some("sent"));
+    let name = sent
+        .next()
+        .ok_or("Gmail did not identify its Sent folder.")?;
+    if sent.next().is_some() {
+        return Err("Gmail identified more than one Sent folder.");
+    }
+    let name = name.name().to_owned();
+    drop(folders);
+    imap.examine(&name)
+        .map_err(|_| "Could not read Gmail Sent.")?;
+    let query = format!(r#"HEADER Message-ID "{message_id}""#);
+    let matches = imap
+        .uid_search(&query)
+        .map_err(|_| "Could not search Gmail Sent.")?;
+    if matches.len() > 32 {
+        return Err("Gmail returned too many potential Sent matches.");
+    }
+    if matches.is_empty() {
+        return Ok(false);
+    }
+    let sequence = matches
+        .iter()
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    let headers = imap
+        .uid_fetch(
+            &sequence,
+            "(UID BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)]<0.4096>)",
+        )
+        .map_err(|_| "Could not confirm Gmail Sent headers.")?;
+    Ok(headers.iter().any(|item| {
+        item.uid.is_some_and(|uid| matches.contains(&uid))
+            && item.header().is_some_and(|bytes| {
+                mailparse::parse_headers(bytes).is_ok_and(|(headers, _)| {
+                    let ids = headers.get_all_values("Message-ID");
+                    ids.len() == 1 && ids[0].trim() == message_id
+                })
+            })
+    }))
 }
 
 fn deliver<T: Transport>(
@@ -944,6 +1052,7 @@ mod tests {
             },
             "Hello".into(),
             "The body".into(),
+            None,
         )
         .unwrap();
         let bytes = String::from_utf8(m.formatted()).unwrap();
@@ -976,6 +1085,63 @@ mod tests {
         }
         fn flush(&mut self) -> std::io::Result<()> {
             Ok(())
+        }
+    }
+
+    #[test]
+    fn sent_uses_actual_special_folder_and_only_accepts_exact_scheduled_id() {
+        const ID: &str = "<88b7da711022743d0c2d6fbf712b6011@scheduled.inlark.invalid>";
+        let credentials = CredentialsOnly {
+            account_id: account_key("sender@example.test"),
+            username: "sender@example.test".into(),
+            password: "synthetic".into(),
+        };
+        let recipient = Address {
+            email: "recipient@example.test".into(),
+            name: None,
+        };
+        let mime = message(
+            &credentials,
+            Recipients {
+                to: vec![recipient],
+                ..Default::default()
+            },
+            "A scheduled message".into(),
+            "fixture".into(),
+            Some(ID),
+        )
+        .unwrap()
+        .formatted();
+        let (headers, _) = mailparse::parse_headers(&mime).unwrap();
+        assert_eq!(headers.get_all_values("Message-ID"), vec![ID]);
+
+        for (stored, expected) in [(ID.to_owned(), true), (format!("extra{ID}"), false)] {
+            let header = format!("Message-ID: {stored}\r\n\r\n");
+            let script = format!(
+                "* OK Offline IMAP fixture\r\na1 OK LOGIN\r\n\
+                 * LIST (\\HasNoChildren) \"/\" \"Fake Sent\"\r\n\
+                 * LIST (\\HasNoChildren \\Sent) \"/\" \"[Gmail]/Gesendet\"\r\na2 OK LIST\r\n\
+                 * 1 EXISTS\r\n* OK [UIDVALIDITY 42] UIDs valid\r\na3 OK [READ-ONLY] EXAMINE\r\n\
+                 * SEARCH 501\r\na4 OK SEARCH\r\n\
+                 * 1 FETCH (UID 501 BODY[HEADER.FIELDS (MESSAGE-ID)]<0> {{{}}}\r\n{})\r\na5 OK FETCH\r\n",
+                header.len(), header
+            );
+            let requests = Arc::new(Mutex::new(Vec::new()));
+            let mut client = imap::Client::new(ScriptedImap {
+                responses: std::io::Cursor::new(script.into_bytes()),
+                requests: requests.clone(),
+            });
+            client.read_greeting().unwrap();
+            let mut imap = client
+                .login("fixture@example.test", "test-only")
+                .ok()
+                .unwrap();
+            assert_eq!(sent_contains_id(&mut imap, ID), Ok(expected));
+            let calls = String::from_utf8(requests.lock().unwrap().clone()).unwrap();
+            assert!(calls.contains(r#"EXAMINE "[Gmail]/Gesendet""#));
+            assert!(calls.contains(&format!(r#"UID SEARCH HEADER Message-ID "{ID}""#)));
+            assert!(calls.contains("BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)]<0.4096>"));
+            assert!(!calls.contains(" STORE ") && !calls.contains(" APPEND "));
         }
     }
 
@@ -1091,6 +1257,7 @@ mod tests {
             },
             "A subject".into(),
             "Text body".into(),
+            None,
         )
         .unwrap();
         let smtp = StubTransport::new_ok();
@@ -1176,6 +1343,7 @@ mod tests {
             },
             "Hello".into(),
             "Body".into(),
+            None,
         )
         .unwrap();
         let accepted = StubTransport::new_ok();

@@ -74,12 +74,17 @@ envelope but does not put their addresses in the delivered message headers.
 Keep at least one To address and use each address only once.
 
 Choose **Schedule send** at review and confirm the local date and time.
-**Scheduled** in the sidebar shows the result and lets you cancel before
-submission. This is an in-memory schedule, not Gmail web's server-side feature.
-Keep the computer awake and inlark open and connected to Gmail. Quitting or
-disconnecting discards the queue. Entries more than two minutes overdue are
-marked missed; rejected and unconfirmed sends are never retried automatically.
-The scheduled submission does not replace or clear an unrelated compose draft.
+**Scheduled** in the sidebar shows the queue and lets you cancel before
+submission. On macOS and Linux, the queue is saved locally per Gmail account
+(OS-private plaintext, not synced or encrypted). There is no sending while
+the app is closed or disconnected. Once you reopen and connect the same account,
+queued messages that are past due are submitted oldest first. Windows and JMAP
+do not offer scheduled mail in this build.
+
+If the app exits during an attempt, the message is marked unconfirmed on
+reopen, not retried. **Check Gmail Sent** looks for the exact Message-ID in
+Gmail's Sent folder. A match confirms the send. A missing match doesn't mean
+the message failed. Scheduled submission never clears unrelated compose drafts.
 
 ## Before relying on this build daily
 

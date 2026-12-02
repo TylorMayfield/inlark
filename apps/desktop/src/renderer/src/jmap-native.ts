@@ -1,4 +1,5 @@
 import type { SmartCategory } from './smart-inbox'
+import type { ScheduledEntry, ScheduledMessage } from './scheduled-mail'
 
 export type NativeAddress = { name?: string | null; email: string }
 export type NativeAccount = { id: string; name: string; isReadOnly: boolean }
@@ -79,7 +80,7 @@ export function nativeJmap(invoke: Invoke) {
   }
 }
 
-function sendGmail(invoke: Invoke, command: 'gmail_send' | 'gmail_send_scheduled') {
+function sendGmail(invoke: Invoke) {
   return (
     accountId: string,
     identityId: string,
@@ -87,7 +88,7 @@ function sendGmail(invoke: Invoke, command: 'gmail_send' | 'gmail_send_scheduled
     subject: string,
     textBody: string,
     copies?: CopyRecipients,
-  ) => invoke<NativeSend>(command, { accountId, identityId, to, subject, textBody, ...copies })
+  ) => invoke<NativeSend>('gmail_send', { accountId, identityId, to, subject, textBody, ...copies })
 }
 
 export function nativeGmail(invoke: Invoke) {
@@ -98,8 +99,21 @@ export function nativeGmail(invoke: Invoke) {
   )
   return {
     ...client,
-    send: sendGmail(invoke, 'gmail_send'),
-    sendScheduled: sendGmail(invoke, 'gmail_send_scheduled'),
+    send: sendGmail(invoke),
+  }
+}
+
+export function nativeGmailSchedule(invoke: Invoke) {
+  return {
+    list: (accountId: string) => invoke<ScheduledEntry[]>('gmail_schedule_list', { accountId }),
+    add: (value: ScheduledMessage) => invoke<ScheduledEntry[]>('gmail_schedule_add', value),
+    cancel: (accountId: string, id: string) =>
+      invoke<ScheduledEntry[]>('gmail_schedule_cancel', { accountId, id }),
+    remove: (accountId: string, id: string) =>
+      invoke<ScheduledEntry[]>('gmail_schedule_remove', { accountId, id }),
+    tick: (accountId: string) => invoke<ScheduledEntry[]>('gmail_schedule_tick', { accountId }),
+    reconcile: (accountId: string, id: string) =>
+      invoke<ScheduledEntry[]>('gmail_schedule_reconcile', { accountId, id }),
   }
 }
 
@@ -127,8 +141,12 @@ export function nativeGmailDrafts(invoke: Invoke) {
     load: (accountId: string) => invoke<GmailDraft | null>('gmail_draft_load', { accountId }),
     save: (accountId: string, draft: GmailDraft) =>
       invoke<void>('gmail_draft_save', { accountId, draft }),
-    clear: (accountId: string, allowPending: boolean) =>
-      invoke<void>('gmail_draft_clear', { accountId, allowPending }),
+    clear: (accountId: string, allowPending: boolean, expectedDraft?: GmailDraft) =>
+      invoke<void>('gmail_draft_clear', {
+        accountId,
+        allowPending,
+        ...(expectedDraft ? { expectedDraft } : {}),
+      }),
   }
 }
 

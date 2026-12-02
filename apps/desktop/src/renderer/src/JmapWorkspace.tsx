@@ -38,6 +38,7 @@ import {
   messageGroups,
   nativeGmail,
   nativeGmailDrafts,
+  nativeGmailSchedule,
   nativeJmap,
   normalizeGmailPassword,
   parseRecipients,
@@ -66,10 +67,9 @@ import {
 } from './smart-inbox'
 
 import {
-  advanceSchedule,
-  scheduledOutcome,
+  canCheckSent,
+  findSentCheck,
   scheduleHorizon,
-  scheduleLimit,
   scheduledTime,
   type ScheduledEntry,
   type ScheduledMessage,
@@ -79,6 +79,7 @@ import {
 const jmap = nativeJmap(invoke)
 const gmail = nativeGmail(invoke)
 const gmailDrafts = nativeGmailDrafts(invoke)
+const gmailSchedule = nativeGmailSchedule(invoke)
 type Provider = 'gmail' | 'jmap'
 const pageSize = 30
 const smartSections: Record<SmartGroup, [string, IconComponent]> = {
@@ -540,7 +541,7 @@ function Composer({
   busyChange: (busy: boolean) => void
   loadedDraft?: GmailDraft | null
   gmailMode: boolean
-  scheduleMessage?: (value: ScheduledMessage, releaseDraft: () => Promise<void>) => Promise<boolean>
+  scheduleMessage?: (value: ScheduledMessage, expectedDraft?: GmailDraft) => Promise<boolean>
 }) {
   const [identity, setIdentity] = useState(identities[0]?.id || '')
   const [draft, setDraft] = useState<GmailDraft>(() => ({ ...blankGmailDraft(), ...loadedDraft }))
@@ -725,16 +726,14 @@ function Composer({
       await queue.current
       const queued = await scheduleMessage(
         { accountId, identityId: identity, recipients, subject, body, sendAt },
-        async () => {
-          if (local) await gmailDrafts.clear(accountId, false)
-        },
+        local ? latest.current : undefined,
       )
       if (!queued)
         setStatus(
-          'Could not schedule this message. Choose a later time or cancel a queued message first.',
+          'Could not schedule this message. Check the time and try again when Scheduled is idle.',
         )
     } catch {
-      setStatus('Could not move the draft to Scheduled. The message was not queued.')
+      setStatus('Could not confirm scheduling. Check Scheduled before trying again.')
     } finally {
       sending.current = false
       setBusy(false)
@@ -924,9 +923,9 @@ function Composer({
                   </p>
                 )}
                 <p className="text-xs text-muted">
-                  Keep inlark open, your computer awake, and Gmail connected. Quitting or
-                  disconnecting discards the schedule. A missed or unconfirmed send is not retried
-                  automatically.
+                  The queue stays saved on this device. If Inlark is closed or disconnected at the
+                  scheduled time, it sends after you reopen it and reconnect Gmail. Unconfirmed
+                  sends are checked in Sent, never retried automatically.
                 </p>
                 <button
                   type="button"
@@ -994,7 +993,6 @@ const outboxLabels: Record<OutboxState, string> = {
   submitted: 'Accepted by Gmail',
   rejected: 'Rejected by Gmail',
   uncertain: 'Unconfirmed · check Sent before trying again',
-  missed: 'Missed · not sent',
   cancelled: 'Cancelled · not sent',
 }
 
@@ -1002,11 +1000,19 @@ function ScheduledOutbox({
   entries,
   cancel,
   remove,
+  reconcile,
+  busy,
+  ready,
+  error,
   close,
 }: {
   entries: ScheduledEntry[]
-  cancel: (id: number) => void
-  remove: (id: number) => void
+  cancel: (id: string) => void
+  remove: (id: string) => void
+  reconcile: (id: string) => void
+  busy: boolean
+  ready: boolean
+  error: string
   close: () => void
 }) {
   return (
@@ -1018,21 +1024,31 @@ function ScheduledOutbox({
         <div>
           <h2 className="text-lg font-semibold">Scheduled</h2>
           <p className={muted + ' mt-1'}>
-            This session only. Keep inlark open and Gmail connected.
+            Saved on this device. Overdue messages send after Gmail reconnects.
           </p>
         </div>
         <button type="button" aria-label="Close Scheduled" className={button} onClick={close}>
           <X size={15} aria-hidden />
         </button>
       </header>
-      {!entries.length && (
+      {error && (
+        <p role="alert" className="mb-3 text-sm text-muted">
+          {error}
+        </p>
+      )}
+      {!ready && !error && (
+        <p role="status" className={muted}>
+          Loading saved schedule…
+        </p>
+      )}
+      {ready && !entries.length && !error && (
         <p className={muted}>
           No scheduled messages. Choose Schedule send when reviewing a new message.
         </p>
       )}
       <ul className="grid gap-2">
         {[...entries]
-          .sort((a, b) => a.sendAt - b.sendAt || a.id - b.id)
+          .sort((a, b) => a.sendAt - b.sendAt || a.id.localeCompare(b.id))
           .map((entry) => (
             <li key={entry.id} className="rounded-md border border-border-strong px-3 py-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1041,20 +1057,51 @@ function ScheduledOutbox({
                     {entry.subject || '(No subject)'}
                   </p>
                   <p className="text-xs text-muted">
-                    {new Date(entry.sendAt).toLocaleString()} · {outboxLabels[entry.state]}
+                    {new Date(entry.sendAt).toLocaleString()} ·{' '}
+                    {entry.confirmedInSent ? 'Confirmed in Gmail Sent' : outboxLabels[entry.state]}
                   </p>
                 </div>
-                {entry.state === 'queued' ? (
-                  <button className={button} type="button" onClick={() => cancel(entry.id)}>
-                    Cancel send
-                  </button>
-                ) : (
-                  entry.state !== 'sending' && (
-                    <button className={button} type="button" onClick={() => remove(entry.id)}>
-                      Remove
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {canCheckSent(entry) && (
+                    <button
+                      className={button}
+                      type="button"
+                      disabled={busy}
+                      onClick={() => reconcile(entry.id)}
+                    >
+                      Check Gmail Sent
                     </button>
-                  )
-                )}
+                  )}
+                  {entry.state === 'queued' ? (
+                    <button
+                      className={button}
+                      type="button"
+                      disabled={busy}
+                      onClick={() => cancel(entry.id)}
+                    >
+                      Cancel send
+                    </button>
+                  ) : (
+                    entry.state !== 'sending' && (
+                      <button
+                        className={button}
+                        type="button"
+                        disabled={busy}
+                        onClick={() => {
+                          if (
+                            entry.state !== 'uncertain' ||
+                            window.confirm(
+                              'Remove this unconfirmed message from Scheduled? Check Gmail Sent before sending it again.',
+                            )
+                          )
+                            remove(entry.id)
+                        }}
+                      >
+                        Remove
+                      </button>
+                    )
+                  )}
+                </div>
               </div>
               {entry.state !== 'submitted' && (
                 <details className="mt-2 break-words text-xs text-muted">
@@ -1107,11 +1154,13 @@ function Mail({
   const [showOutbox, setShowOutbox] = useState(false)
   const [scheduleEntries, setScheduleEntries] = useState<ScheduledEntry[]>([])
   const scheduled = useRef<ScheduledEntry[]>([])
-  const sendingScheduled = useRef(false)
-  const scheduleId = useRef(0)
+  const scheduleLock = useRef(false)
+  const [scheduleBusy, setScheduleBusy] = useState(false)
+  const [scheduleError, setScheduleError] = useState('')
+  const [scheduleReady, setScheduleReady] = useState(false)
+  const nextSentCheck = useRef(0)
+  const sentChecked = useRef(new Set<string>())
   const queuedCount = scheduleEntries.filter((entry) => entry.state === 'queued').length
-  const pendingSchedule =
-    !!queuedCount || scheduleEntries.some((entry) => entry.state === 'sending')
   const account = session.accounts.find((a) => a.id === accountId)
   const folderResult = useRemote<NativeFolder[]>(JSON.stringify([accountId, refresh]), async () =>
     (await client.mailboxes(accountId)).mailboxes.sort(
@@ -1199,72 +1248,137 @@ function Mail({
   }, [canCompose, folderId, showOutbox])
 
   function updateSchedule(next: ScheduledEntry[]) {
+    const previous = scheduled.current
+    if (
+      next.some(
+        (entry) =>
+          entry.state === 'submitted' &&
+          !previous.some((old) => old.id === entry.id && old.state === 'submitted'),
+      )
+    ) {
+      setRefresh((value) => value + 1)
+    }
     scheduled.current = next
     setScheduleEntries(next)
+    setScheduleReady(true)
   }
 
   useEffect(() => {
-    if (provider !== 'gmail') return
-    const tick = async () => {
-      if (disconnectingNow.current || !accountId) return
-      const current = scheduled.current
-      const { entries, due } = advanceSchedule(
-        current,
-        Date.now(),
-        accountId,
-        sendingScheduled.current || sendBusy,
-      )
-      if (entries.some((entry, index) => entry !== current[index])) updateSchedule(entries)
-      if (!due) return
-      sendingScheduled.current = true
-      let state: OutboxState
+    if (provider !== 'gmail' || draftSupport.value !== true || !accountId) return
+    let stopped = false
+    let lastRead = 0
+    const sync = async (processDue: boolean) => {
+      if (stopped || disconnectingNow.current || scheduleLock.current || sendBusy) return
+      scheduleLock.current = true
       try {
-        const { to, cc, bcc } = due.recipients
-        state = scheduledOutcome(
-          await gmail.sendScheduled(due.accountId, due.identityId, to, due.subject, due.body, {
-            cc,
-            bcc,
-          }),
+        let entries = processDue
+          ? await gmailSchedule.tick(accountId)
+          : await gmailSchedule.list(accountId)
+        if (stopped) return
+        lastRead = Date.now()
+        updateSchedule(entries)
+        setScheduleError('')
+        const overdue = entries.some(
+          (entry) => entry.state === 'queued' && entry.sendAt <= Date.now(),
         )
+        const check = overdue ? undefined : findSentCheck(entries, sentChecked.current)
+        if (check && Date.now() >= nextSentCheck.current) {
+          sentChecked.current.add(check.id)
+          nextSentCheck.current = Date.now() + 15_000
+          try {
+            entries = await gmailSchedule.reconcile(accountId, check.id)
+            if (!stopped) updateSchedule(entries)
+          } catch {
+            // Sent lookup is best-effort. It must never make a send retryable.
+          }
+        }
       } catch {
-        state = scheduledOutcome()
+        if (!stopped) setScheduleError('Could not read the saved queue. It has not been cleared.')
+      } finally {
+        scheduleLock.current = false
       }
-      sendingScheduled.current = false
-      updateSchedule(
-        scheduled.current.map((entry) => (entry.id === due.id ? { ...entry, state } : entry)),
+    }
+    // Reopen from disk and process overdue work on a timer. The native queue owns
+    // the clock, ordering, and crash-safe claim before any SMTP call.
+    void sync(false)
+    const interval = window.setInterval(() => {
+      const now = Date.now()
+      const due = scheduled.current.some((entry) => entry.state === 'queued' && entry.sendAt <= now)
+      if (due || now < lastRead || now - lastRead >= 15_000) void sync(due)
+    }, 2000)
+    return () => {
+      stopped = true
+      window.clearInterval(interval)
+    }
+  }, [provider, accountId, draftSupport.value, sendBusy])
+
+  // UI changes and polling share a lock so an older snapshot cannot overwrite a
+  // more recent mutation. The native store also locks across app instances.
+  async function scheduleAction(action: () => Promise<ScheduledEntry[]>, checkedId?: string) {
+    if (disconnectingNow.current || scheduleLock.current) {
+      setNotice('Scheduled mail is updating. Try again in a moment.')
+      return
+    }
+    scheduleLock.current = true
+    setScheduleBusy(true)
+    try {
+      const next = await action()
+      updateSchedule(next)
+      setScheduleError('')
+      if (checkedId) {
+        sentChecked.current.add(checkedId)
+        setNotice(
+          next.some((entry) => entry.id === checkedId && entry.confirmedInSent)
+            ? 'Found the message in Gmail Sent.'
+            : 'No matching message in Gmail Sent yet. Inlark did not resend it.',
+        )
+      } else setNotice('')
+    } catch {
+      setNotice(
+        checkedId
+          ? 'Could not check Gmail Sent. Inlark did not resend the message.'
+          : 'Could not update Scheduled. Check the queue before trying again.',
       )
-      if (state === 'submitted') setRefresh((value) => value + 1)
+    } finally {
+      setScheduleBusy(false)
+      scheduleLock.current = false
     }
-    const interval = window.setInterval(() => void tick(), 1000)
-    return () => window.clearInterval(interval)
-  }, [provider, accountId, sendBusy])
+  }
 
-  useEffect(() => {
-    if (!pendingSchedule) return
-    const warn = (event: BeforeUnloadEvent) => {
-      event.preventDefault()
-      event.returnValue = true
-    }
-    window.addEventListener('beforeunload', warn)
-    return () => window.removeEventListener('beforeunload', warn)
-  }, [pendingSchedule])
-
-  async function addScheduled(value: ScheduledMessage, releaseDraft: () => Promise<void>) {
+  async function addScheduled(value: ScheduledMessage, expectedDraft?: GmailDraft) {
     const now = Date.now()
     if (
       value.accountId !== accountId ||
       value.sendAt < now + 5000 ||
       value.sendAt > now + scheduleHorizon ||
-      scheduled.current.length >= scheduleLimit
+      disconnectingNow.current ||
+      scheduleLock.current
     )
       return false
-    await releaseDraft()
-    updateSchedule([...scheduled.current, { ...value, id: ++scheduleId.current, state: 'queued' }])
-    setCompose(false)
-    setSelected('')
-    setShowOutbox(true)
-    return true
+    scheduleLock.current = true
+    try {
+      const next = await gmailSchedule.add(value)
+      updateSchedule(next)
+      setScheduleError('')
+      setNotice('Message saved in Scheduled.')
+      if (expectedDraft) {
+        try {
+          await gmailDrafts.clear(accountId, false, expectedDraft)
+        } catch {
+          setNotice(
+            'Message saved in Scheduled, but the compose draft was kept. Do not send the same copy twice.',
+          )
+        }
+      }
+      setCompose(false)
+      setSelected('')
+      setShowOutbox(true)
+      return true
+    } finally {
+      scheduleLock.current = false
+    }
   }
+
   function applySearch(text: string) {
     setSearch(text.trim())
     setPage(0)
@@ -1278,13 +1392,11 @@ function Mail({
     applySearch('')
   }
   async function disconnect() {
-    if (disconnectingNow.current || sendBusy || compose || sendingScheduled.current) return
-    const pending = scheduled.current.some((entry) => entry.state === 'queued')
-    if (
-      pending &&
-      !window.confirm('Disconnect and discard the scheduled messages that have not been sent?')
-    )
+    if (disconnectingNow.current || sendBusy || compose) return
+    if (scheduleLock.current) {
+      setNotice('Scheduled mail is updating. Try Disconnect again in a moment.')
       return
+    }
     disconnectingNow.current = true
     setDisconnecting(true)
     try {
@@ -1389,7 +1501,7 @@ function Mail({
                 </div>
               )
             })}
-            {provider === 'gmail' && (
+            {provider === 'gmail' && draftSupport.value === true && (
               <button
                 type="button"
                 aria-current={showOutbox ? 'page' : undefined}
@@ -1423,12 +1535,7 @@ function Mail({
               className="inline-flex items-center gap-1.5 rounded-md px-2 py-1.5 text-xs text-muted hover:bg-hover focus-visible:outline-2"
               type="button"
               onClick={() => void disconnect()}
-              disabled={
-                sendBusy ||
-                disconnecting ||
-                compose ||
-                scheduleEntries.some((entry) => entry.state === 'sending')
-              }
+              disabled={sendBusy || disconnecting || compose || scheduleBusy}
             >
               <MailMinus size={14} aria-hidden /> {disconnecting ? 'Disconnecting…' : 'Disconnect'}
             </button>
@@ -1446,24 +1553,15 @@ function Mail({
         >
           {showOutbox ? (
             <ScheduledOutbox
-              entries={scheduleEntries.filter((entry) => entry.accountId === accountId)}
-              cancel={(id) =>
-                updateSchedule(
-                  scheduled.current.map((entry) =>
-                    entry.id === id && entry.state === 'queued'
-                      ? { ...entry, state: 'cancelled' }
-                      : entry,
-                  ),
-                )
+              entries={scheduleEntries}
+              cancel={(id) => void scheduleAction(() => gmailSchedule.cancel(accountId, id))}
+              remove={(id) => void scheduleAction(() => gmailSchedule.remove(accountId, id))}
+              reconcile={(id) =>
+                void scheduleAction(() => gmailSchedule.reconcile(accountId, id), id)
               }
-              remove={(id) =>
-                updateSchedule(
-                  scheduled.current.filter(
-                    (entry) =>
-                      entry.id !== id || entry.state === 'queued' || entry.state === 'sending',
-                  ),
-                )
-              }
+              busy={scheduleBusy}
+              ready={scheduleReady}
+              error={scheduleError}
               close={() => setShowOutbox(false)}
             />
           ) : (
@@ -1658,7 +1756,9 @@ function Mail({
                     accountId={accountId}
                     identities={identities.value}
                     gmailMode={provider === 'gmail'}
-                    scheduleMessage={provider === 'gmail' ? addScheduled : undefined}
+                    scheduleMessage={
+                      provider === 'gmail' && draftSupport.value === true ? addScheduled : undefined
+                    }
                     loadedDraft={provider === 'gmail' ? draftResult.value : undefined}
                     close={() => setCompose(false)}
                     busyChange={setSendBusy}

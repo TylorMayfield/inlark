@@ -4,6 +4,7 @@ import {
   messageGroups,
   nativeGmail,
   nativeGmailDrafts,
+  nativeGmailSchedule,
   nativeJmap,
   normalizeGmailPassword,
   parseRecipients,
@@ -94,34 +95,51 @@ describe('native JMAP renderer contract', () => {
     await drafts.load('gmail-test')
     await drafts.save('gmail-test', draft)
     await drafts.clear('gmail-test', true)
+    await drafts.clear('gmail-test', false, draft)
     expect(invoke.mock.calls).toEqual([
       ['gmail_drafts_supported'],
       ['gmail_draft_load', { accountId: 'gmail-test' }],
       ['gmail_draft_save', { accountId: 'gmail-test', draft }],
       ['gmail_draft_clear', { accountId: 'gmail-test', allowPending: true }],
+      ['gmail_draft_clear', { accountId: 'gmail-test', allowPending: false, expectedDraft: draft }],
     ])
   })
 
-  it('uses a separate native command for scheduled mail and preserves Cc/Bcc in the contract', async () => {
+  it('separates scheduling and Sent lookup from direct submission', async () => {
     const invoke = vi.fn(
       async <T>(_name: string, _args?: Record<string, unknown>) => undefined as T,
     )
     const gmail = nativeGmail(invoke)
+    const schedule = nativeGmailSchedule(invoke)
     const to = [{ email: 'to@example.test' }]
     const copies = { cc: [{ email: 'cc@example.test' }], bcc: [{ email: 'bcc@example.test' }] }
-    await gmail.send('account', 'gmail', to, 'subject', 'body', copies)
-    await gmail.sendScheduled('account', 'gmail', to, 'subject', 'body', copies)
-    const args = {
-      accountId: 'account',
+    const accountId = 'gmail-test'
+    const value = {
+      accountId,
       identityId: 'gmail',
-      to,
-      subject: 'subject',
-      textBody: 'body',
-      ...copies,
+      recipients: { to, ...copies },
+      subject: 'Subject',
+      body: 'Body',
+      sendAt: Date.UTC(2026, 11, 4),
     }
+    await gmail.send(accountId, 'gmail', to, 'Subject', 'Body', copies)
+    await schedule.add(value)
+    await schedule.list(accountId)
+    await schedule.tick(accountId)
+    await schedule.reconcile(accountId, 'id')
+    await schedule.cancel(accountId, 'id')
+    await schedule.remove(accountId, 'id')
     expect(invoke.mock.calls).toEqual([
-      ['gmail_send', args],
-      ['gmail_send_scheduled', args],
+      [
+        'gmail_send',
+        { accountId, identityId: 'gmail', to, subject: 'Subject', textBody: 'Body', ...copies },
+      ],
+      ['gmail_schedule_add', value],
+      ['gmail_schedule_list', { accountId }],
+      ['gmail_schedule_tick', { accountId }],
+      ['gmail_schedule_reconcile', { accountId, id: 'id' }],
+      ['gmail_schedule_cancel', { accountId, id: 'id' }],
+      ['gmail_schedule_remove', { accountId, id: 'id' }],
     ])
   })
 

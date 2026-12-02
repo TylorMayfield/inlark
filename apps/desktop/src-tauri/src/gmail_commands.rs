@@ -1,5 +1,8 @@
 //! Run synchronous IMAP and SMTP adapters off the Tauri event/webview thread.
 use crate::gmail_drafts::{Draft, Store};
+use crate::gmail_schedule::{
+    Entry as ScheduledEntry, Input as ScheduleInput, Store as ScheduleStore,
+};
 use inlark_tauri_preview::gmail::{
     self as mail, Address, Connected, Email, Folders, GmailState, Identity, Page, Recipients,
     SendOutcome,
@@ -112,12 +115,13 @@ pub async fn gmail_draft_clear(
     drafts: State<'_, Store>,
     account_id: String,
     allow_pending: bool,
+    expected_draft: Option<Draft>,
 ) -> Result<()> {
     let state = state.inner().clone();
     let drafts = drafts.inner().clone();
     blocking(move || {
         mail::require_account(&state, &account_id)?;
-        drafts.clear(&account_id, allow_pending)
+        drafts.clear(&account_id, allow_pending, expected_draft.as_ref())
     })
     .await
 }
@@ -188,35 +192,129 @@ pub async fn gmail_send(
     .await
 }
 
-/// A due item from the session-only send queue is already independent of the
-/// composer. Send immediately through the same Gmail validation/SMTP path
-/// without modifying an unrelated composer draft or its pending-send guard.
 #[tauri::command]
-pub async fn gmail_send_scheduled(
+pub async fn gmail_schedule_list(
     state: State<'_, GmailState>,
+    queue: State<'_, ScheduleStore>,
+    account_id: String,
+) -> Result<Vec<ScheduledEntry>> {
+    let state = state.inner().clone();
+    let queue = queue.inner().clone();
+    blocking(move || {
+        mail::require_account(&state, &account_id)?;
+        queue.list(&account_id)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn gmail_schedule_add(
+    state: State<'_, GmailState>,
+    queue: State<'_, ScheduleStore>,
     account_id: String,
     identity_id: String,
-    to: Vec<Address>,
-    cc: Option<Vec<Address>>,
-    bcc: Option<Vec<Address>>,
+    recipients: Recipients,
     subject: String,
-    text_body: String,
-) -> Result<SendOutcome> {
+    body: String,
+    send_at: u64,
+) -> Result<Vec<ScheduledEntry>> {
     let state = state.inner().clone();
+    let queue = queue.inner().clone();
     blocking(move || {
-        let recipients = Recipients {
-            to,
-            cc: cc.unwrap_or_default(),
-            bcc: bcc.unwrap_or_default(),
-        };
-        mail::send(
+        mail::validate_submission(
             &state,
             &account_id,
             &identity_id,
-            recipients,
-            subject,
-            text_body,
+            &recipients,
+            &subject,
+            &body,
+        )?;
+        queue.add(
+            &account_id,
+            ScheduleInput {
+                identity_id,
+                recipients,
+                subject,
+                body,
+                send_at,
+            },
         )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn gmail_schedule_cancel(
+    state: State<'_, GmailState>,
+    queue: State<'_, ScheduleStore>,
+    account_id: String,
+    id: String,
+) -> Result<Vec<ScheduledEntry>> {
+    let state = state.inner().clone();
+    let queue = queue.inner().clone();
+    blocking(move || {
+        mail::require_account(&state, &account_id)?;
+        queue.cancel(&account_id, &id)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn gmail_schedule_remove(
+    state: State<'_, GmailState>,
+    queue: State<'_, ScheduleStore>,
+    account_id: String,
+    id: String,
+) -> Result<Vec<ScheduledEntry>> {
+    let state = state.inner().clone();
+    let queue = queue.inner().clone();
+    blocking(move || {
+        mail::require_account(&state, &account_id)?;
+        queue.remove(&account_id, &id)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn gmail_schedule_tick(
+    state: State<'_, GmailState>,
+    queue: State<'_, ScheduleStore>,
+    account_id: String,
+) -> Result<Vec<ScheduledEntry>> {
+    let state = state.inner().clone();
+    let queue = queue.inner().clone();
+    blocking(move || {
+        mail::require_account(&state, &account_id)?;
+        queue.tick(&account_id, |entry| {
+            let input = entry.input();
+            mail::send_with_id(
+                &state,
+                &account_id,
+                &input.identity_id,
+                input.recipients.clone(),
+                input.subject.clone(),
+                input.body.clone(),
+                Some(&entry.message_id()),
+            )
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn gmail_schedule_reconcile(
+    state: State<'_, GmailState>,
+    queue: State<'_, ScheduleStore>,
+    account_id: String,
+    id: String,
+) -> Result<Vec<ScheduledEntry>> {
+    let state = state.inner().clone();
+    let queue = queue.inner().clone();
+    blocking(move || {
+        mail::require_account(&state, &account_id)?;
+        queue.reconcile(&account_id, &id, |entry| {
+            mail::find_in_sent(&state, &account_id, &entry.message_id())
+        })
     })
     .await
 }

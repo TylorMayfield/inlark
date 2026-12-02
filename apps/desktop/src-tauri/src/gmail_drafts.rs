@@ -16,6 +16,8 @@ pub struct Draft {
 }
 
 #[cfg(unix)]
+pub(crate) use unix::Locked;
+#[cfg(unix)]
 pub use unix::Store;
 #[cfg(not(unix))]
 #[derive(Clone)]
@@ -31,7 +33,7 @@ impl Store {
     pub fn save(&self, _: &str, _: Draft) -> Result<()> {
         self.load("").map(|_| ())
     }
-    pub fn clear(&self, _: &str, _: bool) -> Result<()> {
+    pub fn clear(&self, _: &str, _: bool, _: Option<&Draft>) -> Result<()> {
         self.load("").map(|_| ())
     }
 }
@@ -76,6 +78,10 @@ mod unix {
             Self(path.join("gmail-drafts-v1"))
         }
 
+        pub(crate) fn queue(path: PathBuf) -> Self {
+            Self(path.join("gmail-schedule-v1"))
+        }
+
         pub fn load(&self, account: &str) -> Result<Option<Draft>> {
             self.lock(account)?.load()
         }
@@ -99,9 +105,24 @@ mod unix {
             }
         }
 
-        pub fn clear(&self, account: &str, allow_pending: bool) -> Result<()> {
+        pub fn clear(
+            &self,
+            account: &str,
+            allow_pending: bool,
+            expected: Option<&Draft>,
+        ) -> Result<()> {
             let locked = self.lock(account)?;
-            if !allow_pending {
+            if let Some(expected) = expected {
+                match locked.load()? {
+                    None => return Ok(()),
+                    Some(saved) if !saved.submission_pending && &saved == expected => (),
+                    _ => {
+                        return Err(
+                            "The Gmail draft changed; the scheduled message remains queued.",
+                        )
+                    }
+                }
+            } else if !allow_pending {
                 locked.check_not_pending()?;
             }
             locked.clear()
@@ -134,7 +155,7 @@ mod unix {
             outcome
         }
 
-        fn lock(&self, account: &str) -> Result<Locked<'_>> {
+        pub(crate) fn lock(&self, account: &str) -> Result<Locked<'_>> {
             let key = account.strip_prefix("gmail-").ok_or(READ_ERROR)?;
             if key.len() != 64 || !key.bytes().all(|byte| byte.is_ascii_hexdigit()) {
                 return Err(READ_ERROR);
@@ -200,7 +221,7 @@ mod unix {
         }
     }
 
-    struct Locked<'a> {
+    pub(crate) struct Locked<'a> {
         directory: &'a Path,
         target: PathBuf,
         _lock: File,
@@ -208,6 +229,17 @@ mod unix {
 
     impl Locked<'_> {
         fn load(&self) -> Result<Option<Draft>> {
+            let draft = self.load_json::<Draft>(MAX_JSON)?;
+            if let Some(draft) = &draft {
+                draft.validate().map_err(|_| READ_ERROR)?;
+            }
+            Ok(draft)
+        }
+
+        pub(crate) fn load_json<T: serde::de::DeserializeOwned>(
+            &self,
+            maximum: u64,
+        ) -> Result<Option<T>> {
             let file = match private_file().read(true).open(&self.target) {
                 Ok(file) => file,
                 Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
@@ -215,15 +247,15 @@ mod unix {
             };
             verify_file(&file)?;
             let mut bytes = Vec::new();
-            file.take(MAX_JSON + 1)
+            file.take(maximum + 1)
                 .read_to_end(&mut bytes)
                 .map_err(|_| READ_ERROR)?;
-            if bytes.len() as u64 > MAX_JSON {
+            if bytes.len() as u64 > maximum {
                 return Err(READ_ERROR);
             }
-            let draft: Draft = serde_json::from_slice(&bytes).map_err(|_| READ_ERROR)?;
-            draft.validate().map_err(|_| READ_ERROR)?;
-            Ok(Some(draft))
+            serde_json::from_slice(&bytes)
+                .map(Some)
+                .map_err(|_| READ_ERROR)
         }
 
         fn check_not_pending(&self) -> Result<()> {
@@ -235,9 +267,17 @@ mod unix {
         }
 
         fn write(&self, draft: &Draft) -> Result<()> {
+            self.write_json(draft, MAX_JSON)
+        }
+
+        pub(crate) fn write_json<T: Serialize + ?Sized>(
+            &self,
+            value: &T,
+            maximum: u64,
+        ) -> Result<()> {
             static NEXT: AtomicU64 = AtomicU64::new(0);
-            let bytes = serde_json::to_vec(draft).map_err(|_| WRITE_ERROR)?;
-            if bytes.len() as u64 > MAX_JSON {
+            let bytes = serde_json::to_vec(value).map_err(|_| WRITE_ERROR)?;
+            if bytes.len() as u64 > maximum {
                 return Err(WRITE_ERROR);
             }
             let temp = self.target.with_extension(format!(
@@ -378,9 +418,9 @@ mod tests {
         );
         let discarded_temp = temp.folder().join(format!("{}.tmp-fixture", &A[6..]));
         fs::write(&discarded_temp, "old temp bytes").unwrap();
-        reopened.clear(A, true).unwrap();
+        reopened.clear(A, true, None).unwrap();
         assert!(!discarded_temp.exists());
-        reopened.clear(A, true).unwrap();
+        reopened.clear(A, true, None).unwrap();
         assert_eq!(store.load(A), Ok(None));
     }
 
@@ -391,7 +431,7 @@ mod tests {
         let outcome = store
             .submit(A, draft(), || {
                 assert!(
-                    temp.store().clear(A, false).is_err(),
+                    temp.store().clear(A, false, None).is_err(),
                     "another operation is blocked during SMTP"
                 );
                 Ok(SendOutcome::Uncertain { reason: "fixture" })
@@ -405,7 +445,7 @@ mod tests {
             .submit(A, draft(), || panic!("must not retry"))
             .is_err());
         assert_eq!(reopened.load(B), Ok(None));
-        reopened.clear(A, true).unwrap();
+        reopened.clear(A, true, None).unwrap();
         let crashed = std::panic::catch_unwind(|| {
             let _ = store.submit(A, draft(), || panic!("simulated crash"));
         });
@@ -468,6 +508,28 @@ mod tests {
         assert!(store.load(B).is_err());
     }
     #[test]
+    fn conditionally_clears_only_the_exact_unsubmitted_draft() {
+        let temp = Temp::new();
+        let store = temp.store();
+        let original = draft();
+        assert_eq!(store.clear(A, false, Some(&original)), Ok(()));
+        let mut newer = original.clone();
+        newer.body.push_str(" with a newer edit");
+        store.save(A, newer.clone()).unwrap();
+        assert!(store.clear(A, false, Some(&original)).is_err());
+        assert_eq!(store.load(A), Ok(Some(newer.clone())));
+        store.clear(A, false, Some(&newer)).unwrap();
+        assert_eq!(store.load(A), Ok(None));
+        store
+            .submit(A, newer.clone(), || {
+                Ok(SendOutcome::Uncertain { reason: "fixture" })
+            })
+            .unwrap();
+        assert!(store.clear(A, true, Some(&newer)).is_err());
+        assert!(store.load(A).unwrap().unwrap().submission_pending);
+    }
+
+    #[test]
     fn stale_empty_save_or_unacknowledged_discard_cannot_clear_pending_submission() {
         let temp = Temp::new();
         let store = temp.store();
@@ -485,9 +547,9 @@ mod tests {
             submission_pending: false,
         };
         assert!(store.save(A, empty).is_err());
-        assert!(store.clear(A, false).is_err());
+        assert!(store.clear(A, false, None).is_err());
         assert!(store.load(A).unwrap().unwrap().submission_pending);
-        store.clear(A, true).unwrap();
+        store.clear(A, true, None).unwrap();
         assert!(store.load(A).unwrap().is_none());
     }
 }

@@ -27,8 +27,8 @@ directly.
   group Gmail messages on the current page without changing Gmail labels.
 - Edit and recover a local Gmail draft on macOS or Linux. Unconfirmed sends
   are never retried automatically.
-- Schedule Gmail messages while inlark stays open and connected. The schedule
-  is discarded if you quit or disconnect.
+- Schedule Gmail messages on macOS or Linux. The queue stays on this device;
+  overdue messages send after you reopen the app and reconnect Gmail.
 - Connect to a generic JMAP server using its exact HTTPS session URL.
 
 This is a work-in-progress fork, not a feature-equivalent release. No signed
