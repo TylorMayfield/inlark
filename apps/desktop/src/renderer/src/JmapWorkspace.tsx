@@ -28,6 +28,7 @@ import {
   SlidersHorizontal,
   SquarePen,
   Star,
+  Terminal,
   Trash2,
   UserRound,
   X,
@@ -41,8 +42,17 @@ import { NativeMailBody } from './NativeMailBody'
 import { ContactsDirectory } from './ContactsDirectory'
 import { GmailDraftsPanel } from './GmailDraftsPanel'
 import { buildGmailSearch, emptyGmailFilters, gmailSearchFolder } from './gmail-search'
+import { CodexEmailBridge, makeCodexEmailContext } from './codex-email'
 import { SenderCleanupPanel, useSenderCleanup } from './SenderCleanup'
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import {
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from 'react'
 import {
   blankGmailDraft,
   chooseFolder,
@@ -1834,6 +1844,17 @@ function Mail({
     ['Labels', folders.filter((folder) => !folder.role)],
   ]
   const canCompose = account?.isReadOnly === false && !compose && !disconnecting
+  const codexEmail = useContext(CodexEmailBridge)
+  const clearEmailScope = codexEmail?.clearEmailScope
+  useLayoutEffect(() => () => clearEmailScope?.(), [accountId, clearEmailScope])
+  const readerIdentity = useRef({ accountId, selected, canCompose })
+  useLayoutEffect(() => {
+    readerIdentity.current = { accountId, selected, canCompose }
+    return () => {
+      readerIdentity.current = { accountId: '', selected: '', canCompose: false }
+    }
+  }, [accountId, selected, canCompose])
+
   useEffect(() => {
     if (searchOpen) searchField.current?.focus()
   }, [searchOpen])
@@ -2225,6 +2246,52 @@ function Mail({
     setComposeSeed(responseDraft(mode, source, messageText(source), when(source.receivedAt)))
     setComposeEpoch((epoch) => epoch + 1)
     setCompose(true)
+  }
+
+  function askCodexAbout(source: NativeBody) {
+    if (!codexEmail?.enabled || !selected) return
+    const isCurrent = () =>
+      !disconnectingNow.current &&
+      readerIdentity.current.accountId === accountId &&
+      readerIdentity.current.selected === selected
+    codexEmail.askAbout({
+      context: makeCodexEmailContext(
+        source.subject ?? '',
+        addresses(source.from),
+        messageText(source),
+      ),
+      isCurrent,
+      openReply:
+        provider === 'gmail' &&
+        canCompose &&
+        !['drafts', 'junk', 'trash'].includes(activeFolder?.role ?? '')
+          ? async (body) => {
+              function assertCurrent() {
+                if (!isCurrent() || !readerIdentity.current.canCompose) {
+                  throw new Error('Reopen the original email before using this reply.')
+                }
+              }
+              assertCurrent()
+              if (draftSupport.value === undefined)
+                throw new Error('Draft storage is unavailable. Try again in a moment.')
+              if (draftSupport.value) {
+                const saved = await gmailDrafts.load(accountId)
+                if (saved)
+                  throw new Error(
+                    'You already have a saved draft. Finish or discard it before using this reply.',
+                  )
+              }
+              assertCurrent()
+              const seed = responseDraft('reply', source, '', when(source.receivedAt))
+              if (!seed.draft.recipient) throw new Error('This message has no valid reply address.')
+              seed.draft.body = body.trim()
+              setNotice('')
+              setComposeSeed(seed)
+              setComposeEpoch((epoch) => epoch + 1)
+              setCompose(true)
+            }
+          : undefined,
+    })
   }
 
   async function changeMessage(action: 'archive' | 'read') {
@@ -3036,6 +3103,16 @@ function Mail({
                       <h2 className="mb-4 break-words text-2xl font-semibold tracking-tight">
                         {message.value.subject || '(No subject)'}
                       </h2>
+                      {codexEmail?.enabled && (
+                        <button
+                          type="button"
+                          className={button + ' mr-2 mb-2 inline-flex items-center gap-1.5 text-xs'}
+                          aria-label="Ask Codex about this email"
+                          onClick={() => message.value && askCodexAbout(message.value)}
+                        >
+                          <Terminal size={14} aria-hidden /> Ask Codex
+                        </button>
+                      )}
                       {conversationEnabled && !compose && (
                         <ProjectLink
                           key={selected}

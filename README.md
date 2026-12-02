@@ -50,8 +50,9 @@ directly.
   deleting a project does not change Gmail.
 - Enable the optional Codex command bar in the native Settings. It can show
   local CLI version and sign-in status, and invoke the CLI's built-in updater
-  when supported on macOS or Linux. The command bar sends only explicitly typed text, never
-  email or project context.
+  when supported on macOS or Linux. By default the command bar sends only the
+  prompt. From an email, you can preview and include that message’s text, then
+  open a generated reply in the regular compose-and-review flow.
 - Connect to a generic JMAP server using its exact HTTPS session URL.
 
 This is a work-in-progress fork, not a feature-equivalent release. No signed
