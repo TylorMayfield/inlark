@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import {
   ArrowUpRight,
-  FileText,
+  Check,
   Mail,
   RefreshCw,
   Reply,
@@ -11,6 +11,7 @@ import {
   X,
 } from '@inlark/ui/icons'
 import './codex-settings.css'
+import './codex-command.css'
 import { CodexEmailBridge, type CodexEmailSelection } from './codex-email'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 
@@ -47,8 +48,7 @@ export function CodexControls({ children }: { children: ReactNode }) {
   const [includeEmail, setIncludeEmail] = useState(false)
   const [replySource, setReplySource] = useState<CodexEmailSelection | null>(null)
   const [preparingReply, setPreparingReply] = useState(false)
-  const [requestKind, setRequestKind] = useState('')
-  const [completedKind, setCompletedKind] = useState('')
+  const [showEmailPreview, setShowEmailPreview] = useState(false)
   const replyLock = useRef(false)
   const emailGeneration = useRef(0)
   const hasEmailScope = useRef(false)
@@ -58,12 +58,11 @@ export function CodexControls({ children }: { children: ReactNode }) {
     emailGeneration.current++
     setEmail(null)
     setIncludeEmail(false)
+    setShowEmailPreview(false)
     setReplySource(null)
     setResponse('')
     setText('')
     setRunError('')
-    setRequestKind('')
-    setCompletedKind('')
     setExpanded(false)
   }, [])
   const dialog = useRef<HTMLDialogElement>(null)
@@ -122,9 +121,8 @@ export function CodexControls({ children }: { children: ReactNode }) {
         setResponse('')
         setEmail(null)
         setIncludeEmail(false)
+        setShowEmailPreview(false)
         setReplySource(null)
-        setRequestKind('')
-        setCompletedKind('')
         setRunError('')
         setExpanded(false)
       }
@@ -160,12 +158,11 @@ export function CodexControls({ children }: { children: ReactNode }) {
     hasEmailScope.current = true
     setEmail(source)
     setIncludeEmail(false)
+    setShowEmailPreview(false)
     setReplySource(null)
     setRunError('')
+    if (response) setText('')
     setResponse('')
-    setCompletedKind('')
-    if (requestKind) setText('')
-    setRequestKind('')
     setExpanded(true)
     requestAnimationFrame(() => input.current?.focus())
   }
@@ -181,7 +178,6 @@ export function CodexControls({ children }: { children: ReactNode }) {
     )
       return
     const attached = includeEmail ? email : null
-    if (requestKind && !attached) return
     if (attached && !attached.isCurrent()) {
       setRunError('Reopen that email before sharing it, or remove it to run without context.')
       return
@@ -192,7 +188,6 @@ export function CodexControls({ children }: { children: ReactNode }) {
     setRunError('')
     setResponse('')
     setReplySource(null)
-    setCompletedKind('')
     try {
       const result = await invoke<string>('codex_run', {
         prompt: text.trim(),
@@ -200,7 +195,6 @@ export function CodexControls({ children }: { children: ReactNode }) {
       })
       if (generation !== emailGeneration.current) return
       setResponse(result)
-      setCompletedKind(requestKind)
       setReplySource(attached?.openReply ? attached : null)
     } catch (error) {
       if (generation === emailGeneration.current) setRunError(errorText(error))
@@ -222,27 +216,15 @@ export function CodexControls({ children }: { children: ReactNode }) {
       setReplySource(null)
       setEmail(null)
       setIncludeEmail(false)
+      setShowEmailPreview(false)
       setResponse('')
       setText('')
-      setRequestKind('')
-      setCompletedKind('')
     } catch (err) {
       setRunError(err instanceof Error ? err.message : errorText(err))
     } finally {
       setPreparingReply(false)
       replyLock.current = false
     }
-  }
-
-  function quickAction(kind: 'Summary' | 'Reply draft') {
-    setRequestKind(kind)
-    setText(
-      kind === 'Summary'
-        ? 'Summarize this email in a few bullets. Highlight any deadlines and what I need to do next.'
-        : 'Write a concise, natural reply to this email. Do not invent facts or commitments. Return only the reply body.',
-    )
-    setRunError('')
-    input.current?.focus()
   }
 
   function closeCommandBar() {
@@ -254,12 +236,10 @@ export function CodexControls({ children }: { children: ReactNode }) {
     hasEmailScope.current = false
     setEmail(null)
     setIncludeEmail(false)
+    setShowEmailPreview(false)
     setReplySource(null)
-    setCompletedKind('')
     setResponse('')
     setRunError('')
-    if (requestKind) setText('')
-    setRequestKind('')
   }
 
   const bytes = new TextEncoder().encode(text.trim()).length
@@ -290,243 +270,191 @@ export function CodexControls({ children }: { children: ReactNode }) {
         {enabled && expanded && (
           <section
             aria-label="Codex command bar"
+            className="codex-command flex max-w-full flex-col rounded-xl border border-border-strong bg-surface shadow-2xl"
             onKeyDown={(e) => {
               if (e.key !== 'Escape') return
               e.preventDefault()
               e.stopPropagation()
               closeCommandBar()
             }}
-            className="flex max-h-[calc(100dvh-7rem)] w-115 max-w-full flex-col overflow-hidden rounded-2xl border border-border-strong bg-surface shadow-2xl"
           >
-            <header className="flex shrink-0 items-center gap-2.5 border-b border-border-strong px-4 py-3">
-              <div className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary-tint text-primary">
-                <Terminal size={17} strokeWidth={1.6} aria-hidden />
-              </div>
-              <div className="min-w-0 flex-1">
-                <h2 className="text-sm font-semibold text-strong">Ask Codex</h2>
-                <p className="truncate text-[11px] text-muted">
-                  {running
-                    ? 'Working in the background'
-                    : email
-                      ? 'One email selected'
-                      : 'No email attached'}
-                </p>
-              </div>
-              <button
-                type="button"
-                className={grip + ' size-7'}
-                aria-label="Close Codex command bar"
-                onClick={closeCommandBar}
-              >
-                <X size={14} aria-hidden />
-              </button>
-            </header>
-            <div className="min-h-0 space-y-3 overflow-y-auto p-4">
-              {email && (
-                <div className="rounded-lg border border-border-strong bg-background/60">
-                  <div className="flex items-start gap-2 px-3 py-2.5">
-                    <Mail className="mt-0.5 shrink-0 text-muted" size={15} aria-hidden />
-                    <div className="min-w-0 flex-1">
-                      <p
-                        className="truncate text-xs font-medium text-strong"
-                        title={email.context.subject}
-                      >
-                        {email.context.subject || '(No subject)'}
-                      </p>
-                      {email.context.from && (
-                        <p
-                          className="mt-0.5 truncate text-[11px] text-muted"
-                          title={email.context.from}
-                        >
-                          {email.context.from}
-                        </p>
-                      )}
-                    </div>
-                    <button
-                      type="button"
-                      aria-label="Remove selected email"
-                      disabled={blocked}
-                      className={grip + ' size-6 disabled:opacity-40'}
-                      onClick={removeEmail}
-                    >
-                      <X size={13} aria-hidden />
-                    </button>
-                  </div>
-                  <div className="space-y-2 border-t border-border px-3 py-2.5">
-                    <div className="flex items-center justify-between gap-3">
-                      <label
-                        htmlFor="codex-include-email"
-                        className="text-xs font-medium text-foreground"
-                      >
-                        Include this email
-                      </label>
-                      <button
-                        id="codex-include-email"
-                        type="button"
-                        className="codex-switch"
-                        role="switch"
-                        aria-checked={includeEmail}
-                        disabled={blocked}
-                        aria-label="Include this email with the prompt"
-                        onClick={() => setIncludeEmail((value) => !value)}
-                      >
-                        <span aria-hidden />
-                      </button>
-                    </div>
-                    <details className="text-[11px] text-muted">
-                      <summary className="cursor-pointer focus-visible:outline-2">
-                        Preview what’s shared
-                      </summary>
-                      <div className="mt-2 max-h-32 overflow-auto rounded-md border border-border bg-raised px-2 py-1.5 break-words whitespace-pre-wrap">
-                        Subject: {email.context.subject || '(No subject)'}
-                        {'\n'}
-                        From: {email.context.from || 'Not provided'}
-                        {'\n\n'}
-                        {email.context.text || 'This message has no text to share.'}
-                      </div>
-                      {email.context.truncated && (
-                        <p className="mt-1">Long fields are clipped to the preview shown.</p>
-                      )}
-                      <p className="mt-1">No attachments, other messages, or mailbox access.</p>
-                    </details>
-                  </div>
-                </div>
-              )}
-              {email && (
-                <div className="flex flex-wrap gap-1.5" aria-label="Codex email shortcuts">
+            {email && (
+              <>
+                <div className="flex min-w-0 items-center gap-1.5 border-b border-border px-2 py-1">
                   <button
                     type="button"
-                    className={button + ' flex items-center gap-1.5'}
+                    aria-label="Include this email with the prompt"
+                    aria-pressed={includeEmail}
+                    title={
+                      includeEmail
+                        ? 'Stop sharing this email'
+                        : 'Include this email with the prompt'
+                    }
                     disabled={blocked}
-                    onClick={() => quickAction('Summary')}
+                    className="codex-command-context"
+                    onClick={() => setIncludeEmail((value) => !value)}
                   >
-                    <FileText size={12} aria-hidden /> Summarize
+                    {includeEmail ? (
+                      <Check size={12} aria-hidden />
+                    ) : (
+                      <Mail size={12} aria-hidden />
+                    )}
+                    {includeEmail ? 'Email included' : 'Include email'}
                   </button>
-                  {email.openReply && (
-                    <button
-                      type="button"
-                      className={button + ' flex items-center gap-1.5'}
-                      disabled={blocked}
-                      onClick={() => quickAction('Reply draft')}
-                    >
-                      <Reply size={12} aria-hidden /> Draft reply
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    className="min-w-0 flex-1 truncate px-0.5 text-left text-[11px] text-muted hover:text-strong focus-visible:outline-2"
+                    title={email.context.subject || '(No subject)'}
+                    aria-label="Preview email context"
+                    aria-expanded={showEmailPreview}
+                    onClick={() => setShowEmailPreview((value) => !value)}
+                  >
+                    {email.context.subject || '(No subject)'}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Remove selected email"
+                    className="codex-command-icon"
+                    disabled={blocked}
+                    onClick={removeEmail}
+                  >
+                    <X size={12} aria-hidden />
+                  </button>
                 </div>
-              )}
-              <form
-                onSubmit={(e) => {
+                {showEmailPreview && (
+                  <div className="max-h-30 overflow-auto border-b border-border px-3 py-2 text-[11px] text-muted">
+                    <p>Only this email’s text and sender are included. No attachments.</p>
+                    <p className="mt-1 break-words">
+                      <strong className="font-medium">Subject:</strong>{' '}
+                      {email.context.subject || '(No subject)'}
+                    </p>
+                    <p className="break-words">
+                      <strong className="font-medium">From:</strong>{' '}
+                      {email.context.from || 'Not provided'}
+                    </p>
+                    <p className="mt-1 break-words whitespace-pre-wrap">
+                      {email.context.text || 'This message has no text to share.'}
+                    </p>
+                    {email.context.truncated && (
+                      <p className="mt-1">Long fields are clipped to this preview.</p>
+                    )}
+                  </div>
+                )}
+              </>
+            )}
+            {response && (
+              <div className="border-b border-border">
+                <div
+                  role="status"
+                  className="max-h-40 overflow-auto px-3 pt-2.5 pb-2 text-xs leading-relaxed break-words whitespace-pre-wrap"
+                >
+                  {response}
+                </div>
+                {replySource?.openReply && (
+                  <button
+                    type="button"
+                    className="mx-3 mb-2 inline-flex items-center gap-1 text-[11px] font-medium text-primary focus-visible:outline-2 disabled:opacity-40"
+                    disabled={blocked}
+                    onClick={() => void useReply()}
+                  >
+                    <Reply size={12} aria-hidden /> Use as reply draft
+                  </button>
+                )}
+              </div>
+            )}
+            {(runError || bytes > 4_000) && (
+              <p
+                role="alert"
+                className="border-b border-border px-3 py-1.5 text-[11px] text-danger"
+              >
+                {runError || 'Prompt exceeds 4,000 bytes.'}
+              </p>
+            )}
+            <form
+              className="flex min-w-0 items-end gap-0.5 px-2 py-1"
+              onSubmit={(e) => {
+                e.preventDefault()
+                void run()
+              }}
+            >
+              <textarea
+                ref={input}
+                aria-label="Codex prompt"
+                placeholder={running ? 'Thinking…' : 'Ask Codex…'}
+                className="codex-command-input min-w-0 flex-1 bg-transparent px-1.5 py-1.5 text-[13px] focus:outline-none"
+                rows={1}
+                maxLength={4000}
+                value={running ? '' : text}
+                disabled={running || preparingReply}
+                onChange={(e) => setText(e.currentTarget.value)}
+                onKeyDown={(e) => {
+                  if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return
                   e.preventDefault()
                   void run()
                 }}
-                className="space-y-2"
+              />
+              <button
+                type="submit"
+                aria-label="Run prompt"
+                title="Run prompt (Enter)"
+                disabled={blocked || !bytes || bytes > 4_000}
+                className="codex-command-icon codex-command-submit"
               >
-                <textarea
-                  ref={input}
-                  aria-label="Codex prompt"
-                  placeholder={
-                    email
-                      ? 'What should Codex do with this email?'
-                      : 'What would you like help with?'
-                  }
-                  value={text}
-                  onChange={(e) => {
-                    setText(e.currentTarget.value)
-                    setRequestKind('')
-                  }}
-                  className="block w-full resize-y rounded-lg border border-border-strong bg-raised p-2.5 text-sm focus-visible:outline-2"
-                  rows={2}
-                  maxLength={4000}
-                  disabled={running || preparingReply}
-                />
-                <div className="flex items-center justify-between gap-2">
-                  <p className="min-w-0 text-[11px] text-muted">
-                    {bytes > 4000
-                      ? 'Prompt exceeds 4,000 bytes.'
-                      : requestKind && !includeEmail
-                        ? 'Include the email to run this shortcut.'
-                        : includeEmail && email
-                          ? 'Prompt + selected email'
-                          : 'Prompt only'}
-                  </p>
-                  <button
-                    type="submit"
-                    disabled={
-                      blocked || !bytes || bytes > 4_000 || (!!requestKind && !includeEmail)
-                    }
-                    className={
-                      button +
-                      ' inline-flex shrink-0 items-center gap-1.5 border-primary/40 text-primary'
-                    }
-                  >
-                    <ArrowUpRight size={14} aria-hidden /> {running ? 'Working…' : 'Run prompt'}
-                  </button>
-                </div>
-              </form>
-              {runError && (
-                <p role="alert" className="text-xs leading-relaxed text-danger">
-                  {runError}
-                </p>
-              )}
-              {response && (
-                <div className="rounded-lg border border-border-strong bg-raised">
-                  <div className="px-3 pt-2 text-[11px] font-semibold text-muted">
-                    {completedKind || 'Codex response'}
-                  </div>
-                  <div
-                    role="status"
-                    className="max-h-44 overflow-auto px-3 py-2 text-sm break-words whitespace-pre-wrap"
-                  >
-                    {response}
-                  </div>
-                  {replySource?.openReply && completedKind !== 'Summary' && (
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-3 py-2">
-                      <span className="text-[11px] text-muted">Nothing is sent from here.</span>
-                      <button
-                        type="button"
-                        className={button + ' flex items-center gap-1.5'}
-                        disabled={blocked}
-                        onClick={() => void useReply()}
-                      >
-                        <Reply size={13} aria-hidden /> Use as reply draft
-                      </button>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
+                {running ? (
+                  <RefreshCw size={15} className="motion-safe:animate-spin" aria-hidden />
+                ) : (
+                  <ArrowUpRight size={16} aria-hidden />
+                )}
+              </button>
+              <button
+                type="button"
+                aria-label="Close Codex command bar"
+                title="Close (Esc)"
+                onClick={closeCommandBar}
+                className="codex-command-icon"
+              >
+                <X size={14} aria-hidden />
+              </button>
+            </form>
+            {running && (
+              <span role="status" className="sr-only">
+                Codex is working
+              </span>
+            )}
           </section>
         )}
-        <div className="flex items-center rounded-xl border border-border-strong bg-surface p-0.5 shadow-lg">
-          {enabled && (
+        {!(enabled && expanded) && (
+          <div className="flex items-center rounded-xl border border-border-strong bg-surface p-0.5 shadow-lg">
+            {enabled && (
+              <button
+                type="button"
+                ref={dock}
+                aria-label="Open Codex command bar"
+                aria-expanded={false}
+                className={grip + ' w-auto px-2.5 text-xs font-semibold'}
+                onClick={() => {
+                  setExpanded(true)
+                  requestAnimationFrame(() => input.current?.focus())
+                }}
+              >
+                {running ? 'Codex working…' : 'Ask Codex'}
+              </button>
+            )}
             <button
               type="button"
-              ref={dock}
-              aria-label="Open Codex command bar"
-              aria-expanded={expanded}
-              className={grip + ' w-auto px-2.5 text-xs font-semibold'}
+              aria-label="Settings"
+              title="Settings"
+              className={grip}
               onClick={() => {
-                setExpanded((value) => !value)
-                if (!expanded) requestAnimationFrame(() => input.current?.focus())
+                dialog.current?.showModal()
+                setConfirm(false)
+                void check()
               }}
             >
-              {running ? 'Codex working…' : 'Ask Codex'}
+              <Settings size={17} aria-hidden />
             </button>
-          )}
-          <button
-            type="button"
-            aria-label="Settings"
-            title="Settings"
-            className={grip}
-            onClick={() => {
-              dialog.current?.showModal()
-              setConfirm(false)
-              void check()
-            }}
-          >
-            <Settings size={17} aria-hidden />
-          </button>
-        </div>
+          </div>
+        )}
       </div>
       <dialog
         ref={dialog}

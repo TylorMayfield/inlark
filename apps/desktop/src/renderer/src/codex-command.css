@@ -1,0 +1,69 @@
+.codex-command {
+  width: 368px;
+  max-height: calc(100dvh - 4.5rem);
+  overflow: auto;
+}
+
+.codex-command:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 38%, var(--border-strong));
+}
+
+.codex-command-input {
+  min-height: 28px;
+  max-height: 84px;
+  border: 0;
+  background: transparent;
+  field-sizing: content;
+  resize: none;
+}
+
+.codex-command-input:focus-visible {
+  outline: none;
+}
+
+.codex-command-input::placeholder {
+  color: var(--muted);
+}
+
+.codex-command-icon,
+.codex-command-context {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+}
+
+.codex-command-icon {
+  width: 27px;
+  height: 28px;
+  border-radius: 6px;
+}
+
+.codex-command-submit:not(:disabled) {
+  color: var(--accent);
+}
+
+.codex-command-icon:hover:not(:disabled),
+.codex-command-context:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text-strong);
+}
+
+.codex-command-icon:disabled,
+.codex-command-context:disabled {
+  opacity: 0.55;
+}
+
+.codex-command-context {
+  gap: 4px;
+  min-height: 24px;
+  padding: 0 5px;
+  border-radius: 5px;
+  font-size: 11px;
+}
+
+.codex-command-context[aria-pressed='true'] {
+  background: var(--accent-tint);
+  color: var(--accent);
+}
