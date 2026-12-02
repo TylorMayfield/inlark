@@ -1,6 +1,7 @@
 import type { ComponentType } from 'react'
 import { HugeiconsIcon, type HugeiconsIconProps, type IconSvgElement } from '@hugeicons/react'
 import {
+  AiSparklesIcon as SparklesGlyph,
   AlertCircle as AlertCircleGlyph,
   AppleIcon as AppleGlyph,
   Archive as ArchiveGlyph,
@@ -177,6 +178,7 @@ export const ShieldX = icon(ShieldXGlyph)
 export const Shuffle = icon(ShuffleGlyph)
 export const Signature = icon(SignatureGlyph)
 export const SlidersHorizontal = icon(SlidersHorizontalGlyph)
+export const Sparkles = icon(SparklesGlyph)
 export const SquarePen = icon(SquarePenGlyph)
 export const Star = icon(StarGlyph)
 export const Sun = icon(SunGlyph)

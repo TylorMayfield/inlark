@@ -7,6 +7,7 @@ import {
   Reply,
   Settings,
   ShieldCheck,
+  Sparkles,
   Terminal,
   X,
 } from '@inlark/ui/icons'
@@ -425,34 +426,42 @@ export function CodexControls({ children }: { children: ReactNode }) {
         )}
         {!(enabled && expanded) && (
           <div className="flex items-center rounded-xl border border-border-strong bg-surface p-0.5 shadow-lg">
+            <button
+              type="button"
+              ref={dock}
+              aria-label={enabled ? 'Open Codex command bar' : 'Set up Codex'}
+              title={enabled ? (running ? 'Codex working…' : 'Ask Codex') : 'Set up Codex'}
+              aria-expanded={enabled ? false : undefined}
+              aria-haspopup={!enabled ? 'dialog' : undefined}
+              className={grip + ' text-primary'}
+              onClick={() => {
+                if (enabled) {
+                  setExpanded(true)
+                  requestAnimationFrame(() => input.current?.focus())
+                } else {
+                  dialog.current?.showModal()
+                  setConfirm(false)
+                  void check()
+                }
+              }}
+            >
+              <Sparkles size={18} aria-hidden />
+            </button>
             {enabled && (
               <button
                 type="button"
-                ref={dock}
-                aria-label="Open Codex command bar"
-                aria-expanded={false}
-                className={grip + ' w-auto px-2.5 text-xs font-semibold'}
+                aria-label="Settings"
+                title="Codex settings"
+                className={grip}
                 onClick={() => {
-                  setExpanded(true)
-                  requestAnimationFrame(() => input.current?.focus())
+                  dialog.current?.showModal()
+                  setConfirm(false)
+                  void check()
                 }}
               >
-                {running ? 'Codex working…' : 'Ask Codex'}
+                <Settings size={17} aria-hidden />
               </button>
             )}
-            <button
-              type="button"
-              aria-label="Settings"
-              title="Settings"
-              className={grip}
-              onClick={() => {
-                dialog.current?.showModal()
-                setConfirm(false)
-                void check()
-              }}
-            >
-              <Settings size={17} aria-hidden />
-            </button>
           </div>
         )}
       </div>
