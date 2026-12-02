@@ -1,0 +1,40 @@
+name: Tauri preview
+
+on:
+  pull_request:
+    paths:
+      - 'apps/desktop/**'
+      - 'packages/**'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - 'tests/tauri-preview.test.ts'
+      - '.github/workflows/tauri-preview.yml'
+  push:
+    branches: [tauri-migration]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - uses: pnpm/action-setup@v6
+        with:
+          run_install: false
+      - name: Install development libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libgtk-3-dev
+      - run: rustup update stable --no-self-update
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @inlark/desktop typecheck
+      - run: pnpm exec vitest run tests/tauri-preview.test.ts tests/auth-cache.test.ts
+      - run: pnpm --filter @inlark/desktop build:tauri:renderer
+      - run: cargo +stable test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
+      - run: pnpm --filter @inlark/desktop exec tauri build --debug --no-bundle -- --locked
