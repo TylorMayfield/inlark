@@ -439,14 +439,26 @@ fn list_folders<T: std::io::Read + std::io::Write>(imap: &mut imap::Session<T>) 
 }
 
 fn query_text(text: Option<&str>) -> Result<String> {
-    match text.map(str::trim).filter(|s| !s.is_empty()) {
-        None => Ok("ALL".into()),
-        Some(text) if text.len() <= 400 && !text.chars().any(char::is_control) => Ok(format!(
-            "CHARSET UTF-8 TEXT \"{}\"",
-            text.replace('\\', "\\\\").replace('"', "\\\"")
-        )),
-        _ => Err("Search is limited to 400 bytes and cannot include control characters."),
+    let Some(text) = text else {
+        return Ok("ALL".into());
+    };
+    // Validate before trimming so even leading/trailing wire controls are rejected.
+    if text.len() > 400 || text.chars().any(char::is_control) {
+        return Err("Search is limited to 400 bytes and cannot include control characters.");
     }
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok("ALL".into());
+    }
+    let charset = if text.is_ascii() {
+        ""
+    } else {
+        "CHARSET UTF-8 "
+    };
+    Ok(format!(
+        "{charset}UNDRAFT X-GM-RAW \"{}\"",
+        text.replace('\\', "\\\\").replace('"', "\\\"")
+    ))
 }
 fn parsed_addresses(raw: Option<String>) -> Vec<Address> {
     raw.and_then(|v| mailparse::addrparse(&v).ok())
@@ -626,13 +638,15 @@ pub fn email_query(
     let search = query_text(search)?;
     let creds = session(state, account)?;
     let mut imap = imap_session(&creds)?;
-    let page = if folder_name.eq_ignore_ascii_case("INBOX") {
-        match threads::inbox_page(&mut imap, &folder_name, folder, position, limit, &search)? {
+    let page = if search != "ALL" {
+        threads::search_page(&mut imap, &folder_name, folder, position, limit, &search)?
+    } else if folder_name.eq_ignore_ascii_case("INBOX") {
+        match threads::inbox_page(&mut imap, &folder_name, folder, position, limit)? {
             Some(page) => page,
-            None => read_page(&mut imap, &folder_name, folder, position, limit, &search)?,
+            None => read_page(&mut imap, &folder_name, folder, position, limit)?,
         }
     } else {
-        read_page(&mut imap, &folder_name, folder, position, limit, &search)?
+        read_page(&mut imap, &folder_name, folder, position, limit)?
     };
     let _ = imap.logout();
     Ok(page)
@@ -644,98 +658,41 @@ fn read_page<T: std::io::Read + std::io::Write>(
     folder: &str,
     position: u64,
     limit: u32,
-    search: &str,
 ) -> Result<Page> {
     let mailbox = imap
         .examine(name)
         .map_err(|_| "Gmail could not open that folder.")?;
     let validity = mailbox_epoch(&mailbox)?;
-    if search == "ALL" {
-        let total = mailbox.exists;
-        let end = total.saturating_sub(position as u32);
-        if end == 0 {
-            return Ok(Page {
-                position,
-                total: Some(total.into()),
-                emails: vec![],
-            });
-        }
-        let start = (end + 1).saturating_sub(limit).max(1);
-        let fetches = imap
-            .fetch(format!("{start}:{end}"), HEADERS)
-            .map_err(|_| "Gmail could not read those message headers.")?;
-        let mut rows: Vec<_> = fetches
-            .iter()
-            .filter(|f| f.uid.is_some() && (start..=end).contains(&f.message))
-            .collect();
-        rows.sort_unstable_by_key(|f| std::cmp::Reverse(f.message));
-        let important = gmail_important(imap, rows.iter().filter_map(|f| f.uid));
-        let emails = rows
-            .into_iter()
-            .map(|f| {
-                let mut email = summary(f, folder, validity)?;
-                email.is_important |= f.uid.is_some_and(|uid| important.contains(&uid));
-                Ok(email)
-            })
-            .collect::<Result<_>>()?;
+    let total = mailbox.exists;
+    let end = total.saturating_sub(position as u32);
+    if end == 0 {
         return Ok(Page {
             position,
             total: Some(total.into()),
-            emails,
-        });
-    }
-    let hits = imap
-        .uid_search(&search)
-        .map_err(|_| "Gmail could not search that folder.")?;
-    if hits.len() > MAX_QUERY_RESULTS {
-        return Err("That folder search exceeds the current message limit.");
-    }
-    let mut ids: Vec<_> = hits.into_iter().collect();
-    ids.sort_unstable_by(|a, b| b.cmp(a));
-    let total = ids.len() as u64;
-    let page: Vec<_> = ids
-        .into_iter()
-        .skip(position as usize)
-        .take(limit as usize)
-        .collect();
-    if page.is_empty() {
-        return Ok(Page {
-            position,
-            total: Some(total),
             emails: vec![],
         });
     }
-    let seq = page
-        .iter()
-        .map(u32::to_string)
-        .collect::<Vec<_>>()
-        .join(",");
+    let start = (end + 1).saturating_sub(limit).max(1);
     let fetches = imap
-        .uid_fetch(seq, HEADERS)
+        .fetch(format!("{start}:{end}"), HEADERS)
         .map_err(|_| "Gmail could not read those message headers.")?;
-    let mut by_id = HashMap::new();
-    for row in fetches.iter() {
-        let m = summary(row, folder, validity)?;
-        if let Some(uid) = row.uid {
-            by_id.insert(uid, m);
-        }
-    }
-    let important = gmail_important(
-        imap,
-        page.iter().copied().filter(|uid| by_id.contains_key(uid)),
-    );
-    let emails = page
+    let mut rows: Vec<_> = fetches
         .iter()
-        .filter_map(|uid| {
-            by_id.remove(uid).map(|mut email| {
-                email.is_important |= important.contains(uid);
-                email
-            })
-        })
+        .filter(|f| f.uid.is_some() && (start..=end).contains(&f.message))
         .collect();
+    rows.sort_unstable_by_key(|f| std::cmp::Reverse(f.message));
+    let important = gmail_important(imap, rows.iter().filter_map(|f| f.uid));
+    let emails = rows
+        .into_iter()
+        .map(|f| {
+            let mut email = summary(f, folder, validity)?;
+            email.is_important |= f.uid.is_some_and(|uid| important.contains(&uid));
+            Ok(email)
+        })
+        .collect::<Result<_>>()?;
     Ok(Page {
         position,
-        total: Some(total),
+        total: Some(total.into()),
         emails,
     })
 }
@@ -1173,7 +1130,7 @@ mod tests {
         assert!(query_text(Some("x\nUID STORE")).is_err());
         assert_eq!(
             query_text(Some("a \"b\"")),
-            Ok("CHARSET UTF-8 TEXT \"a \\\"b\\\"\"".into())
+            Ok("UNDRAFT X-GM-RAW \"a \\\"b\\\"\"".into())
         );
     }
     #[test]
@@ -1427,7 +1384,7 @@ mod tests {
         assert_eq!(folders[0].role, Some("inbox"));
         assert_eq!(folders[0].unread_emails, 1);
         assert_eq!(folders[1].role, Some("sent"));
-        let page = read_page(&mut imap, "INBOX", &folders[0].id, 0, 1, "ALL").unwrap();
+        let page = read_page(&mut imap, "INBOX", &folders[0].id, 0, 1).unwrap();
         assert_eq!(page.total, Some(2));
         let row = &page.emails[0];
         assert_eq!(row.subject, "Fixture subject");

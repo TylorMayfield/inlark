@@ -37,8 +37,9 @@ import appIcon from '../../../resources/icon-mark.svg?no-inline'
 import { invoke } from '@tauri-apps/api/core'
 import { convert } from 'html-to-text'
 import { NativeMailBody } from './NativeMailBody'
+import { buildGmailSearch, emptyGmailFilters, gmailSearchFolder } from './gmail-search'
 import { SenderCleanupPanel, useSenderCleanup } from './SenderCleanup'
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import {
   blankGmailDraft,
   chooseFolder,
@@ -150,7 +151,7 @@ const input =
 const label = 'grid gap-1.5 text-sm font-medium'
 const muted = 'text-sm text-muted'
 
-type Result<T> = { key: string; value?: T; error?: true }
+type Result<T> = { key: string; value?: T; error?: true; errorMessage?: string }
 
 function useRemote<T>(key: string, run: () => Promise<T>): Result<T> {
   const [result, setResult] = useState<Result<T>>({ key: '' })
@@ -167,8 +168,18 @@ function useRemote<T>(key: string, run: () => Promise<T>): Result<T> {
         (value) => {
           if (active) setResult({ key, value })
         },
-        () => {
-          if (active) setResult({ key, error: true })
+        (reason: unknown) => {
+          if (active)
+            setResult({
+              key,
+              error: true,
+              errorMessage:
+                typeof reason === 'string'
+                  ? reason
+                  : reason instanceof Error
+                    ? reason.message
+                    : undefined,
+            })
         },
       )
     return () => {
@@ -245,7 +256,7 @@ function MessageRow({
       <button
         type="button"
         onClick={choose}
-        data-mail-row
+        data-mail-row={item.id}
         aria-pressed={picked}
         title={item.subject || '(No subject)'}
         className={
@@ -1604,6 +1615,10 @@ function Mail({
   const [page, setPage] = useState(0)
   const [searchOpen, setSearchOpen] = useState(false)
   const [searchInput, setSearchInput] = useState('')
+  const [searchFiltersOpen, setSearchFiltersOpen] = useState(false)
+  const [searchFilters, setSearchFilters] = useState(emptyGmailFilters)
+  const [searchError, setSearchError] = useState('')
+  const searchReturn = useRef<{ id: string; scroll: number } | null>(null)
   const searchField = useRef<HTMLInputElement>(null)
   const messageList = useRef<HTMLDivElement>(null)
   const [search, setSearch] = useState('')
@@ -1654,9 +1669,12 @@ function Mail({
   )
   const folders = folderResult.value ?? []
   const folderId = chooseFolder(folders, folder)
+  const gmailScope = gmailSearchFolder(folders, folderId)
+  const gmailSearching = provider === 'gmail' && !!search
+  const queryFolder = gmailSearching ? gmailScope.id : folderId
   const list = useRemote<NativeList>(
-    folderId ? JSON.stringify([accountId, folderId, page, refresh, search]) : '',
-    () => client.query(accountId, folderId, page * pageSize, pageSize, search || undefined),
+    queryFolder ? JSON.stringify([accountId, queryFolder, page, refresh, search]) : '',
+    () => client.query(accountId, queryFolder, page * pageSize, pageSize, search || undefined),
   )
   const message = useRemote<NativeBody>(
     selected ? JSON.stringify([accountId, selected, refresh]) : '',
@@ -1666,7 +1684,7 @@ function Mail({
   const conversationEnabled =
     provider === 'gmail' &&
     !!selected &&
-    !['drafts', 'junk', 'trash'].includes(activeFolder?.role ?? '')
+    !['drafts', 'junk', 'trash'].includes(folders.find((f) => f.id === queryFolder)?.role ?? '')
   const conversation = useRemote<NativeConversation>(
     conversationEnabled ? JSON.stringify([accountId, selected, refresh]) : '',
     () => gmail.conversation(accountId, selected),
@@ -1719,7 +1737,8 @@ function Mail({
 
   const draftReady =
     provider !== 'gmail' || draftSupport.value === false || draftResult.value !== undefined
-  const title = activeFolder?.name ?? 'Mailbox'
+  const title = search ? 'Search results' : (activeFolder?.name ?? 'Mailbox')
+  const canArchive = queryFolder === folderId && activeFolder?.role === 'inbox'
   const canUseSmart = provider === 'gmail' && activeFolder?.role === 'inbox' && !search
   const smartMode = canUseSmart ? inboxMode : 'classic'
   const entries = list.value?.emails ?? []
@@ -1733,6 +1752,18 @@ function Mail({
   const sender = selectedItem ? smartSender(selectedItem) : ''
   const rule = rules.get(sender)
   const readerOpen = compose || !!selected
+
+  useLayoutEffect(() => {
+    if (readerOpen || !searchReturn.current || !messageList.current) return
+    const { id, scroll } = searchReturn.current
+    searchReturn.current = null
+    const list = messageList.current
+    const row = Array.from(list.querySelectorAll<HTMLButtonElement>('[data-mail-row]')).find(
+      (button) => button.dataset.mailRow === id,
+    )
+    row?.focus({ preventScroll: true })
+    list.scrollTop = scroll
+  }, [readerOpen])
 
   function changeRule(changes: SenderRule) {
     if (!sender) return
@@ -2044,6 +2075,11 @@ function Mail({
   }
 
   function chooseMessage(id: string) {
+    if (id && search && !selected) {
+      searchReturn.current = { id, scroll: messageList.current?.scrollTop ?? 0 }
+    } else if (id && search && searchReturn.current) {
+      searchReturn.current.id = id
+    }
     setActiveFollowUp('')
     setEditingFollowUp('')
     setThreadExpansion({ threadKey: '', before: 0, after: 0 })
@@ -2089,9 +2125,25 @@ function Mail({
   }
 
   function applySearch(text: string) {
+    searchReturn.current = null
+    setSearchError('')
     setSearch(text.trim())
     setPage(0)
     closeMessage()
+    if (messageList.current) messageList.current.scrollTop = 0
+  }
+  function clearSearch() {
+    setSearchInput('')
+    setSearchFilters(emptyGmailFilters)
+    setSearchFiltersOpen(false)
+    applySearch('')
+  }
+  function submitSearch() {
+    try {
+      applySearch(provider === 'gmail' ? buildGmailSearch(searchInput, searchFilters) : searchInput)
+    } catch (error) {
+      if (error instanceof Error) setSearchError(error.message)
+    }
   }
   function switchFolder(id: string) {
     setFolder(id)
@@ -2099,8 +2151,7 @@ function Mail({
     setShowFollowUps(false)
     setShowCleanup(false)
     setSearchOpen(false)
-    setSearchInput('')
-    applySearch('')
+    clearSearch()
   }
   function respond(mode: ResponseMode, source = message.value) {
     if (!canCompose || !source || provider !== 'gmail') return
@@ -2119,7 +2170,7 @@ function Mail({
       mailActionLock.current
     )
       return
-    if (action === 'archive' && (activeFolder?.role !== 'inbox' || !selectedItem)) return
+    if (action === 'archive' && (!canArchive || !selectedItem)) return
     const id = selected
     const read = !message.value.keywords?.$seen
     mailActionLock.current = true
@@ -2414,7 +2465,7 @@ function Mail({
                     </button>
                     <button
                       type="button"
-                      aria-label="Show folder search"
+                      aria-label={provider === 'gmail' ? 'Show mail search' : 'Show folder search'}
                       title="Search · Ctrl/⌘ + K"
                       aria-expanded={searchOpen}
                       className="rounded-md p-1.5 text-muted hover:bg-hover focus-visible:outline-2"
@@ -2422,7 +2473,7 @@ function Mail({
                       onClick={() => {
                         if (searchOpen && !search) {
                           setSearchOpen(false)
-                          setSearchInput('')
+                          clearSearch()
                         } else {
                           setSearchOpen(true)
                           searchField.current?.focus()
@@ -2438,7 +2489,7 @@ function Mail({
                     className="flex flex-wrap gap-1.5 border-b border-border-strong/70 px-3 py-2"
                     onSubmit={(e) => {
                       e.preventDefault()
-                      applySearch(searchInput)
+                      submitSearch()
                     }}
                   >
                     <div className="relative min-w-24 flex-1">
@@ -2451,11 +2502,18 @@ function Mail({
                         ref={searchField}
                         className={input + ' pr-8 pl-8'}
                         type="search"
-                        aria-label="Search this folder"
-                        placeholder="Search this folder"
+                        aria-label={provider === 'gmail' ? 'Search mail' : 'Search this folder'}
+                        placeholder={
+                          provider === 'gmail' && gmailScope.all
+                            ? 'Search all mail'
+                            : 'Search this folder'
+                        }
                         value={searchInput}
                         maxLength={250}
-                        onChange={(e) => setSearchInput(e.target.value)}
+                        onChange={(e) => {
+                          setSearchInput(e.target.value)
+                          setSearchError('')
+                        }}
                       />
                       {!searchInput && (
                         <kbd className="pointer-events-none absolute top-2.5 right-2 text-[10px] text-faint">
@@ -2466,17 +2524,89 @@ function Mail({
                     <button className={button} type="submit">
                       Search
                     </button>
-                    {search && (
+                    {provider === 'gmail' && (
                       <button
-                        className={button}
+                        className={button + ' flex items-center gap-1.5'}
+                        aria-expanded={searchFiltersOpen}
+                        aria-controls="gmail-search-filters"
                         type="button"
-                        onClick={() => {
-                          setSearchInput('')
-                          applySearch('')
-                        }}
+                        onClick={() => setSearchFiltersOpen((open) => !open)}
                       >
+                        <SlidersHorizontal size={14} aria-hidden /> Filters
+                      </button>
+                    )}
+                    {search && (
+                      <button className={button} type="button" onClick={clearSearch}>
                         <X size={14} aria-hidden /> <span className="sr-only">Clear search</span>
                       </button>
+                    )}
+                    {provider === 'gmail' && (
+                      <p className="w-full text-[11px] text-muted">
+                        {gmailScope.all
+                          ? 'Inbox, archive, and sent'
+                          : 'All Mail unavailable · searching this folder'}
+                        {search && <span className="ml-2 break-all text-foreground">{search}</span>}
+                      </p>
+                    )}
+                    {provider === 'gmail' && searchFiltersOpen && (
+                      <fieldset
+                        id="gmail-search-filters"
+                        className="flex w-full flex-wrap items-end gap-2 rounded-md border border-border-strong bg-raised p-2.5"
+                      >
+                        <legend className="sr-only">Gmail search filters</legend>
+                        <label className="grid min-w-36 flex-[2] gap-1 text-xs text-muted">
+                          From
+                          <input
+                            className={input}
+                            value={searchFilters.sender}
+                            maxLength={254}
+                            placeholder="name@example.com"
+                            onChange={(event) =>
+                              setSearchFilters((value) => ({
+                                ...value,
+                                sender: event.target.value,
+                              }))
+                            }
+                          />
+                        </label>
+                        <label className="grid min-w-28 flex-1 gap-1 text-xs text-muted">
+                          <span id="gmail-search-date-label">Date range</span>
+                          <select
+                            aria-labelledby="gmail-search-date-label"
+                            className={input}
+                            value={searchFilters.age}
+                            onChange={(event) => {
+                              const age = event.target.value
+                              if (age === '' || age === '7d' || age === '30d' || age === '1y') {
+                                setSearchFilters((value) => ({ ...value, age }))
+                              }
+                            }}
+                          >
+                            <option value="">Any time</option>
+                            <option value="7d">Past 7 days</option>
+                            <option value="30d">Past 30 days</option>
+                            <option value="1y">Past year</option>
+                          </select>
+                        </label>
+                        <label className="flex min-h-8 shrink-0 items-center gap-2 text-xs whitespace-nowrap text-foreground">
+                          <input
+                            type="checkbox"
+                            checked={searchFilters.attachment}
+                            onChange={(event) =>
+                              setSearchFilters((value) => ({
+                                ...value,
+                                attachment: event.target.checked,
+                              }))
+                            }
+                          />
+                          Has attachments
+                        </label>
+                      </fieldset>
+                    )}
+                    {searchError && (
+                      <p role="alert" className="w-full text-xs text-red-600 dark:text-red-400">
+                        {searchError}
+                      </p>
                     )}
                   </form>
                 )}
@@ -2547,12 +2677,21 @@ function Mail({
                       </p>
                     )}
                   {folderId && !list.value?.emails.length && (
-                    <p className={muted + ' p-3'}>
+                    <p
+                      role={search ? (list.error ? 'alert' : 'status') : undefined}
+                      className={muted + ' p-3'}
+                    >
                       {list.error
-                        ? 'Could not load messages. Try Refresh.'
+                        ? gmailSearching
+                          ? (list.errorMessage ?? 'Could not search Gmail. Try Refresh.')
+                          : 'Could not load messages. Try Refresh.'
                         : list.value
-                          ? 'No messages on this page.'
-                          : 'Loading messages…'}
+                          ? search
+                            ? 'No matching messages.'
+                            : 'No messages on this page.'
+                          : search
+                            ? 'Searching mail…'
+                            : 'Loading messages…'}
                     </p>
                   )}
                 </div>
@@ -2563,6 +2702,8 @@ function Mail({
                       disabled={page === 0}
                       onClick={() => {
                         setPage((n) => Math.max(0, n - 1))
+                        searchReturn.current = null
+                        if (messageList.current) messageList.current.scrollTop = 0
                         closeMessage()
                       }}
                     >
@@ -2586,6 +2727,8 @@ function Mail({
                       }
                       onClick={() => {
                         setPage((n) => n + 1)
+                        searchReturn.current = null
+                        if (messageList.current) messageList.current.scrollTop = 0
                         closeMessage()
                       }}
                     >
@@ -2635,8 +2778,8 @@ function Mail({
                 >
                   <button
                     type="button"
-                    aria-label="Close message"
-                    title="Close message"
+                    aria-label={search ? 'Back to search results' : 'Close message'}
+                    title={search ? 'Back to search results' : 'Close message'}
                     className="float-right ml-2 rounded-md p-1.5 text-muted hover:bg-hover focus-visible:outline-2"
                     onClick={closeMessage}
                   >
@@ -2780,7 +2923,7 @@ function Mail({
                                       {reminder ? 'Edit follow-up' : 'Follow up'}
                                     </button>
                                   )}
-                                  {activeFolder?.role === 'inbox' && selectedItem && (
+                                  {canArchive && selectedItem && (
                                     <button
                                       type="button"
                                       className="rounded px-2 py-1.5 text-xs text-muted hover:bg-hover hover:text-foreground disabled:opacity-45 focus-visible:outline-2"

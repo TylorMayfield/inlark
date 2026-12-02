@@ -21,8 +21,13 @@ directly.
 
 ## What works in this build
 
-- Connect one Gmail account, browse labels, search a folder, read messages as
-  plain text, and review and submit a plain-text message with To, Cc and Bcc.
+- Connect one Gmail account, browse labels, and review and submit a plain-text
+  message with To, Cc and Bcc.
+- Press ⌘/Ctrl+K to search Gmail's All Mail (Inbox, Archive and Sent) by
+  conversation. Type Gmail operators such as `from:amazon.com has:attachment
+  newer_than:30d`, or use Filters. Opening a conversation keeps your search
+  results in place. If Gmail doesn't expose All Mail over IMAP, the search stays
+  in the current folder and says so.
 - Reply, forward, mark read or unread, and archive messages without deleting them.
   Download or attach files explicitly.
 - Switch between Classic, Focused, and Unread inbox views. Focused and Unread

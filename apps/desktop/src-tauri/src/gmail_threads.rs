@@ -11,6 +11,9 @@ use std::{
 };
 
 const MAX_INBOX_SCAN: u32 = 20_000;
+const MAX_SEARCH_HITS: usize = 5_000;
+const SEARCH_FETCH_BATCH: usize = 400;
+const THREAD_FIELDS: &str = "(UID FLAGS X-GM-THRID X-GM-MSGID)";
 const MAX_HISTORY: usize = 100;
 
 #[derive(Clone, Copy, Default)]
@@ -138,7 +141,6 @@ pub(super) fn inbox_page<T: Read + Write>(
     folder: &str,
     position: u64,
     limit: u32,
-    search: &str,
 ) -> Result<Option<Page>> {
     let mailbox = imap
         .examine(name)
@@ -156,50 +158,68 @@ pub(super) fn inbox_page<T: Read + Write>(
     if mailbox.exists > MAX_INBOX_SCAN || !has_extension(imap) {
         return Ok(None);
     }
-    let fields = "(UID FLAGS X-GM-THRID X-GM-MSGID)";
-    let mut matched = None;
-    let command = if search == "ALL" {
-        // Fixed upper bound; do not let a changing mailbox extend the scan.
-        format!("FETCH 1:{} {fields}", mailbox.exists)
-    } else {
-        let ids = imap
-            .uid_search(search)
-            .map_err(|_| "Gmail could not search Inbox.")?;
-        if ids.is_empty() {
-            return Ok(Some(Page {
-                position,
-                total: Some(0),
-                emails: vec![],
-            }));
-        }
-        if ids.len() > MAX_INBOX_SCAN as usize {
-            return Ok(None);
-        }
-        let mut ids_sorted: Vec<_> = ids.iter().copied().collect();
-        ids_sorted.sort_unstable();
-        let sequence_set = ids_sorted
+    let command = format!("FETCH 1:{} {THREAD_FIELDS}", mailbox.exists);
+    let Ok(mut rows) = metadata(imap, &command) else {
+        return Ok(None);
+    };
+    rows.retain(|row| row.seq <= mailbox.exists);
+    let unique = rows.iter().map(|row| row.seq).collect::<HashSet<_>>();
+    if unique.len() != mailbox.exists as usize || unique.len() != rows.len() {
+        return Ok(None);
+    }
+    grouped_page(imap, folder, epoch, position, limit, rows).map(Some)
+}
+
+pub(super) fn search_page<T: Read + Write>(
+    imap: &mut imap::Session<T>,
+    name: &str,
+    folder: &str,
+    position: u64,
+    limit: u32,
+    query: &str,
+) -> Result<Page> {
+    let mailbox = imap
+        .examine(name)
+        .map_err(|_| "Gmail could not open the search mailbox.")?;
+    let epoch = mailbox_epoch(&mailbox)?;
+    let mut ids = imap
+        .uid_search(query)
+        .map_err(|_| "Gmail could not run that search.")?;
+    ids.remove(&0);
+    if ids.len() > MAX_SEARCH_HITS {
+        return Err("Too many matching messages. Narrow your search with a sender or date.");
+    }
+    let mut sorted = ids.iter().copied().collect::<Vec<_>>();
+    sorted.sort_unstable();
+    let mut rows = Vec::with_capacity(sorted.len());
+    for batch in sorted.chunks(SEARCH_FETCH_BATCH) {
+        let sequence = batch
             .iter()
             .map(u32::to_string)
             .collect::<Vec<_>>()
             .join(",");
-        matched = Some(ids);
-        format!("UID FETCH {sequence_set} {fields}")
-    };
-    let Ok(mut rows) = metadata(imap, &command) else {
-        return Ok(None);
-    };
-    if let Some(ids) = matched {
-        rows.retain(|row| ids.contains(&row.uid));
-        if rows.len() != ids.len() {
-            return Ok(None);
-        }
-    } else {
-        rows.retain(|row| row.seq <= mailbox.exists);
-        let unique = rows.iter().map(|row| row.seq).collect::<HashSet<_>>();
-        if unique.len() != mailbox.exists as usize || unique.len() != rows.len() {
-            return Ok(None);
-        }
+        let fetched = metadata(imap, &format!("UID FETCH {sequence} {THREAD_FIELDS}"))?;
+        rows.extend(
+            fetched
+                .into_iter()
+                .filter(|row| batch.binary_search(&row.uid).is_ok()),
+        );
     }
+    // A concurrent mailbox change or missing IDs must not silently hide a match.
+    if rows.len() != ids.len() {
+        return Err("Gmail search results changed or could not be grouped. Try Refresh.");
+    }
+    grouped_page(imap, folder, epoch, position, limit, rows)
+}
+
+fn grouped_page<T: Read + Write>(
+    imap: &mut imap::Session<T>,
+    folder: &str,
+    epoch: u32,
+    position: u64,
+    limit: u32,
+    rows: Vec<Meta>,
+) -> Result<Page> {
     let all = group_inbox(rows);
     let total = all.len() as u64;
     let page = all
@@ -225,11 +245,11 @@ pub(super) fn inbox_page<T: Read + Write>(
             Some(email)
         })
         .collect();
-    Ok(Some(Page {
+    Ok(Page {
         position,
         total: Some(total),
         emails,
-    }))
+    })
 }
 
 fn has_extension<T: Read + Write>(imap: &mut imap::Session<T>) -> bool {
@@ -406,7 +426,7 @@ mod tests {
             a4 OK metadata\r\n{}a5 OK headers\r\n* SEARCH 504\r\na6 OK importance\r\n",
             header(4,504,"newest","")
         ));
-        let page = inbox_page(&mut client, "INBOX", &folder_id("INBOX"), 0, 1, "ALL")
+        let page = inbox_page(&mut client, "INBOX", &folder_id("INBOX"), 0, 1)
             .unwrap()
             .unwrap();
         assert_eq!(page.total, Some(2));
@@ -422,6 +442,64 @@ mod tests {
         assert!(commands.contains("UID FETCH 504 (UID FLAGS INTERNALDATE BODY.PEEK[HEADER]"));
         assert!(!commands.contains("UID FETCH 501"));
         assert!(!commands.contains(" STORE "));
+    }
+
+    #[test]
+    fn search_forwards_gmail_operators_and_pages_unique_conversations() {
+        let (mut client, log) = wire(format!(
+            "* 5900 EXISTS\r\n* OK [UIDVALIDITY 99] fixture\r\na2 OK examine\r\n\
+             * SEARCH 412 205 731 915\r\na3 OK search\r\n\
+             * 20 FETCH (UID 205 FLAGS () X-GM-THRID 84 X-GM-MSGID 6001)\r\n\
+             * 60 FETCH (UID 412 FLAGS (\\Seen) X-GM-THRID 84 X-GM-MSGID 6002)\r\n\
+             * 90 FETCH (UID 731 FLAGS () X-GM-THRID 712 X-GM-MSGID 6003)\r\n\
+             * 91 FETCH (UID 915 FLAGS (\\Draft) X-GM-THRID 311 X-GM-MSGID 6004)\r\n\
+             a4 OK metadata\r\n{}a5 OK headers\r\n* SEARCH\r\na6 OK importance\r\n",
+            header(60, 412, "latest-match", "")
+        ));
+        let expr = "from:amazon.com has:attachment newer_than:30d";
+        let name = "[Gmail]/Tous les messages";
+        let folder = folder_id(name);
+        let page = search_page(
+            &mut client,
+            name,
+            &folder,
+            1,
+            1,
+            &query_text(Some(expr)).unwrap(),
+        )
+        .unwrap();
+        assert_eq!((page.position, page.total), (1, Some(2)));
+        assert_eq!(page.emails[0].id, email_id(&folder, 99, 412));
+        assert_eq!(page.emails[0].thread_id, "gmail-thread:84");
+        assert_eq!(page.emails[0].thread_size, Some(2));
+        let commands = String::from_utf8(log.lock().unwrap().clone()).unwrap();
+        assert!(commands.contains(&format!("UID SEARCH UNDRAFT X-GM-RAW \"{expr}\"")));
+        assert!(commands.contains("UID FETCH 205,412,731,915 (UID FLAGS X-GM-THRID X-GM-MSGID)"));
+        assert!(commands.contains("EXAMINE \"[Gmail]/Tous les messages\""));
+        assert!(!commands.contains(" STORE "));
+    }
+
+    #[test]
+    fn empty_search_results_do_not_fetch_headers() {
+        let (mut client, log) = wire(
+            "* 3 EXISTS\r\n* OK [UIDVALIDITY 99] fixture\r\na2 OK examine\r\n\
+             * SEARCH\r\na3 OK search\r\n"
+                .into(),
+        );
+        let result = search_page(
+            &mut client,
+            "INBOX",
+            &folder_id("INBOX"),
+            0,
+            30,
+            &query_text(Some("subject:café")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(result.total, Some(0));
+        assert!(result.emails.is_empty());
+        let commands = String::from_utf8(log.lock().unwrap().clone()).unwrap();
+        assert!(commands.contains("UID SEARCH CHARSET UTF-8 UNDRAFT X-GM-RAW \"subject:café\""));
+        assert!(!commands.contains("FETCH"));
     }
 
     #[test]
