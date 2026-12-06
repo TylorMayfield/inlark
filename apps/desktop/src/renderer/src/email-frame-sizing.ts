@@ -1,3 +1,5 @@
+import { emailMediaWidthQuery, stableEmailMedia } from './email-media'
+
 // Email documents must size to their contents, never to the iframe viewport that
 // those same contents are sizing. Flow-root also contains floats and end margins.
 export const emailFrameSizingStyles =
@@ -24,6 +26,7 @@ type ViewportSource = { value: string; applied: string }
 // A document can load twice. Keep original units across observer attachments,
 // without retaining nodes discarded by doc.open().
 const viewportSources = new WeakMap<CSSStyleDeclaration, Map<string, ViewportSource>>()
+const mediaSources = new WeakMap<CSSMediaRule, ViewportSource>()
 
 function intrinsicEmailLayout(doc: Document, height: number) {
   // Inline !important sender styles outrank even our final stylesheet rules.
@@ -40,6 +43,7 @@ function intrinsicEmailLayout(doc: Document, height: number) {
     source: ViewportSource
     priority: string
   }[] = []
+  const media: { rule: CSSMediaRule; source: ViewportSource }[] = []
   const remember = (style: CSSStyleDeclaration) => {
     let sources = viewportSources.get(style)
     if (!sources) {
@@ -59,6 +63,22 @@ function intrinsicEmailLayout(doc: Document, height: number) {
   }
   const rules = (list: CSSRuleList) => {
     for (const rule of Array.from(list)) {
+      if ('media' in rule && 'conditionText' in rule) {
+        const r = rule as CSSMediaRule
+        const current = r.conditionText
+        const previous = mediaSources.get(r)
+        const source = {
+          value: previous?.applied === current ? previous.value : current,
+          applied: current,
+        }
+        if (
+          /\b(?:height|aspect-ratio|orientation)\b/i.test(source.value) ||
+          emailViewportLengths(source.value, height, 0) !== source.value
+        ) {
+          mediaSources.set(r, source)
+          media.push({ rule: r, source })
+        }
+      }
       if ('style' in rule) remember((rule as CSSStyleRule).style)
       if ('cssRules' in rule) rules((rule as CSSGroupingRule).cssRules)
     }
@@ -67,6 +87,18 @@ function intrinsicEmailLayout(doc: Document, height: number) {
   for (const element of Array.from(doc.querySelectorAll<HTMLElement>('[style]')))
     remember(element.style)
   return (width: number) => {
+    for (const { rule, source } of media) {
+      rule.media.mediaText = stableEmailMedia(
+        emailViewportLengths(source.value, height, width),
+        (feature) => {
+          const widthQuery = emailMediaWidthQuery(feature, height)
+          return widthQuery
+            ? !!doc.defaultView?.matchMedia(widthQuery).matches
+            : !!doc.defaultView?.parent.matchMedia(feature).matches
+        },
+      )
+      source.applied = rule.conditionText
+    }
     for (const { style, name, source, priority } of lengths) {
       style.setProperty(name, emailViewportLengths(source.value, height, width), priority)
       source.applied = style.getPropertyValue(name)

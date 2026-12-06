@@ -93,6 +93,7 @@ export type GmailDraft = {
   body: string
   submissionPending: boolean
   threading?: NativeThreading
+  replySourceId?: string
 }
 
 export type ScheduledMessage = {

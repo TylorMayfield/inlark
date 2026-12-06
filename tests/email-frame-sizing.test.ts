@@ -6,7 +6,7 @@ import {
 
 afterEach(() => vi.unstubAllGlobals())
 
-function reader(viewportValue?: string) {
+function reader(viewportValue?: string, mediaCondition?: string) {
   let contentHeight = 240.25
   let width = 600
   let overflow = 0
@@ -35,10 +35,22 @@ function reader(viewportValue?: string) {
     },
     getBoundingClientRect: () => ({ height: contentHeight }),
   }
+  let condition = mediaCondition ?? ''
+  const mediaRule = {
+    get conditionText() {
+      return condition
+    },
+    media: {
+      set mediaText(value: string) {
+        condition = value
+      },
+    },
+    cssRules: [],
+  }
   const doc = Object.assign(new EventTarget(), {
     body,
     documentElement: { style: rootStyle },
-    styleSheets: [],
+    styleSheets: mediaCondition ? [{ cssRules: [mediaRule] }] : [],
     querySelectorAll: () => (viewportValue ? [{ style: viewportStyle }] : []),
   }) as unknown as Document
   const write = vi.fn()
@@ -78,6 +90,7 @@ function reader(viewportValue?: string) {
     disconnect,
     jobs,
     viewportValue: () => viewportValue,
+    mediaCondition: () => condition,
     overflow: (value: number) => {
       overflow = value
     },
@@ -97,6 +110,17 @@ function reader(viewportValue?: string) {
 }
 
 describe('email frame sizing', () => {
+  it('normalizes height-dependent units in width media queries across repeated loads and resizes', () => {
+    const r = reader(undefined, '(min-width:100vh) or (min-width:100vmin)')
+    expect(r.mediaCondition()).toBe('(min-width:800px) or (min-width:600px)')
+    r.stop()
+    const stop = observeEmailFrameSize(r.frame, r.doc)
+    r.width(320)
+    r.resize(r.frame as never)
+    r.flush()
+    expect(r.mediaCondition()).toBe('(min-width:800px) or (min-width:320px)')
+    stop()
+  })
   it('keeps original viewport units across repeated frame loads and later width changes', () => {
     const r = reader('100vmin')
     expect(r.viewportValue()).toBe('600px')

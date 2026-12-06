@@ -33,6 +33,10 @@ import { blankGmailDraft, parseGmailRecipients, parseRecipients, sendStatus } fr
 import { useNativeMailServices } from '../runtime'
 import { ComposeQuote } from '../../ComposeQuote'
 import { quotedBodySuffix, splitQuotedBody } from '../../compose-quote-format'
+import { ReplyAssist } from '../../ReplyAssist'
+import { replyEmailContext } from '../../codex-reply'
+import { useReplyConversation } from './useReplyConversation'
+import { ReplyConversation } from './ReplyConversation'
 import '../../composer.css'
 
 export function NativeComposer({
@@ -80,6 +84,12 @@ export function NativeComposer({
     quoteSuffix.current && body.endsWith(quoteSuffix.current)
       ? body.slice(0, -quoteSuffix.current.length)
       : body
+  const [replySource] = useState(() =>
+    seed?.mode === 'reply' && (!loadedDraft || loadedDraft.body === seed.draft.body)
+      ? seed.source
+      : undefined,
+  )
+  const replyConversation = useReplyConversation(accountId, draft.replySourceId, replySource)
   const fileInput = useRef<HTMLInputElement>(null)
   const [showCopies, setShowCopies] = useState(!!(cc || bcc))
   const [files, setFiles] = useState<File[]>([])
@@ -90,7 +100,9 @@ export function NativeComposer({
   const [status, setStatus] = useState(
     loadedDraft?.submissionPending
       ? 'The last send may have succeeded. Check Gmail Sent before discarding this draft or sending again.'
-      : seed && loadedDraft
+      : seed &&
+          loadedDraft &&
+          (!seed.draft.replySourceId || seed.draft.replySourceId !== loadedDraft.replySourceId)
         ? 'Your other draft is still open. Finish it or discard it, then try again.'
         : '',
   )
@@ -387,7 +399,7 @@ export function NativeComposer({
                     ? files.length
                       ? 'Text saved · Files aren’t saved'
                       : 'Draft saved'
-                    : 'Drafts stay on this device'}
+                    : null}
           </span>
           <IconButton
             label={local && !uncertain ? 'Save and close' : 'Close composer'}
@@ -497,6 +509,31 @@ export function NativeComposer({
             </label>
           </div>
           <div className="native-compose-writing">
+            {mode === 'reply' && (
+              <ReplyAssist
+                context={
+                  replyConversation.context ??
+                  replyEmailContext(
+                    {
+                      subject,
+                      from: quote?.header ?? recipient,
+                      text: quote?.text ?? '',
+                    },
+                    [],
+                    true,
+                  )
+                }
+                contextPending={replyConversation.pending}
+                body={messageBody}
+                disabled={locked}
+                onApply={(text) => {
+                  autosave({ body: text + quoteSuffix.current })
+                  requestAnimationFrame(() =>
+                    document.getElementById('native-compose-message')?.focus(),
+                  )
+                }}
+              />
+            )}
             <textarea
               id="native-compose-message"
               aria-label="Message"
@@ -519,7 +556,15 @@ export function NativeComposer({
                       }
                     : undefined
                 }
-              />
+              >
+                {draft.replySourceId && (
+                  <ReplyConversation
+                    accountId={accountId}
+                    thread={replyConversation}
+                    fallback={quote}
+                  />
+                )}
+              </ComposeQuote>
             )}
           </div>
           {gmailMode && (

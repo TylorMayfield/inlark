@@ -344,6 +344,7 @@ export function MailWorkspace({
     accountId,
     cleanupEnabled,
     !disconnecting && !compose && (!selected || settingsOpen),
+    (count) => setNotice(`${count} ${count === 1 ? 'message' : 'messages'} moved to Trash.`),
   )
   const cleanedVersion = useRef(0)
   useEffect(() => {
@@ -684,9 +685,14 @@ export function MailWorkspace({
                   )
               }
               assertCurrent()
-              const seed = responseDraft('reply', source, '', when(source.receivedAt))
+              const seed = responseDraft(
+                'reply',
+                source,
+                messageText(source),
+                when(source.receivedAt),
+              )
               if (!seed.draft.recipient) throw new Error('This message has no valid reply address.')
-              seed.draft.body = body.trim()
+              seed.draft.body = body.trim() + seed.draft.body
               setNotice('')
               setComposeSeed(seed)
               setComposeEpoch((epoch) => epoch + 1)
@@ -1163,6 +1169,7 @@ export function MailWorkspace({
                     setActiveProject(id)
                   }}
                   onOpen={chooseMessage}
+                  onWorkspaceOpen={closeMessage}
                   openIntegrations={() => openSettings('integrations')}
                 />
               )}

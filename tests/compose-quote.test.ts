@@ -36,6 +36,8 @@ describe('quoted messages', () => {
     expect(split.message + quotedBodySuffix(body)).toBe(body)
     expect(seed.quoteHtml).toBe(message.htmlBody)
     expect(seed.draft.threading?.inReplyTo).toBe(message.messageId)
+    expect(seed.draft.replySourceId).toBe(message.id)
+    expect(seed.source).toBe(message)
   })
 
   it('preserves a forward’s headers and plain-text alternative on save and edit', () => {

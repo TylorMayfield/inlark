@@ -1,124 +1,13 @@
-import { invoke } from '@tauri-apps/api/core'
 import { Button, Modal } from '@inlark/ui'
 import { ArrowLeft, Plus, Star, Trash2 } from '@inlark/ui/icons'
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useSenderCleanup } from './use-sender-cleanup'
+export { useSenderCleanup } from './use-sender-cleanup'
 
-type Rule = { sender: string; days: number; keepUnread: boolean; createdAt: number }
-const cadence = 15 * 60_000
 const btn =
   'rounded-md border border-border-strong bg-surface px-3 py-1.5 text-xs font-medium hover:bg-hover focus-visible:outline-2 disabled:opacity-45'
 const field =
   'w-full rounded-md border border-border-strong bg-surface px-3 py-2 text-sm text-foreground focus-visible:outline-2'
-
-export function useSenderCleanup(accountId: string, enabled: boolean, idle: boolean) {
-  const [rules, setRules] = useState<Rule[] | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [status, setStatus] = useState('')
-  const [error, setError] = useState('')
-  const [revision, setRevision] = useState(0)
-  const running = useRef(false)
-  const nextCheck = useRef(0)
-  const scope = useRef('')
-  scope.current = enabled ? accountId : ''
-  const clearFeedback = useCallback(() => {
-    setStatus('')
-    setError('')
-  }, [])
-  const refetch = useCallback(async () => {
-    if (!enabled || !accountId) return
-    setError('')
-    try {
-      const result = await invoke<Rule[]>('gmail_cleanup_list', { accountId })
-      if (scope.current === accountId) setRules(result)
-    } catch {
-      if (scope.current === accountId) setError('Could not load saved sender rules.')
-    }
-  }, [accountId, enabled])
-
-  useEffect(() => {
-    nextCheck.current = 0
-    setRules(null)
-    setStatus('')
-    setError('')
-    void refetch()
-  }, [refetch])
-
-  const run = useCallback(
-    async (manual = false) => {
-      if (
-        !enabled ||
-        !rules?.length ||
-        !idle ||
-        running.current ||
-        (!manual && Date.now() < nextCheck.current)
-      )
-        return
-      const mature = rules.some((rule) => Date.now() / 1000 >= rule.createdAt + rule.days * 86_400)
-      if (!mature && !manual) return
-      running.current = true
-      nextCheck.current = Date.now() + cadence
-      setBusy(true)
-      setError('')
-      try {
-        const moved = await invoke<number>('gmail_cleanup_tick', { accountId })
-        if (scope.current !== accountId) return
-        if (moved) setRevision((n) => n + 1)
-        if (manual || moved) {
-          setStatus(
-            moved
-              ? `Moved ${moved} ${moved === 1 ? 'message' : 'messages'} to Gmail Trash.`
-              : 'No messages were due for cleanup.',
-          )
-        }
-      } catch (err) {
-        if (scope.current === accountId)
-          setError(typeof err === 'string' ? err : 'Could not complete the sender cleanup check.')
-      } finally {
-        running.current = false
-        setBusy(false)
-      }
-    },
-    [accountId, enabled, idle, rules],
-  )
-
-  useEffect(() => {
-    if (!enabled || !idle || !rules?.length) return
-    const runWhenDue = () => void run()
-    const timer = window.setInterval(runWhenDue, 60_000)
-    window.addEventListener('focus', runWhenDue)
-    runWhenDue()
-    return () => {
-      window.clearInterval(timer)
-      window.removeEventListener('focus', runWhenDue)
-    }
-  }, [enabled, idle, rules, run])
-
-  async function modify(
-    command: 'gmail_cleanup_add' | 'gmail_cleanup_remove',
-    args: Record<string, string | boolean | number>,
-  ) {
-    if (!enabled || running.current || !rules) return false
-    running.current = true
-    setBusy(true)
-    setError('')
-    setStatus('')
-    try {
-      const next = await invoke<Rule[]>(command, { accountId, ...args })
-      if (scope.current !== accountId) return false
-      setRules(next)
-      setStatus(command === 'gmail_cleanup_add' ? 'Sender rule added.' : 'Sender rule removed.')
-      return true
-    } catch (err) {
-      if (scope.current === accountId)
-        setError(typeof err === 'string' ? err : 'Could not save the sender rule.')
-      return false
-    } finally {
-      running.current = false
-      setBusy(false)
-    }
-  }
-  return { rules, busy, status, error, revision, run, modify, refetch, clearFeedback }
-}
 
 type Cleanup = ReturnType<typeof useSenderCleanup>
 
@@ -224,9 +113,9 @@ export function SenderCleanupDialog({
             <Star size={13} aria-hidden /> Starred messages are always kept.
           </p>
           <p>
-            Only new Inbox mail received after you save this rule is included. Cleanup runs while
-            inlark is open and Gmail is connected. Messages stay recoverable in Gmail Trash until
-            Gmail deletes them; restored messages are kept.
+            Includes existing and new Inbox messages. Cleanup runs while inlark is open and Gmail is
+            connected. Messages stay recoverable in Gmail Trash until Gmail deletes them; restored
+            messages are kept.
           </p>
         </div>
         {existing && (
@@ -389,8 +278,8 @@ export function SenderCleanupPanel({
           </ul>
         )}
         <p className="mt-4 text-xs leading-relaxed text-muted">
-          Rules apply to new Inbox messages only. Starred messages are always kept. Cleanup runs
-          while inlark is open and Gmail is connected.
+          Rules apply to existing and new Inbox messages. Starred messages are always kept. Cleanup
+          runs while inlark is open and Gmail is connected.
         </p>
       </div>
       {creating && (

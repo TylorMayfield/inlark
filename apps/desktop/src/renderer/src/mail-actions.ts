@@ -13,6 +13,8 @@ export type ComposeSeed = {
   original?: { emailId: string; attachments: NativeAttachment[] }
   /** Rendering context only; the native plain-text wire body remains in the draft. */
   quoteHtml?: string | null
+  /** Local rendering context, never sent as draft metadata. */
+  source?: NativeBody
 }
 export const attachmentBytes = 8 * 1024 * 1024
 export const attachmentCount = 8
@@ -46,6 +48,7 @@ export function responseDraft(
   const result = blankGmailDraft()
   result.subject = prefixed.trim().slice(0, 300)
   if (mode === 'reply') {
+    result.replySourceId = message.id
     const recipients = message.replyTo?.length ? message.replyTo : message.from
     result.recipient = (recipients ?? [])
       .filter((r) => parseRecipients(r.email)?.length === 1)
@@ -70,6 +73,7 @@ export function responseDraft(
   return {
     mode,
     draft: result,
+    source: message,
     ...(message.htmlBody ? { quoteHtml: message.htmlBody } : {}),
     ...(mode === 'forward' && message.attachments?.length
       ? { original: { emailId: message.id, attachments: message.attachments } }

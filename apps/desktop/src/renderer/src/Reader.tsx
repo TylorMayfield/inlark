@@ -1096,7 +1096,7 @@ export function Reader({
         </div>
       </div>
       <div
-        className="reader-scroll flex-1 overflow-auto focus-visible:outline-none"
+        className="reader-scroll flex-1 overflow-auto [scrollbar-gutter:stable] focus-visible:outline-none"
         ref={scroller}
         tabIndex={-1}
       >

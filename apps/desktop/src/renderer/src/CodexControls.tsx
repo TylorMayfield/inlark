@@ -14,6 +14,8 @@ import {
 import './codex-settings.css'
 import './codex-command.css'
 import { CodexEmailBridge, type CodexEmailSelection } from './codex-email'
+import { replyDraftPrompt } from './codex-reply'
+import type { CodexEmailContext } from './codex-email'
 import {
   CodexMailboxBridge,
   codexLocalDate,
@@ -338,6 +340,23 @@ export function CodexControls({ children }: { children: ReactNode }) {
     }
   }
 
+  async function draftReply(gist: string, context: CodexEmailContext) {
+    if (!enabled) throw new Error('Enable Codex to draft a reply.')
+    if (settingsLock.current || runLock.current || replyLock.current)
+      throw new Error('Codex is already working. Try again when it finishes.')
+    const prompt = replyDraftPrompt(gist)
+    runLock.current = true
+    setRunning(true)
+    try {
+      const result = await invoke<string>('codex_run', { prompt, emailContext: context })
+      if (!result.trim()) throw new Error('Codex returned an empty reply. Try again.')
+      return result.trim()
+    } finally {
+      runLock.current = false
+      setRunning(false)
+    }
+  }
+
   function closeCommandBar() {
     setExpanded(false)
     requestAnimationFrame(() => {
@@ -408,7 +427,7 @@ export function CodexControls({ children }: { children: ReactNode }) {
       >
         <CodexMailboxBridge.Provider value={{ register: registerMailbox }}>
           <CodexEmailBridge.Provider
-            value={{ enabled: enabled === true, askAbout, clearEmailScope }}
+            value={{ enabled: enabled === true, askAbout, clearEmailScope, draftReply }}
           >
             {children}
           </CodexEmailBridge.Provider>

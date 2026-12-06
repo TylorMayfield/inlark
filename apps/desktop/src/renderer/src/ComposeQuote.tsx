@@ -1,12 +1,20 @@
-import { useId, useState } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 import { ChevronDown, ChevronRight, MailForward, Reply, X } from '@inlark/ui/icons'
 import { IconButton } from '@inlark/ui'
 import { NativeMailBody } from './NativeMailBody'
 import type { ComposeQuote as Quote } from './compose-quote-format'
 
-/** The original message is readable on demand, without becoming part of the typing surface. */
-export function ComposeQuote({ quote, onRemove }: { quote: Quote; onRemove?: () => void }) {
-  const [open, setOpen] = useState(false)
+/** History opens with the reply, outside the typing surface. */
+export function ComposeQuote({
+  quote,
+  onRemove,
+  children,
+}: {
+  quote: Quote
+  onRemove?: () => void
+  children?: ReactNode
+}) {
+  const [open, setOpen] = useState(true)
   const id = useId()
   const Arrow = open ? ChevronDown : ChevronRight
   const Kind = quote.mode === 'forward' ? MailForward : Reply
@@ -21,7 +29,13 @@ export function ComposeQuote({ quote, onRemove }: { quote: Quote; onRemove?: () 
           onClick={() => setOpen((value) => !value)}
         >
           <Kind size={15} aria-hidden />
-          <span>{quote.mode === 'forward' ? 'Forwarded message' : 'Original message'}</span>
+          <span>
+            {children
+              ? 'Conversation'
+              : quote.mode === 'forward'
+                ? 'Forwarded message'
+                : 'Original message'}
+          </span>
           <Arrow size={14} aria-hidden />
         </button>
         {onRemove && (
@@ -37,8 +51,12 @@ export function ComposeQuote({ quote, onRemove }: { quote: Quote; onRemove?: () 
       <div id={id} hidden={!open}>
         {open && (
           <div className="compose-quote-content">
-            <p className="compose-quote-caption">{quote.header}</p>
-            <NativeMailBody html={quote.html} text={quote.text} />
+            {children || (
+              <>
+                <p className="compose-quote-caption">{quote.header}</p>
+                <NativeMailBody html={quote.html} text={quote.text} />
+              </>
+            )}
           </div>
         )}
       </div>

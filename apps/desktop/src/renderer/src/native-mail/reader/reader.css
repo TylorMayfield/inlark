@@ -1,6 +1,7 @@
 .native-reader {
   container: mail-reader / inline-size;
   scroll-padding-top: 72px;
+  scrollbar-gutter: stable;
 }
 
 .reader-toolbar {

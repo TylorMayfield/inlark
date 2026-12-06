@@ -11,6 +11,7 @@ export const CodexEmailBridge = createContext<{
   enabled: boolean
   askAbout: (email: CodexEmailSelection) => void
   clearEmailScope: () => void
+  draftReply: (gist: string, context: CodexEmailContext) => Promise<string>
 } | null>(null)
 
 function clip(value: string, limit: number) {
