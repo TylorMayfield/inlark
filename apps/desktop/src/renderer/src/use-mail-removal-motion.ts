@@ -4,7 +4,6 @@ type RowSnapshot = { key: string; top: number; height: number; clone?: HTMLEleme
 type Snapshot = {
   container: HTMLElement
   scope: string
-  scrollTop: number
   capturedAt: number
   rows: RowSnapshot[]
 }
@@ -44,11 +43,7 @@ export function useMailRemovalMotion(list: RefObject<HTMLDivElement | null>, sco
     const leaving = before.rows.filter((row) => row.clone && !current.has(row.key))
     if (!leaving.length) return
     snapshot.current = undefined
-    if (
-      matchMedia('(prefers-reduced-motion: reduce)').matches ||
-      container.scrollTop !== before.scrollTop
-    )
-      return
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return
 
     const bounds = container.getBoundingClientRect()
     const layer = document.createElement('div')
@@ -109,12 +104,19 @@ export function useMailRemovalMotion(list: RefObject<HTMLDivElement | null>, sco
       )
     }
     const motionPreference = matchMedia('(prefers-reduced-motion: reduce)')
+    const scrollTop = container.scrollTop
+    const scrollLeft = container.scrollLeft
+    // Removing rows can clamp the viewport to its new scroll limit. Its queued scroll
+    // event belongs to this layout, so only a subsequent movement interrupts the exit.
+    const scrolled = () => {
+      if (container.scrollTop !== scrollTop || container.scrollLeft !== scrollLeft) cancel()
+    }
     const playback = {
       keys: new Set(leaving.map((row) => row.key)),
       stop: () => {
         animations.forEach((animation) => animation.cancel())
         layer.remove()
-        container.removeEventListener('scroll', cancel)
+        container.removeEventListener('scroll', scrolled)
         window.removeEventListener('resize', cancel)
         motionPreference.removeEventListener('change', cancel)
       },
@@ -124,7 +126,7 @@ export function useMailRemovalMotion(list: RefObject<HTMLDivElement | null>, sco
       if (running.current === playback) running.current = undefined
     }
     running.current = playback
-    container.addEventListener('scroll', cancel, { passive: true })
+    container.addEventListener('scroll', scrolled, { passive: true })
     window.addEventListener('resize', cancel)
     motionPreference.addEventListener('change', cancel)
     void Promise.all(animations.map((animation) => animation.finished)).then(cancel, cancel)
@@ -163,7 +165,6 @@ export function useMailRemovalMotion(list: RefObject<HTMLDivElement | null>, sco
       snapshot.current = {
         container,
         scope,
-        scrollTop: container.scrollTop,
         capturedAt: performance.now(),
         rows,
       }
