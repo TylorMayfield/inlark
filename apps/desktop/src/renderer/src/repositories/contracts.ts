@@ -9,6 +9,13 @@ import type {
   PullRequestDraft,
   PullRequestOutcome,
   RepositoryPullRequest,
+  RepositoryDependencyReport,
+  RepositoryTask,
+  RepositoryTaskDraft,
+  CheckConfiguration,
+  CheckEnvironment,
+  CheckRun,
+  RepositoryScreens,
 } from '@inlark/core'
 
 export interface CloneProgress {
@@ -51,6 +58,16 @@ export interface LocalRepositoryServices {
 
 /** Credentials remain native. Local changes and remote publishing have explicit operations. */
 export interface RepositoryServices {
+  checks: {
+    environment(repositoryId: string): Promise<CheckEnvironment>
+    configure(repositoryId: string, configuration: CheckConfiguration): Promise<void>
+    runs(repositoryId: string): Promise<CheckRun[]>
+    start(repositoryId: string, profileId: string): Promise<CheckRun>
+    cancel(repositoryId: string, runId: string): Promise<void>
+    scaffold(repositoryId: string): Promise<void>
+    screens(repositoryId: string): Promise<RepositoryScreens>
+    image(repositoryId: string, screenId: string): Promise<string>
+  }
   available: boolean
   connection(): Promise<GitHubConnection | null>
   connect(token: string): Promise<GitHubConnection>
@@ -59,6 +76,14 @@ export interface RepositoryServices {
   get(reference: RepositoryReference): Promise<Repository>
   open(url: string): Promise<void>
   local: LocalRepositoryServices
+  dependencies(repositoryId: string): Promise<RepositoryDependencyReport>
+  dependenciesSaved(repositoryId: string): Promise<RepositoryDependencyReport | null>
+  tasks: {
+    list(repositoryId: string): Promise<RepositoryTask[]>
+    create(repositoryId: string, draft: RepositoryTaskDraft): Promise<RepositoryTask>
+    start(repositoryId: string, taskId: string): Promise<void>
+    reply(repositoryId: string, taskId: string, message: string): Promise<void>
+  }
   createPullRequest(repositoryId: string, draft: PullRequestDraft): Promise<PullRequestOutcome>
   findPullRequest(
     repositoryId: string,

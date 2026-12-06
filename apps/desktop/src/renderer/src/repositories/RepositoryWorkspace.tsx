@@ -1,6 +1,19 @@
-import type { LocalRepositoryStatus, Repository } from '@inlark/core'
-import { IconButton, Modal, Select } from '@inlark/ui'
-import { Download, ExternalLink, Folder, GitBranch, Plus, RefreshCw } from '@inlark/ui/icons'
+import {
+  repositoryWebUrl,
+  type RepositoryTaskDraft,
+  type LocalRepositoryStatus,
+  type Repository,
+} from '@inlark/core'
+import { IconButton, Modal } from '@inlark/ui'
+import {
+  ArrowLeft,
+  Box,
+  Check,
+  ExternalLink,
+  FileImage,
+  GitBranch,
+  Terminal,
+} from '@inlark/ui/icons'
 import { useEffect, useRef, useState } from 'react'
 import { useRepositoryServices } from './runtime'
 import { useLocalRepository } from './useLocalRepository'
@@ -11,17 +24,50 @@ import { RepositoryFiles } from './RepositoryFiles'
 import { RepositoryDiff } from './RepositoryDiff'
 import { RepositoryCommitDialog } from './RepositoryCommitDialog'
 import { PullRequestDialog } from './PullRequestDialog'
+import { RepositoryDependencies } from './RepositoryDependencies'
+import { RepositoryTasks } from './RepositoryTasks'
+import { useRepositoryTasks } from './useRepositoryTasks'
+import { RepositoryToolbar } from './RepositoryToolbar'
+import { useRepositoryPreference } from './useRepositoryPreference'
+import { RepositoryChecks } from './testing/RepositoryChecks'
+import { RepositoryScreens } from './testing/RepositoryScreens'
 import './repository-workspace.css'
 
 export function RepositoryWorkspace({
   repository,
   close,
+  projectName,
 }: {
   repository: Repository
   close: () => void
+  projectName?: string
 }) {
   const services = useRepositoryServices()
   const controller = useLocalRepository(repository.id)
+  const tasks = useRepositoryTasks(repository.id)
+  const [tab, setTab] = useRepositoryPreference<
+    'changes' | 'dependencies' | 'tests' | 'screens' | 'tasks'
+  >(
+    repository.id,
+    'workspace-tab',
+    'changes',
+    (v): v is 'changes' | 'dependencies' | 'tests' | 'screens' | 'tasks' =>
+      typeof v === 'string' && ['changes', 'dependencies', 'tests', 'screens', 'tasks'].includes(v),
+  )
+  const [taskDraft, setTaskDraft] = useRepositoryPreference<RepositoryTaskDraft | null>(
+    repository.id,
+    'task-draft',
+    null,
+    (v): v is RepositoryTaskDraft | null =>
+      v === null ||
+      (typeof v === 'object' &&
+        'title' in v &&
+        typeof v.title === 'string' &&
+        v.title.length <= 160 &&
+        'prompt' in v &&
+        typeof v.prompt === 'string' &&
+        v.prompt.length <= 16000),
+  )
   const { status, busy, error, feedback, run } = controller
   const [selected, setSelected] = useState<DiffSelection | null>(null)
   const [relocate, setRelocate] = useState(false)
@@ -37,6 +83,9 @@ export function RepositoryWorkspace({
   useEffect(() => {
     if (status) setSelected((previous) => retainDiffSelection(status.changes, previous))
   }, [status?.changes])
+  useEffect(() => {
+    workspacePopup.current?.focus({ preventScroll: true })
+  }, [])
   function rememberTrigger() {
     actionTrigger.current =
       document.activeElement instanceof HTMLElement ? document.activeElement : null
@@ -45,212 +94,195 @@ export function RepositoryWorkspace({
     const trigger = actionTrigger.current
     return trigger?.isConnected && !trigger.matches(':disabled') ? trigger : workspacePopup.current
   }
-  const disabled = Boolean(busy)
+  const disabled = Boolean(busy) || tasks.running || tasks.busy
   const idle = Boolean(status && !status.operation)
   const clean = idle && status!.changes.length === 0
   const staged = status?.changes.filter((file) => file.index).length ?? 0
   const isDefault = status?.branch === repository.defaultBranch
+  function prepareTask(draft: RepositoryTaskDraft) {
+    setTaskDraft(draft)
+    setTab('tasks')
+  }
   return (
-    <Modal
-      open
-      onOpenChange={(open) => {
-        if (!open) close()
-      }}
-      title={`${repository.owner}/${repository.name}`}
-      description="Local repository"
+    <section
       className="repo-workspace"
-      popupRef={workspacePopup}
+      aria-label={`${repository.name} repository workspace`}
+      ref={workspacePopup}
+      tabIndex={-1}
     >
+      <header className="repo-workspace-heading">
+        <div className="repo-workspace-breadcrumb">
+          <button type="button" onClick={close}>
+            <ArrowLeft size={13} aria-hidden />
+            {projectName ?? 'Projects'}
+          </button>
+          <span aria-hidden>/</span>
+          <span>{repository.owner}</span>
+        </div>
+        <div className="repo-workspace-title">
+          <GitBranch size={22} className="text-muted" aria-hidden />
+          <div className="min-w-0 flex-1">
+            <h1>{repository.name}</h1>
+            {repository.description && <p>{repository.description}</p>}
+          </div>
+          <IconButton
+            label="Open repository on GitHub"
+            onClick={() =>
+              void services
+                .open(repositoryWebUrl(repository))
+                .catch(() => controller.setFeedback('Could not open GitHub. Try again.'))
+            }
+          >
+            <ExternalLink size={15} aria-hidden />
+          </IconButton>
+        </div>
+      </header>
+      <nav className="repo-workspace-tabs" aria-label="Repository sections">
+        {(
+          [
+            { id: 'changes', label: 'Changes', icon: GitBranch },
+            { id: 'dependencies', label: 'Dependencies', icon: Box },
+            { id: 'tests', label: 'Tests', icon: Check },
+            { id: 'screens', label: 'Screens', icon: FileImage },
+            { id: 'tasks', label: 'Codex tasks', icon: Terminal },
+          ] as const
+        ).map(({ id, label, icon: Icon }) => (
+          <button
+            key={id}
+            type="button"
+            aria-current={tab === id ? 'page' : undefined}
+            disabled={id !== 'changes' && (!status || relocate)}
+            onClick={() => setTab(id)}
+          >
+            <Icon size={14} aria-hidden />
+            {label}
+            {id === 'changes' && !!status?.changes.length && <span>{status.changes.length}</span>}
+            {id === 'tasks' && !!tasks.tasks?.length && <span>{tasks.tasks.length}</span>}
+          </button>
+        ))}
+      </nav>
       {status && !relocate ? (
         <>
-          <div className="flex flex-wrap items-center gap-2 border-y border-border bg-background/40 px-5 py-3">
-            <GitBranch size={15} className="text-muted" aria-hidden />
-            <Select
-              aria-label="Local branch"
-              value={status.branch ?? ''}
-              disabled={disabled || !clean}
-              className="h-8 max-w-55 bg-raised text-[11px] text-secondary"
-              title={
-                !clean ? 'Commit local changes before switching branches.' : 'Switch local branch'
-              }
-              onValueChange={(branch) =>
-                void run(
-                  'Switching branch…',
-                  () => services.local.switchBranch(repository.id, branch),
-                  'Local branch switched.',
-                )
-              }
-              options={[
-                ...(!status.branch ? [{ value: '', label: 'Detached HEAD', disabled: true }] : []),
-                ...status.branches.map((branch) => ({ value: branch, label: branch })),
-              ]}
-            />
-            <IconButton
-              label="Create branch"
-              disabled={disabled || !idle || !status.head}
-              onClick={() => {
+          <div
+            hidden={tab !== 'changes'}
+            className="repo-tab-content"
+            style={tab !== 'changes' ? { display: 'none' } : undefined}
+          >
+            <RepositoryToolbar
+              repository={repository}
+              status={status}
+              disabled={disabled}
+              run={run}
+              refresh={controller.refresh}
+              createBranch={() => {
                 rememberTrigger()
                 setBranchName('')
                 setBranchDialog(true)
               }}
-            >
-              <Plus size={13} aria-hidden />
-            </IconButton>
-            <span className="mr-auto text-[10px] text-faint">
-              {status.head ? status.head.slice(0, 7) : 'No commits yet'}
-              {status.upstream && (
-                <span className="ml-3">
-                  {status.ahead ?? '—'} ahead · {status.behind ?? '—'} behind
-                </span>
-              )}
-            </span>
-            <IconButton
-              label="Refresh local changes"
-              disabled={disabled}
-              onClick={() => void controller.refresh()}
-            >
-              <RefreshCw size={14} aria-hidden />
-            </IconButton>
-            <button
-              type="button"
-              className={repositoryButton}
-              disabled={disabled}
-              onClick={() =>
-                void run(
-                  'Fetching GitHub updates…',
-                  () => services.local.fetch(repository.id),
-                  'GitHub references refreshed. Your files are unchanged.',
-                )
-              }
-            >
-              Fetch
-            </button>
-            <button
-              type="button"
-              className={repositoryButton}
-              disabled={disabled || !clean || !status.branch}
-              title={
-                !clean
-                  ? 'Commit your local changes before pulling.'
-                  : 'Pull fast-forward updates from GitHub'
-              }
-              onClick={() =>
-                void run(
-                  'Pulling updates…',
-                  () => services.local.pull(repository.id),
-                  'Branch is up to date with GitHub.',
-                )
-              }
-            >
-              <Download size={13} aria-hidden /> Pull
-            </button>
-            <button
-              type="button"
-              className={repositoryButton}
-              disabled={disabled || !clean || !status.head || !status.branch || isDefault}
-              title={
-                isDefault
-                  ? 'Create a working branch before pushing.'
-                  : 'Push the current branch without forcing remote changes'
-              }
-              onClick={() =>
-                void run(
-                  'Pushing branch…',
-                  () => services.local.push(repository.id, status.head!, status.branch!),
-                  'Branch upload confirmed on GitHub.',
-                )
-              }
-            >
-              Push branch
-            </button>
-          </div>
-          <div className="flex items-center gap-2 border-b border-border px-5 py-2 text-[10px] text-faint">
-            <Folder size={12} aria-hidden />
-            <span className="min-w-0 flex-1 truncate" title={status.path}>
-              {status.path}
-            </span>
-            <button
-              type="button"
-              disabled={disabled}
-              className={repositoryButton}
-              onClick={() => setRelocate(true)}
-            >
-              Change folder
-            </button>
-            <button
-              type="button"
-              className="inline-flex shrink-0 items-center gap-1 rounded px-1 py-1 text-muted hover:text-strong focus-visible:outline-2"
-              onClick={() =>
-                void services.local
-                  .reveal(repository.id)
-                  .catch(() => controller.setFeedback('Could not open the repository folder.'))
-              }
-            >
-              Open folder <ExternalLink size={11} aria-hidden />
-            </button>
-          </div>
-          {status.operation && (
-            <p role="status" className="border-b border-border px-5 py-3 text-[12px] text-muted">
-              {status.operation}
-            </p>
-          )}
-          <div className="repo-worktree-grid">
-            <RepositoryFiles
-              changes={status.changes}
-              selected={selected}
-              select={setSelected}
-              disabled={disabled || !idle}
-              stage={(paths, staged) =>
-                void run(
-                  staged ? 'Staging files…' : 'Unstaging files…',
-                  () => services.local.stage(repository.id, paths, staged, status.indexVersion),
-                  staged ? 'Selected files staged.' : 'Selected files unstaged.',
-                )
-              }
+              changeFolder={() => setRelocate(true)}
+              feedback={controller.setFeedback}
             />
-            <RepositoryDiff
-              repositoryId={repository.id}
-              selected={selected}
-              revision={`${status.head}:${status.indexVersion}:${status.worktreeVersion}`}
-            />
-          </div>
-          <div className="flex flex-wrap items-center gap-3 border-t border-border px-5 py-3">
-            <div className="mr-auto min-w-0">
-              <p className="text-[11px] text-secondary">
-                {status.changes.length
-                  ? `${status.changes.length} changed ${status.changes.length === 1 ? 'file' : 'files'}`
-                  : 'Working tree clean'}
+            {status.operation && (
+              <p role="status" className="border-b border-border px-5 py-3 text-[12px] text-muted">
+                {status.operation}
               </p>
-              <p className="mt-1 text-[10px] text-faint">
-                {status.requiresSigning
-                  ? 'Signed commits are configured. Use your Git tools to commit.'
-                  : 'Changes on disk are checked automatically.'}
-              </p>
+            )}
+            <div className="repo-worktree-grid">
+              <RepositoryFiles
+                changes={status.changes}
+                selected={selected}
+                select={setSelected}
+                disabled={disabled || !idle}
+                stage={(paths, staged) =>
+                  void run(
+                    staged ? 'Staging files…' : 'Unstaging files…',
+                    () => services.local.stage(repository.id, paths, staged, status.indexVersion),
+                    staged ? 'Selected files staged.' : 'Selected files unstaged.',
+                  )
+                }
+              />
+              <RepositoryDiff
+                repositoryId={repository.id}
+                selected={selected}
+                revision={`${status.head}:${status.indexVersion}:${status.worktreeVersion}`}
+              />
             </div>
-            <button
-              type="button"
-              className={repositoryButton}
-              disabled={disabled || !idle || !staged || !status.branch || status.requiresSigning}
-              onClick={() => {
-                rememberTrigger()
-                setCommitSnapshot(status)
+            <div className="flex flex-wrap items-center gap-3 border-t border-border px-5 py-3">
+              <div className="mr-auto min-w-0">
+                <p className="text-[11px] text-secondary">
+                  {status.changes.length
+                    ? `${status.changes.length} changed ${status.changes.length === 1 ? 'file' : 'files'}`
+                    : 'Working tree clean'}
+                </p>
+                <p className="mt-1 text-[10px] text-faint">
+                  {status.requiresSigning
+                    ? 'Signed commits are configured. Use your Git tools to commit.'
+                    : 'Changes on disk are checked automatically.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                className={repositoryButton}
+                disabled={disabled || !idle || !staged || !status.branch || status.requiresSigning}
+                onClick={() => {
+                  rememberTrigger()
+                  setCommitSnapshot(status)
+                }}
+              >
+                Commit {staged || ''} staged {staged === 1 ? 'file' : 'files'}
+              </button>
+              <button
+                type="button"
+                className={
+                  repositoryButton + ' bg-primary-solid text-white hover:bg-primary-solid/90'
+                }
+                disabled={disabled || !clean || !status.head || !status.branch || isDefault}
+                onClick={() => {
+                  rememberTrigger()
+                  setPrSnapshot(status)
+                }}
+              >
+                Create pull request
+              </button>
+            </div>
+          </div>
+          {tab === 'tests' && (
+            <RepositoryChecks
+              repositoryId={repository.id}
+              status={status}
+              prepareTask={prepareTask}
+            />
+          )}
+          {tab === 'screens' && (
+            <RepositoryScreens repositoryId={repository.id} prepareTask={prepareTask} />
+          )}
+          <div
+            hidden={tab !== 'dependencies'}
+            className="repo-tab-content"
+            style={tab !== 'dependencies' ? { display: 'none' } : undefined}
+          >
+            <RepositoryDependencies
+              key={`${status.path}:${status.branch}:${status.head}`}
+              repositoryId={repository.id}
+              prepareTask={(draft) => {
+                setTaskDraft(draft)
+                setTab('tasks')
               }}
-            >
-              Commit {staged || ''} staged {staged === 1 ? 'file' : 'files'}
-            </button>
-            <button
-              type="button"
-              className={
-                repositoryButton + ' bg-primary-solid text-white hover:bg-primary-solid/90'
-              }
-              disabled={disabled || !clean || !status.head || !status.branch || isDefault}
-              onClick={() => {
-                rememberTrigger()
-                setPrSnapshot(status)
-              }}
-            >
-              Create pull request
-            </button>
+            />
+          </div>
+          <div
+            hidden={tab !== 'tasks'}
+            className="repo-tab-content"
+            style={tab !== 'tasks' ? { display: 'none' } : undefined}
+          >
+            <RepositoryTasks
+              repositoryId={repository.id}
+              controller={tasks}
+              status={status}
+              draft={taskDraft}
+              setDraft={setTaskDraft}
+              reviewChanges={() => setTab('changes')}
+            />
           </div>
         </>
       ) : status === null || relocate || (status === undefined && Boolean(error)) ? (
@@ -294,8 +326,11 @@ export function RepositoryWorkspace({
       >
         {busy ||
           error ||
+          (tasks.running
+            ? 'Codex is working in this repository. Changes appear here as they are made.'
+            : '') ||
           feedback ||
-          'Local files stay on your device. Publishing is always an explicit action.'}
+          null}
       </footer>
       {commitSnapshot && status && (
         <RepositoryCommitDialog
@@ -395,6 +430,6 @@ export function RepositoryWorkspace({
           </form>
         </Modal>
       )}
-    </Modal>
+    </section>
   )
 }

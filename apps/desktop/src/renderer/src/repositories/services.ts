@@ -6,6 +6,11 @@ import type {
   RepositoryDiff,
   PullRequestOutcome,
   RepositoryPullRequest,
+  RepositoryDependencyReport,
+  RepositoryTask,
+  CheckEnvironment,
+  CheckRun,
+  RepositoryScreens,
 } from '@inlark/core'
 import type { CloneProgressChannel, RepositoryServices } from './contracts'
 import { repositoryReference } from '@inlark/core'
@@ -18,6 +23,21 @@ export function createRepositoryServices(
   progressChannel?: CloneProgressChannel,
 ): RepositoryServices {
   return {
+    checks: {
+      environment: (repositoryId) =>
+        invoke<CheckEnvironment>('repository_check_environment', { repositoryId }),
+      configure: (repositoryId, configuration) =>
+        invoke<void>('repository_check_configure', { repositoryId, configuration }),
+      runs: (repositoryId) => invoke<CheckRun[]>('repository_check_runs', { repositoryId }),
+      start: (repositoryId, profileId) =>
+        invoke<CheckRun>('repository_check_start', { repositoryId, profileId }),
+      cancel: (repositoryId, runId) =>
+        invoke<void>('repository_check_cancel', { repositoryId, runId }),
+      scaffold: (repositoryId) => invoke<void>('repository_check_scaffold', { repositoryId }),
+      screens: (repositoryId) => invoke<RepositoryScreens>('repository_screens', { repositoryId }),
+      image: (repositoryId, screenId) =>
+        invoke<string>('repository_screen_image', { repositoryId, screenId }),
+    },
     available,
     connection: () => invoke<GitHubConnection | null>('github_connection'),
     connect: (token) => invoke<GitHubConnection>('github_connect', { token }),
@@ -71,6 +91,19 @@ export function createRepositoryServices(
           expectedBranch,
         }),
       reveal: (repositoryId) => invoke<void>('repository_reveal', { repositoryId }),
+    },
+    dependencies: (repositoryId) =>
+      invoke<RepositoryDependencyReport>('repository_dependencies', { repositoryId }),
+    dependenciesSaved: (repositoryId) =>
+      invoke<RepositoryDependencyReport | null>('repository_dependencies_saved', { repositoryId }),
+    tasks: {
+      list: (repositoryId) => invoke<RepositoryTask[]>('repository_tasks', { repositoryId }),
+      create: (repositoryId, draft) =>
+        invoke<RepositoryTask>('repository_task_create', { repositoryId, draft }),
+      start: (repositoryId, taskId) =>
+        invoke<void>('repository_task_start', { repositoryId, taskId }),
+      reply: (repositoryId, taskId, message) =>
+        invoke<void>('repository_task_reply', { repositoryId, taskId, message }),
     },
     createPullRequest: (repositoryId, draft) =>
       invoke<PullRequestOutcome>('repository_create_pull_request', { repositoryId, draft }),

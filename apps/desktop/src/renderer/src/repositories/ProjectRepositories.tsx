@@ -1,32 +1,26 @@
 import { repositoryWebUrl, type Repository } from '@inlark/core'
 import { ContextMenuTarget, IconButton } from '@inlark/ui'
 import { ExternalLink, GitBranch, Link2, LockKeyhole, Plus } from '@inlark/ui/icons'
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 import { copyContextText } from '../ContextMenus'
 import { useRepositoryServices } from './runtime'
 import { repositoryButton, repositoryError } from './presentation'
-import { RepositoryWorkspace } from './RepositoryWorkspace'
 
 export function ProjectRepositories({
   repositories,
   disabled,
   add,
   unlink,
+  openWorkspace,
 }: {
   repositories: Repository[]
   disabled: boolean
   add: () => void
   unlink: (repository: Repository) => Promise<void>
+  openWorkspace: (repository: Repository) => void
 }) {
   const services = useRepositoryServices()
   const [error, setError] = useState('')
-  const [workspace, setWorkspace] = useState<Repository>()
-  const opener = useRef<HTMLElement | null>(null)
-  const root = useRef<HTMLElement>(null)
-  function openWorkspace(repository: Repository) {
-    opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    setWorkspace(repository)
-  }
   async function open(repository: Repository) {
     setError('')
     try {
@@ -36,7 +30,7 @@ export function ProjectRepositories({
     }
   }
   return (
-    <section ref={root} aria-label="Project repositories" className="mb-6">
+    <section aria-label="Project repositories" className="mb-6">
       <div className="mb-3 flex items-center justify-between gap-3">
         <h4 className="text-[12px] font-medium text-secondary">
           Repositories <span className="ml-1 text-faint">{repositories.length || ''}</span>
@@ -73,7 +67,7 @@ export function ProjectRepositories({
               label="Repository actions"
               items={[
                 {
-                  label: 'Open local workspace',
+                  label: 'Open repository',
                   icon: <GitBranch size={14} />,
                   disabled: !services.available,
                   onSelect: () => openWorkspace(repo),
@@ -100,6 +94,7 @@ export function ProjectRepositories({
                 <div className="min-w-0 flex-1">
                   <button
                     type="button"
+                    data-repository-id={repo.id}
                     className="max-w-full truncate rounded text-left text-[12px] font-medium text-strong hover:underline focus-visible:outline-2"
                     onClick={() => openWorkspace(repo)}
                   >
@@ -134,7 +129,7 @@ export function ProjectRepositories({
                   disabled={!services.available}
                   onClick={() => openWorkspace(repo)}
                 >
-                  Work locally
+                  Open repository
                 </button>
                 <IconButton
                   label={`Open ${repo.owner}/${repo.name} on GitHub`}
@@ -157,22 +152,6 @@ export function ProjectRepositories({
             </ContextMenuTarget>
           ))}
         </ul>
-      )}
-      {workspace && (
-        <RepositoryWorkspace
-          key={workspace.id}
-          repository={workspace}
-          close={() => {
-            setWorkspace(undefined)
-            requestAnimationFrame(() => {
-              if (opener.current?.isConnected) opener.current.focus({ preventScroll: true })
-              else
-                root.current
-                  ?.querySelector<HTMLButtonElement>('[data-repository-workspace-trigger]')
-                  ?.focus({ preventScroll: true })
-            })
-          }}
-        />
       )}
     </section>
   )

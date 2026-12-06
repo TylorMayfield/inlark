@@ -1,0 +1,113 @@
+.repo-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 20px;
+  padding: 12px 20px;
+  border-block: 1px solid var(--border);
+  background: color-mix(in srgb, var(--sidebar) 35%, transparent);
+}
+.repo-toolbar-branch,
+.repo-toolbar-actions,
+.repo-toolbar-utilities {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.repo-toolbar-branch {
+  flex: 1 1 280px;
+}
+.repo-toolbar-branch > svg {
+  flex-shrink: 0;
+}
+.repo-toolbar-status {
+  color: var(--faint);
+  font-size: 10px;
+  white-space: nowrap;
+}
+.repo-toolbar-actions {
+  flex: 0 1 auto;
+  margin-left: auto;
+  gap: 12px;
+}
+.repo-toolbar-sync {
+  display: flex;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: var(--surface);
+}
+.repo-toolbar-sync > button,
+.repo-toolbar-folder {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 5px 10px;
+  color: var(--secondary);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition:
+    background 120ms,
+    color 120ms;
+}
+.repo-toolbar-sync > button + button {
+  border-left: 1px solid var(--border);
+}
+.repo-toolbar-sync > button:hover:not(:disabled),
+.repo-toolbar-folder:hover,
+.repo-toolbar-folder[aria-expanded='true'] {
+  background: var(--hover);
+  color: var(--strong);
+}
+.repo-toolbar-sync > button:focus-visible {
+  position: relative;
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.repo-toolbar-sync > button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.repo-toolbar-sync > .repo-toolbar-push:not(:disabled) {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+}
+.repo-toolbar-sync > .repo-toolbar-push:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 15%, var(--surface));
+}
+.repo-toolbar-count {
+  padding: 0 4px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.repo-toolbar-utilities {
+  gap: 3px;
+  padding-left: 10px;
+  border-left: 1px solid var(--border);
+}
+.repo-toolbar-folder {
+  border-radius: 5px;
+  padding-inline: 6px;
+  color: var(--muted);
+}
+.repo-toolbar-folder:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.repo-toolbar-path {
+  max-width: 300px;
+  overflow: hidden;
+  padding: 6px 9px 9px;
+  margin-bottom: 3px;
+  border-bottom: 1px solid var(--border);
+  color: var(--faint);
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

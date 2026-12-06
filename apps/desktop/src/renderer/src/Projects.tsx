@@ -5,6 +5,8 @@ import { ContextMenuTarget, Modal } from '@inlark/ui'
 import { copyContextText } from './ContextMenus'
 import { repositoryReference, type Repository, type RepositoryReference } from '@inlark/core'
 import { ProjectRepositories } from './repositories/ProjectRepositories'
+import { RepositoryWorkspace } from './repositories/RepositoryWorkspace'
+import { useRepositoryPreference } from './repositories/useRepositoryPreference'
 import { RepositoryLinkDialog } from './repositories/RepositoryLinkDialog'
 
 export type ProjectItem = { kind: 'conversation'; threadKey: string; subject: string }
@@ -52,6 +54,8 @@ export function ProjectsPanel({
   onSelect,
   onOpen,
   openIntegrations,
+  onWorkspaceOpen,
+  commands = projectCommands,
 }: {
   accountId: string
   revision?: number
@@ -59,7 +63,25 @@ export function ProjectsPanel({
   onSelect: (id: string) => void
   onOpen: (emailId: string) => void
   openIntegrations?: () => void
+  onWorkspaceOpen?: () => void
+  commands?: typeof projectCommands
 }) {
+  const [workspace, setWorkspace] = useRepositoryPreference<{
+    projectId: string
+    repositoryId: string
+  } | null>(
+    accountId,
+    'active-repository',
+    null,
+    (v): v is { projectId: string; repositoryId: string } | null =>
+      v === null ||
+      (typeof v === 'object' &&
+        'projectId' in v &&
+        typeof v.projectId === 'string' &&
+        'repositoryId' in v &&
+        typeof v.repositoryId === 'string'),
+  )
+  const panelRoot = useRef<HTMLElement>(null)
   const [directory, setDirectory] = useState<Directory>()
   const [mode, setMode] = useState<'create' | 'rename' | 'delete'>()
   const [name, setName] = useState('')
@@ -83,12 +105,12 @@ export function ProjectsPanel({
     }
   }, [])
   const projects = directory?.projects ?? []
-  const project = projects.find((p) => p.id === activeId) ?? projects[0]
+  const project = projects.find((p) => p.id === (workspace?.projectId ?? activeId)) ?? projects[0]
 
   useEffect(() => {
     let alive = true
     setError('')
-    void projectCommands.list(accountId).then(
+    void commands.list(accountId).then(
       (next) => {
         if (alive) setDirectory(next)
       },
@@ -99,13 +121,13 @@ export function ProjectsPanel({
     return () => {
       alive = false
     }
-  }, [accountId, reload, revision])
+  }, [accountId, reload, revision, commands])
 
   async function change(edit: Edit) {
     setBusy(true)
     setError('')
     try {
-      const next = await projectCommands.edit(accountId, edit)
+      const next = await commands.edit(accountId, edit)
       setDirectory(next)
       if (edit.kind === 'create') onSelect(edit.id)
       if (edit.kind === 'delete') onSelect('')
@@ -123,7 +145,7 @@ export function ProjectsPanel({
     setError('')
     try {
       onSelect(project.id)
-      const emailId = await projectCommands.open(accountId, project.id, item.threadKey)
+      const emailId = await commands.open(accountId, project.id, item.threadKey)
       if (mounted.current) onOpen(emailId)
     } catch (err) {
       setError(errorText(err, 'Could not reopen the linked conversation.'))
@@ -136,15 +158,41 @@ export function ProjectsPanel({
     if (!project) throw new Error('This project is unavailable.')
     setBusy(true)
     try {
-      const next = await projectCommands.linkRepository(accountId, project.id, reference)
+      const next = await commands.linkRepository(accountId, project.id, reference)
       if (mounted.current) setDirectory(next)
     } finally {
       if (mounted.current) setBusy(false)
     }
   }
 
+  const activeRepository =
+    workspace?.projectId === project?.id
+      ? project?.repositories?.find((repository) => repository.id === workspace.repositoryId)
+      : undefined
+  if (activeRepository)
+    return (
+      <RepositoryWorkspace
+        key={activeRepository.id}
+        repository={activeRepository}
+        projectName={project!.name}
+        close={() => {
+          setWorkspace(null)
+          requestAnimationFrame(() => {
+            const trigger = panelRoot.current?.querySelector<HTMLButtonElement>(
+              `[data-repository-id="${activeRepository.id}"]`,
+            )
+            ;(trigger ?? panelRoot.current)?.focus({ preventScroll: true })
+          })
+        }}
+      />
+    )
   return (
-    <section aria-label="Projects" className="flex min-h-0 min-w-0 flex-col overflow-auto">
+    <section
+      ref={panelRoot}
+      tabIndex={-1}
+      aria-label="Projects"
+      className="flex min-h-0 min-w-0 flex-col overflow-auto"
+    >
       <header className="flex items-start justify-between gap-4 border-b border-border-strong px-5 py-4">
         <div>
           <h2 className="text-lg font-semibold">Projects</h2>
@@ -357,6 +405,10 @@ export function ProjectsPanel({
               key={project.id}
               repositories={project.repositories ?? []}
               disabled={busy}
+              openWorkspace={(repository) => {
+                onWorkspaceOpen?.()
+                setWorkspace({ projectId: project.id, repositoryId: repository.id })
+              }}
               add={() => {
                 repositoryOpener.current =
                   document.activeElement instanceof HTMLElement ? document.activeElement : null

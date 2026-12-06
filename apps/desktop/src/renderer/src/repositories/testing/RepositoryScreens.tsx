@@ -1,0 +1,302 @@
+import type {
+  RepositoryScreen,
+  RepositoryScreens as ScreenDirectory,
+  RepositoryTaskDraft,
+} from '@inlark/core'
+import { ArrowLeft, FileImage, RefreshCw, Search } from '@inlark/ui/icons'
+import { IconButton } from '@inlark/ui'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { useRepositoryServices } from '../runtime'
+import { repositoryButton, repositoryError } from '../presentation'
+import { captureScreensTask } from './model'
+import { useRepositoryPreference, stringPreference } from '../useRepositoryPreference'
+import './testing.css'
+
+function ScreenImage({ repositoryId, screen }: { repositoryId: string; screen: RepositoryScreen }) {
+  const services = useRepositoryServices().checks
+  const [source, setSource] = useState('')
+  const [error, setError] = useState('')
+  const root = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    let active = true
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((entry) => entry.isIntersecting)) return
+        observer.disconnect()
+        void services.image(repositoryId, screen.id).then(
+          (value) => {
+            if (active) setSource(value)
+          },
+          (cause) => {
+            if (active)
+              setError(
+                repositoryError(cause, 'This capture could not be loaded. Refresh the gallery.'),
+              )
+          },
+        )
+      },
+      { rootMargin: '120px' },
+    )
+    if (root.current) observer.observe(root.current)
+    return () => {
+      active = false
+      observer.disconnect()
+    }
+  }, [repositoryId, screen.id, screen.capturedAt, services])
+  return (
+    <div
+      ref={root}
+      className="screens-image"
+      style={{ aspectRatio: `${screen.width} / ${screen.height}` }}
+    >
+      {source ? (
+        <img
+          src={source}
+          alt={`${screen.title}, ${screen.theme}, ${screen.width} by ${screen.height}`}
+        />
+      ) : (
+        <span role={error ? 'alert' : 'status'}>{error || 'Loading capture…'}</span>
+      )}
+    </div>
+  )
+}
+export function RepositoryScreens({
+  repositoryId,
+  prepareTask,
+}: {
+  repositoryId: string
+  prepareTask: (draft: RepositoryTaskDraft) => void
+}) {
+  const services = useRepositoryServices().checks
+  const [directory, setDirectory] = useState<ScreenDirectory>()
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [selected, setSelected] = useRepositoryPreference(
+    repositoryId,
+    'screen-selection',
+    '',
+    stringPreference,
+  )
+  const [query, setQuery] = useRepositoryPreference(
+    repositoryId,
+    'screen-search',
+    '',
+    stringPreference,
+  )
+  const [theme, setTheme] = useRepositoryPreference(
+    repositoryId,
+    'screen-theme',
+    'all',
+    stringPreference,
+  )
+  const [limit, setLimit] = useState(24)
+  const [revision, setRevision] = useState(0)
+  const active = useRef(true)
+  const refresh = useCallback(async () => {
+    setBusy(true)
+    setError('')
+    try {
+      const value = await services.screens(repositoryId)
+      if (active.current) {
+        setDirectory(value)
+        setRevision((r) => r + 1)
+      }
+    } catch (cause) {
+      if (active.current)
+        setError(repositoryError(cause, 'Could not load screen captures. Try refreshing.'))
+    } finally {
+      if (active.current) setBusy(false)
+    }
+  }, [repositoryId, services])
+  useEffect(() => {
+    active.current = true
+    void refresh()
+    return () => {
+      active.current = false
+    }
+  }, [refresh])
+  const screens = directory?.screens ?? []
+  const current = screens.find((screen) => screen.id === selected)
+  const filtered = screens.filter(
+    (screen) =>
+      (theme === 'all' || screen.theme === theme) &&
+      `${screen.title} ${screen.route} ${screen.features.join(' ')}`
+        .toLowerCase()
+        .includes(query.toLowerCase()),
+  )
+  return (
+    <section className="screens-workspace" aria-label="Repository screen captures">
+      <header className="checks-section-heading">
+        <div>
+          <h2>Screens</h2>
+          <p>
+            Explore real captures, saved with their routes, themes, and viewports in the repository.
+          </p>
+        </div>
+        <div className="checks-heading-actions">
+          <IconButton
+            label="Refresh screen captures"
+            disabled={busy}
+            onClick={() => void refresh()}
+          >
+            <RefreshCw size={14} aria-hidden />
+          </IconButton>
+          <button
+            type="button"
+            className={repositoryButton}
+            onClick={() => prepareTask(captureScreensTask())}
+          >
+            Capture with Codex
+          </button>
+        </div>
+      </header>
+      {error && (
+        <p role="alert" className="checks-error">
+          {error}
+          <button type="button" onClick={() => void refresh()}>
+            Try again
+          </button>
+        </p>
+      )}
+      {directory?.warnings.map((warning) => (
+        <p key={warning} className="checks-notice">
+          {warning}
+        </p>
+      ))}
+      {!directory && busy && (
+        <div className="checks-loading" aria-label="Loading screen captures">
+          <div />
+          <div />
+          <div />
+        </div>
+      )}
+      {current ? (
+        <div className="screens-inspector">
+          <header>
+            <button type="button" onClick={() => setSelected('')}>
+              <ArrowLeft size={13} aria-hidden />
+              All screens
+            </button>
+            <h3>{current.title}</h3>
+            <span>
+              {current.width} × {current.height} · {current.theme}
+            </span>
+          </header>
+          <ScreenImage
+            key={`${current.id}-${current.capturedAt}-${revision}`}
+            repositoryId={repositoryId}
+            screen={current}
+          />
+          <dl>
+            <div>
+              <dt>Route</dt>
+              <dd>{current.route}</dd>
+            </div>
+            <div>
+              <dt>Captured</dt>
+              <dd>{new Date(current.capturedAt).toLocaleString()}</dd>
+            </div>
+            <div>
+              <dt>File</dt>
+              <dd>{current.file}</dd>
+            </div>
+            {current.features.length > 0 && (
+              <div>
+                <dt>Features</dt>
+                <dd>{current.features.join(', ')}</dd>
+              </div>
+            )}
+          </dl>
+        </div>
+      ) : screens.length ? (
+        <>
+          <div className="screens-tools">
+            <label className="checks-search">
+              <Search size={14} aria-hidden />
+              <input
+                aria-label="Find a screen capture"
+                placeholder="Find a screen or route…"
+                value={query}
+                onChange={(e) => {
+                  setQuery(e.target.value)
+                  setLimit(24)
+                }}
+              />
+            </label>
+            <label>
+              Theme
+              <select
+                value={theme}
+                onChange={(e) => {
+                  setTheme(e.target.value)
+                  setLimit(24)
+                }}
+              >
+                <option value="all">All themes</option>
+                {[...new Set(screens.map((screen) => screen.theme))].map((value) => (
+                  <option key={value} value={value}>
+                    {value}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <span>{filtered.length} captures</span>
+          </div>
+          <div className="screens-grid">
+            {filtered.slice(0, limit).map((screen) => (
+              <button
+                type="button"
+                className="screens-capture"
+                key={`${screen.id}-${screen.capturedAt}-${revision}`}
+                onClick={() => setSelected(screen.id)}
+              >
+                <ScreenImage repositoryId={repositoryId} screen={screen} />
+                <span className="screens-caption">
+                  <strong>{screen.title}</strong>
+                  <span>{screen.route}</span>
+                  <small>
+                    {screen.width} × {screen.height} · {screen.theme}
+                  </small>
+                </span>
+              </button>
+            ))}
+          </div>
+          {filtered.length > limit && (
+            <button
+              type="button"
+              className={repositoryButton + ' self-center my-5'}
+              onClick={() => setLimit(limit + 24)}
+            >
+              Show more captures
+            </button>
+          )}
+          {!filtered.length && (
+            <p className="checks-help p-5">No screen captures match this view.</p>
+          )}
+        </>
+      ) : (
+        directory && (
+          <div className="checks-empty screens-empty">
+            <FileImage size={28} aria-hidden />
+            <h3>A visual map of your application</h3>
+            <p>
+              Codex can identify the screens, add a repeatable capture workflow, and save the images
+              and manifest in .inlark/screens/. Capture the real app with safe fixture data, then
+              browse it here.
+            </p>
+            <button
+              type="button"
+              className={repositoryButton}
+              onClick={() => prepareTask(captureScreensTask())}
+            >
+              Discover screens with Codex
+            </button>
+            <p className="checks-help">
+              Images stay in the repository, ready for review and version control.
+            </p>
+          </div>
+        )
+      )}
+    </section>
+  )
+}
