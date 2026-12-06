@@ -12,6 +12,7 @@
     "build": "turbo build",
     "typecheck": "turbo typecheck",
     "test": "vitest run",
+    "test:architecture": "vitest run tests/architecture.test.ts",
     "check": "pnpm format:check && pnpm typecheck && pnpm test && pnpm build",
     "test:integration": "vitest run --no-file-parallelism tests/stalwart.integration.test.ts tests/stalwart-imap.integration.test.ts",
     "test:stalwart": "node scripts/stalwart-test.mjs",

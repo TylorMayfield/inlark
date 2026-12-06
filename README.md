@@ -48,11 +48,35 @@ directly.
 - Create Projects for a connected Gmail account and link conversations from
   the reader. A project stores local links, not email bodies. Unlinking or
   deleting a project does not change Gmail.
+- Link GitHub repositories to Projects. Paste a public repository URL without
+  signing in, or connect GitHub in Settings → Integrations to browse accessible
+  repositories, including private ones. Use a fine-grained personal access token
+  for your selected repositories with **Metadata: read-only** permission. Tokens
+  stay in the system credential store; project links stay on this device.
+- Open a linked repository to clone it to a chosen folder or connect an existing
+  checkout. Review staged and unstaged diffs, stage files, commit, create branches,
+  fetch, pull fast-forward updates, push a working branch, and create a draft pull
+  request. Local changes refresh automatically. Private clones and pulls need
+  **Contents: read**; pushing needs **Contents: write**, and creating pull requests
+  needs **Pull requests: write** on the selected repository. Publishing is explicit.
+  Rebase, merge conflicts, signed commits, Git LFS staging and submodule updates
+  use your existing Git tools; inlark keeps the checkout available to those tools.
 - Enable the optional Codex command bar in the native Settings. It can show
-  local CLI version and sign-in status, and invoke the CLI's built-in updater
-  when supported on macOS or Linux. By default the command bar sends only the
-  prompt. From an email, you can preview and include that message’s text, then
-  open a generated reply in the regular compose-and-review flow.
+  local CLI version and sign-in status. With mail context on, questions about
+  email search the active account and include up to five matching message excerpts.
+  Open the source emails from the answer, or turn off mail context for a text-only
+  prompt. From an email, Ask Codex includes that message by default; you can preview
+  or exclude it, then open a generated reply in the regular compose-and-review flow.
+  Mail context is read-only and never includes attachments.
+- Open Settings → Developer tools to check Git, Codex CLI, and Docker versions,
+  check upstream releases, and install or update using a recognized package
+  manager. Apple-managed Git opens the system installer or Software Update;
+  other installations link to their official install guide. Docker release
+  checks describe the CLI; Docker Desktop updates follow its bundled version.
+- Open Settings → Containers to browse the current Docker context, search by
+  name, image, or port, and start, stop, or restart containers. View the last
+  200 log lines without leaving inlark. The list refreshes every 15 seconds;
+  actions and logs stay bound to the context shown when selected.
 - Connect to a generic JMAP server using its exact HTTPS session URL.
 
 This is a work-in-progress fork, not a feature-equivalent release. No signed
@@ -60,23 +84,41 @@ installers have been published from this rewrite. Visit
 [upstream inlark](https://github.com/inlark/inlark) for the previous desktop
 client and its published releases.
 
+For module ownership, dependency boundaries and extension points, see the
+[architecture guide](docs/architecture.md). Run `pnpm test:architecture` to check them.
+
 ## Connect an account
 
 Use a [Google app password](https://support.google.com/accounts/answer/185833)
 for Gmail. Two-Step Verification must be enabled, and some Google accounts
-do not allow app passwords. The native app does not keep credentials after
-you quit. Start with a test account: the direct Gmail connection has not been
+do not allow app passwords. **Stay signed in on this device** saves your Gmail
+login in macOS Keychain, Windows Credential Manager, or Linux Secret Service
+and restores it when you reopen inlark. Turn it off for a session-only login;
+**Disconnect** removes the saved sign-in. JMAP logins remain session-only.
+Start with a test account: the direct Gmail connection has not been
 validated against a live mailbox yet.
+
+The [shared Google account foundation](docs/google-integration.md) adds native OAuth,
+Gmail XOAUTH2 and Calendar API read/write adapters. Google application registration and
+the onboarding/Calendar UI integration are the next steps; the current sign-in screen
+continues to use app passwords.
 
 ## Subscribe to an external calendar
 
-Open **Calendar → Calendars → + Subscribe**. Name the calendar and paste a subscription
-link from [Google Calendar](https://support.google.com/calendar/answer/37648),
-[iCloud](https://support.apple.com/guide/icloud/share-a-calendar-mm6b1a9479/icloud),
-or [Outlook](https://support.microsoft.com/en-us/outlook/share-your-calendar-in-outlook-on-the-web).
-Inlark fetches these read-only feeds when Calendar opens and the saved copy is stale, or
-every 15 minutes while the Calendar view is open. **Refresh now** forces a check. The
-source controls what gets published and how soon the feed reflects changes.
+Gmail app-password sign-in connects mail only; it does not grant Google Calendar access.
+Open **Calendar → Connect Google Calendar** for guided setup: open Google Calendar settings,
+choose a calendar under **Settings for my calendars → Integrate calendar**, and paste its
+**Secret address in iCal format** into inlark. This gives read-only access without making
+your calendar public. See [Google's instructions](https://support.google.com/calendar/answer/37648).
+Work or school administrators may disable secret iCal addresses.
+
+For [iCloud](https://support.apple.com/guide/icloud/share-a-calendar-mm6b1a9479/icloud)
+or [Outlook](https://support.microsoft.com/en-us/outlook/share-your-calendar-in-outlook-on-the-web),
+open **Calendar → Calendars → + Other calendar** and paste a subscription link.
+inlark fetches these read-only feeds when the desktop workspace opens and the saved copy is stale,
+then every 15 minutes while inlark is open, including while reading mail. **Refresh now** forces
+a check. Calendar shows connection, refresh, and failure status alongside your events.
+The source controls what gets published and how soon the feed reflects changes.
 
 Local events stay separate. Subscribed events cannot be edited from Inlark. Private
 iCal links are access credentials: don't share them in messages or screenshots. iCloud

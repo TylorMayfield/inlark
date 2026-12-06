@@ -17,6 +17,32 @@ pnpm build     # native binary and workspace builds; no installer
 pnpm bundle    # native installer for this platform
 ```
 
+On macOS, Cargo signs the native executable before each development launch and Rust
+watcher restart, using a local **Apple Development** certificate or,
+if none is available, a **Developer ID Application** certificate. The signing identifier
+stays `com.inlark.tauripreview`. This gives Keychain a stable app identity;
+the default ad hoc signature changes with each rebuild, so **Always Allow**
+cannot carry over to the next build.
+
+Use `security find-identity -v -p codesigning` to list available certificates.
+If several certificates are available, choose one explicitly and keep using it:
+
+```sh
+INLARK_DEV_SIGNING_IDENTITY='Apple Development: Your Name (CERTID)' pnpm dev
+```
+
+`APPLE_SIGNING_IDENTITY` is also respected when no development override is set.
+If no suitable certificate is installed, the preview still runs with a warning;
+install a code signing certificate through Xcode to retain Keychain approval
+across rebuilds. This is configured in the repository's `.cargo/config.toml`,
+so `pnpm dev`, direct `tauri dev`, raw `cargo run`, and already-running Tauri
+watchers use the same runner. Test harnesses and unrelated executables run without
+signing. A plain `cargo build` does not run or sign its output; launch the preview
+with `pnpm dev` or `cargo run` to apply the development signature.
+After switching from an ad hoc build, macOS may ask for **Always Allow** one last
+time for the existing saved login. Credentials stay in Keychain; no access controls
+are relaxed. Installer signing continues to use Tauri's separate signing setup.
+
 Start with a disposable Gmail account. The Gmail path uses a
 [Google app password](https://support.google.com/accounts/answer/185833), not your
 regular Google password. Two-Step Verification must be on; some accounts don't
@@ -28,10 +54,25 @@ to show one connected session, browse and search folders, render mail as text
 without loading remote images, and submit plain-text messages. A send with an
 unconfirmed result is never silently retried.
 
+Everyday Gmail changes (Trash, archive, read and star) recover temporary connection
+and verification failures automatically. The UI stays pending while the native
+provider reconnects, checks what completed, and retries at most twice with short
+backoff. Recovery keeps the original conversation members and mailbox UID validity;
+moves with a missing response are checked by stable Gmail message IDs in Trash or
+All Mail before any remaining source messages are changed. Permission, account
+and stale-identity errors stop recovery. A paused status appears only when the
+operation cannot recover; sending does not use this retry path.
+
 The native app ID is `com.inlark.tauripreview`, separate from the Electron
 profile. Signing in does not import passwords, accounts, drafts, addresses,
-or cache data. Credentials are session-only; reconnect on restart. Disconnect
-ends the native session. Real message data is not persisted in the sample cache.
+or cache data. Gmail saves its login in the OS credential store by default,
+scoped to this app profile, and restores it on startup without requiring the
+network to be available. No credentials are stored in browser storage or profile
+files. Turn off **Stay signed in on this device** for a session-only connection.
+If the credential store is locked or unavailable, unlock it and retry, or use
+a session-only login. **Disconnect** ends the session and deletes the saved Gmail
+login; a deletion failure is reported so you can retry. JMAP remains session-only.
+Real message data is not persisted in the sample cache.
 
 Choose **Back to sample inbox** to use fixture data with no network or account.
 Browser-only `pnpm --filter @inlark/desktop dev:tauri:renderer` shows the fixture
