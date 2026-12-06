@@ -1,74 +1,11 @@
-import { clearDecryptedCache } from './cache'
-import { cn } from '@inlark/ui'
-import {
-  Fragment,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  lazy,
-  Suspense,
-} from 'react'
-import { useInfiniteQuery, useQueries, useQuery } from '@tanstack/react-query'
-import { useNavigate, useSearch } from '@tanstack/react-router'
-import {
-  Inbox,
-  Search,
-  PenLine,
-  Archive,
-  FileText,
-  Trash2,
-  Mail,
-  Settings as SettingsIcon,
-  ChevronRight,
-  ChevronDown,
-  Keyboard,
-  Coffee,
-  SlidersHorizontal,
-  MoreHorizontal,
-  Check,
-  X,
-  RefreshCw,
-  WifiOff,
-  Rows3,
-  Star,
-  MailOpen,
-  MailMinus,
-  FolderInput,
-  ShieldX,
-  ShieldCheck,
-  Reply,
-  ReplyAll,
-  Forward,
-  Undo2,
-  Send,
-  Folder,
-  FolderPlus,
-  Moon,
-  Sun,
-  Monitor,
-  PanelLeftOpen,
-  PanelLeftClose,
-  UserRound,
-  Lock,
-  LockOpen,
-  LockKeyhole,
-  Copy,
-  ExternalLink,
-} from '@inlark/ui/icons'
-import { Button, Checkbox, Dropdown, MenuItem, IconButton, EmptyState, Spinner } from '@inlark/ui'
 import {
   defaultSettings,
+  friendlyError,
   isDraft,
+  mailtoDraft,
+  replyTarget,
   scopeKey,
   unlinkedServerDrafts,
-  friendlyError,
-  identitySignature,
-  mailtoDraft,
-  replyRecipients,
-  replyTarget,
   type Address,
   type AuthValue,
   type Bootstrap,
@@ -83,26 +20,108 @@ import {
   type UpdateStatus,
   type View,
 } from '@inlark/core'
-import { api, isDemo } from './api'
-import { queryClient, localDrafts, localSaveDraft, localDeleteDraft } from './cache'
-import { Reader, type UnsubscribeState } from './Reader'
-import { MoveDialog } from './MoveDialog'
-import { CommandPalette, type Command } from './CommandPalette'
-import { Sidebar, views } from './Sidebar'
-import { ConversationList, type ConversationListHandle } from './ConversationList'
-import { DraftRows, DraftSelectionBar, deletable, type DraftItem } from './DraftList'
-import { longDate } from './mail-date'
 import {
-  ShortcutDialog,
+  Button,
+  Checkbox,
+  cn,
+  Dropdown,
+  EmptyState,
+  IconButton,
+  MenuItem,
+  MenuRadioGroup,
+  MenuRadioItem,
+  Spinner,
+  useContextMenuTrigger,
+} from '@inlark/ui'
+import {
+  Archive,
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  ExternalLink,
+  FileText,
+  FolderInput,
+  Inbox,
+  Mail,
+  MailOpen,
+  MoreHorizontal,
+  PenLine,
+  RefreshCw,
+  Rows3,
+  Search,
+  Send,
+  ShieldCheck,
+  ShieldX,
+  SlidersHorizontal,
+  SquarePen,
+  Star,
+  Trash2,
+  Undo2,
+  WifiOff,
+  X,
+} from '@inlark/ui/icons'
+import { useInfiniteQuery, useQueries, useQuery } from '@tanstack/react-query'
+import { useNavigate, useSearch } from '@tanstack/react-router'
+import {
+  Fragment,
+  lazy,
+  Suspense,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react'
+import { version as packagedVersion } from '../../../package.json'
+import { targetAccounts, targetLimit } from './account-limits'
+import { AccountMark } from './AccountMark'
+import { api, isDemo } from './api'
+import {
+  ConfirmActionDialog,
   FilterDialog,
   FolderDialog,
-  ConfirmActionDialog,
+  ShortcutDialog,
   type FolderDialogState,
 } from './AppDialogs'
-import { messageText } from './message-text'
-import { signatureBlock, signatureText } from './signature'
-import { textSignatureMarker } from './composer-document'
-import { focusAfterRemoval, selectConversation, stepIndex } from './selection'
+import { AuthAnnouncer, authCommandLabel, authKey, linkHost, runAuth } from './auth-action'
+import {
+  clearDecryptedCache,
+  localDeleteDraft,
+  localDrafts,
+  localSaveDraft,
+  queryClient,
+} from './cache'
+import { CommandPalette, type Command } from './CommandPalette'
+import { conversationContextTargets } from './context-menu-actions'
+import { conversationMenu } from './conversation-menu'
+import { ConversationList, type ConversationListHandle } from './ConversationList'
+import { useMailRemovalMotion } from './use-mail-removal-motion'
+import { deletable, DraftRows, DraftSelectionBar, type DraftItem } from './DraftList'
+import { emptyListState } from './empty-states'
+import { useUnlock } from './encryption-actions'
+import { lockVault, useEncryption } from './encryption-ui'
+import { noteFirstKey, restartFirstKeys, startFirstKeys, updateFirstKeys } from './first-keys'
+import { expectsAccounts } from './first-run'
+import { useHeldSends } from './held-sends'
+import { HintIconButton } from './HintIconButton'
+import { Home } from './Home'
+import { IndexingMeter } from './IndexingMeter'
+import { conversationCommands } from './legacy-mail/conversation-commands'
+import { navigationCommands } from './legacy-mail/navigation-commands'
+import { preferenceCommands } from './legacy-mail/preference-commands'
+import { useMailCompose } from './legacy-mail/useMailCompose'
+import { MailListLoading, MessageLoading } from './LoadingStates'
+import { MailActivity } from './mail-activity'
+import { MailActivityStatus } from './MailActivityStatus'
+import { MailSearchModal } from './MailSearchModal'
+import {
+  clearColorOverrides,
+  countLightSwitch,
+  defaultColors,
+  useColorSwitch,
+} from './message-colors'
+import { MoveDialog } from './MoveDialog'
 import {
   forgettable,
   isLeaving,
@@ -114,36 +133,8 @@ import {
   type ListPage,
   type PendingChange,
 } from './pending-changes'
-import {
-  ignoreInputsForCommand,
-  sameBinding,
-  ShortcutHint,
-  useShortcutHandlers,
-  useShortcutText,
-  useShortcuts,
-} from './shortcuts'
-import { emptyListState } from './empty-states'
-import { AccountMark } from './AccountMark'
-import { lockVault, useEncryption } from './encryption-ui'
-import { useUnlock } from './encryption-actions'
-import { HintIconButton } from './HintIconButton'
-import { targetAccounts, targetLimit } from './account-limits'
-import { newMessageAccount } from './compose-account'
-import { SubmissionList } from './SendingStatus'
-import { useHeldSends } from './held-sends'
-import { ProgressToast, Toaster, toasts } from './Toasts'
-import { AuthAnnouncer, authCommandLabel, authKey, linkHost, runAuth } from './auth-action'
-import type { LiveToast, ToastInput } from './toast-stack'
-import { IndexingMeter } from './IndexingMeter'
-import { UpdateNotice } from './UpdateNotice'
-import { openSupportPage } from './SupportCard'
-import { offersAction } from './view-actions'
-import {
-  clearColorOverrides,
-  countLightSwitch,
-  defaultColors,
-  useColorSwitch,
-} from './message-colors'
+import { Reader, type UnsubscribeState } from './Reader'
+import { reloader } from './reload'
 import {
   draftMatches,
   locationOptions,
@@ -151,12 +142,24 @@ import {
   widerLocation,
   type MailLocation,
 } from './search-scope'
-import { version as packagedVersion } from '../../../package.json'
-import { reloader } from './reload'
+import { focusAfterRemoval, selectConversation, stepIndex } from './selection'
+import { SubmissionList } from './SendingStatus'
 import { serial } from './serial'
+import {
+  ignoreInputsForCommand,
+  sameBinding,
+  ShortcutHint,
+  useShortcutHandlers,
+  useShortcuts,
+  useShortcutText,
+} from './shortcuts'
+import { Sidebar, views } from './Sidebar'
+import { openSupportPage } from './SupportCard'
+import type { LiveToast, ToastInput } from './toast-stack'
+import { ProgressToast, Toaster, toasts } from './Toasts'
+import { UpdateNotice } from './UpdateNotice'
+import { offersAction } from './view-actions'
 import { Welcome } from './Welcome'
-import { expectsAccounts } from './first-run'
-import { noteFirstKey, restartFirstKeys, startFirstKeys, updateFirstKeys } from './first-keys'
 const Composer = lazy(() => import('./Composer').then((m) => ({ default: m.Composer })))
 const SettingsPanel = lazy(() => import('./Settings').then((m) => ({ default: m.SettingsPanel })))
 
@@ -173,11 +176,6 @@ const refresh = reloader(queryClient)
  * change which conversations match while an action on every matching conversation lists them.
  */
 const inOrder = serial()
-const escapeHtml = (s: string) =>
-  s.replace(
-    /[&<>"']/g,
-    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!,
-  )
 export function App() {
   const route = useSearch({ from: '/' }),
     navigate = useNavigate()
@@ -226,6 +224,7 @@ export function App() {
   const view = (
     views.some((v) => v.id === route.view) || route.view === 'all' ? route.view : 'inbox'
   ) as View
+  const homeActive = !route.q && !route.folder && (route.view === 'home' || !route.view)
   const [collapsed, setCollapsed] = useState(localStorage.getItem('sidebar-collapsed') === 'true')
   const [density, setDensity] = useState<'compact' | 'comfortable'>(() =>
     localStorage.getItem('mail-density') === 'comfortable' ? 'comfortable' : 'compact',
@@ -235,10 +234,23 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false),
     [settingsTab, setSettingsTab] = useState('general'),
     [addingAccount, setAddingAccount] = useState(false)
-  const [composer, setComposer] = useState<Draft>(),
-    [paletteOpen, setPaletteOpen] = useState(false),
+  const {
+    draft: composer,
+    setDraft: setComposer,
+    compose,
+  } = useMailCompose({
+    accounts,
+    settings,
+    selectedAccountId: route.account,
+    client: api,
+    cache: queryClient,
+    openAccounts: () => openSettings('accounts'),
+    notify: (text, tone) => toasts.show({ text, tone }),
+    fail: (cause) => toasts.show({ text: friendlyError(cause), tone: 'error' }),
+  })
+  const [paletteOpen, setPaletteOpen] = useState(false),
     [help, setHelp] = useState(false)
-  const [searchOpen, setSearchOpen] = useState(!!route.q),
+  const [searchOpen, setSearchOpen] = useState(false),
     [search, setSearch] = useState(route.q || '')
   const [filters, setFilters] = useState<Partial<MailQuery>>({}),
     [filterOpen, setFilterOpen] = useState(false)
@@ -246,6 +258,7 @@ export function App() {
     [focused, setFocused] = useState(''),
     [allMatching, setAllMatching] = useState(false)
   const undoTarget = useSyncExternalStore(toasts.subscribe, toasts.undoTarget)
+  const [mailActivity] = useState(() => new MailActivity())
   /** Whether an action on every matching conversation is running; nothing else runs meanwhile. */
   const [busy, setBusy] = useState(false),
     [progress, setProgress] = useState('')
@@ -268,11 +281,11 @@ export function App() {
   const [folderDialog, setFolderDialog] = useState<FolderDialogState>()
   const [moveTargets, setMoveTargets] = useState<MutationTarget[]>(),
     [confirmAction, setConfirmAction] = useState<MailAction>()
+  const confirmTargets = useRef<MutationTarget[] | undefined>(undefined)
   const listRef = useRef<HTMLDivElement>(null),
     listHandle = useRef<ConversationListHandle>(null),
     offsets = useRef(new Map<string, number>()),
-    lastRead = useRef(''),
-    searchInput = useRef<HTMLInputElement>(null)
+    lastRead = useRef('')
   const selectionAnchor = useRef<string | undefined>(undefined)
   const [draftSelected, setDraftSelected] = useState(new Set<string>()),
     draftAnchor = useRef<string | undefined>(undefined)
@@ -305,6 +318,10 @@ export function App() {
         (counts, result, index) => {
           const account = accounts[index]
           if (account) counts.boxesByAccount[account.id] = result.data || []
+          if (account)
+            counts.readyByAccount[account.id] =
+              account.status === 'connected' && result.data !== undefined && !result.isError
+          if (result.isError) counts.failed = true
           if (account?.status !== 'connected') return counts
           for (const box of result.data || []) {
             if (box.role === 'inbox') {
@@ -320,6 +337,8 @@ export function App() {
           drafts: 0,
           byAccount: {} as Record<string, number>,
           boxesByAccount: {} as Record<string, Mailbox[]>,
+          readyByAccount: {} as Record<string, boolean>,
+          failed: false,
         },
       ),
   })
@@ -337,6 +356,7 @@ export function App() {
     [view, route.account, route.folder, route.q, filters, accounts],
   )
   const queryId = JSON.stringify(query)
+  const prepareRemoval = useMailRemovalMotion(listRef, queryId)
   useEffect(() => {
     setSelected(new Set())
     setAllMatching(false)
@@ -491,6 +511,7 @@ export function App() {
     !!composer ||
     settingsOpen ||
     paletteOpen ||
+    searchOpen ||
     help ||
     filterOpen ||
     !!folderDialog ||
@@ -502,6 +523,7 @@ export function App() {
       setDraftSelected(new Set())
       setAllMatching(false)
       setFilters({})
+      if (next.view === 'home') setFocused('')
     }
     void navigate({ to: '/', search: reset ? next : { ...route, ...next } })
   }
@@ -550,6 +572,7 @@ export function App() {
       return
     }
     if (!confirmed && (bulk || action === 'destroy')) {
+      confirmTargets.current = explicit
       setConfirmAction(action)
       return
     }
@@ -578,6 +601,8 @@ export function App() {
       change &&
       updatePending((current) => current.map((c) => (c.id === change.id ? { ...c, ...update } : c)))
     if (change) {
+      if (action === 'archive' || action === 'trash' || action === 'destroy')
+        prepareRemoval(change.keys)
       updatePending((current) => [...current, change])
       setUnanswered((count) => count + 1)
       if (leaves) deselect(change.keys)
@@ -586,6 +611,22 @@ export function App() {
       if (neighbor) open(neighbor)
       else back()
     }
+    const activityId = mailActivity.start({
+      text: {
+        archive: 'Archiving…',
+        trash: 'Moving to trash…',
+        spam: 'Marking as spam…',
+        read: 'Marking as read…',
+        unread: 'Marking as unread…',
+        star: 'Adding star…',
+        unstar: 'Removing star…',
+        move: 'Moving…',
+        restore: 'Restoring to inbox…',
+        notSpam: 'Moving to inbox…',
+        destroy: 'Deleting permanently…',
+      }[action],
+      detail: 'Waiting for your mail server to confirm.',
+    })
     try {
       const result = await inOrder(() =>
         bulk ? api.mutateAll(query, action) : api.mutate({ targets: chosen, action, mailboxId }),
@@ -593,7 +634,7 @@ export function App() {
       // Whatever is asked for from now on shows what the server did, including what it couldn't.
       updateChange({ answeredAt: requestTime() })
       const count = bulk ? result.changed : chosen.length
-      toasts.show({
+      const confirmation = {
         tone: result.failures.length ? 'error' : undefined,
         text: result.failures.length
           ? result.changed + ' updated · ' + result.failures[0]
@@ -612,6 +653,14 @@ export function App() {
               destroy: 'Permanently deleted',
             }[action],
         undoId: result.undoId,
+      } as const
+      toasts.show(confirmation)
+      mailActivity.finish(activityId, {
+        state: result.failures.length ? 'error' : 'success',
+        text: confirmation.text,
+        detail: result.failures.length
+          ? 'Some changes could not be confirmed.'
+          : 'Confirmed by your mail server.',
       })
       if (action === 'archive' && result.changed) noteFirstKey('archive')
       if (change) deselect(change.keys)
@@ -622,6 +671,11 @@ export function App() {
     } catch (e) {
       // Nothing changed, so the conversations are shown as they were right away.
       if (change) updatePending((current) => current.filter((c) => c.id !== change.id))
+      mailActivity.finish(activityId, {
+        state: 'error',
+        text: 'Change not confirmed.',
+        detail: friendlyError(e),
+      })
       fail(e)
     } finally {
       if (change) setUnanswered((count) => count - 1)
@@ -650,123 +704,6 @@ export function App() {
         : targetAccounts(targets()),
       action,
     )?.reason
-  const compose = async (
-    message?: Message,
-    kind: 'reply' | 'replyAll' | 'forward' = 'reply',
-    partial: Partial<Draft> = {},
-  ) => {
-    const id =
-      message?.accountId ||
-      newMessageAccount(accounts, route.account, settings.defaultAccountId)?.id
-    if (!id) {
-      // With no account at all, the welcome screen is already asking for one.
-      if (accounts.length) openSettings('accounts')
-      return
-    }
-    try {
-      const identities = await queryClient.fetchQuery({
-        queryKey: ['identities', id],
-        queryFn: () => api.identities(id),
-      })
-      if (!identities.length) {
-        notify('This account has no permitted sending identities.', 'error')
-        return
-      }
-      const recipients = message
-        ? replyRecipients(message, identities, kind === 'replyAll')
-        : undefined
-      const identity = recipients?.identity || identities[0]
-      const signature = identitySignature(settings, identity)
-      const who = (list: Address[]) =>
-        list.map((a) => (a.name ? a.name + ' <' + a.email + '>' : a.email)).join(', ')
-      const header = !message
-        ? []
-        : kind === 'forward'
-          ? [
-              '---------- Forwarded message ----------',
-              'From: ' + who(message.from),
-              'Date: ' + longDate(message.receivedAt),
-              'Subject: ' + (message.subject || '(No subject)'),
-              'To: ' + who(message.to),
-              ...(message.cc.length ? ['Cc: ' + who(message.cc)] : []),
-            ]
-          : ['On ' + longDate(message.receivedAt) + ', ' + who(message.from) + ' wrote:']
-      const body = message ? messageText(message) : ''
-      const quote = message
-        ? kind === 'forward'
-          ? '<p>' +
-            header.map(escapeHtml).join('<br/>') +
-            '</p><p>' +
-            escapeHtml(body).replace(/\n/g, '<br/>') +
-            '</p>'
-          : '<p>' +
-            escapeHtml(header[0]) +
-            '</p><blockquote><p>' +
-            escapeHtml(body).replace(/\n/g, '<br/>') +
-            '</p></blockquote>'
-        : ''
-      const html =
-        '<p>' +
-        escapeHtml(partial.text || '').replace(/\n/g, '<br/>') +
-        '</p>' +
-        (signature.format === 'html'
-          ? signature.value.trim()
-            ? signatureBlock(signature.value)
-            : ''
-          : signature.value
-            ? '<p ' +
-              textSignatureMarker +
-              '=""><br/>' +
-              escapeHtml(signature.value).replace(/\n/g, '<br/>') +
-              '</p>'
-            : '') +
-        quote
-      const text = [
-        partial.text || '',
-        signature.format === 'html' ? signatureText(signature.value) : signature.value,
-        message
-          ? header.join('\n') + '\n' + (kind === 'forward' ? body : body.replace(/^/gm, '> '))
-          : '',
-      ]
-        .filter(Boolean)
-        .join('\n\n')
-      const draft: Draft = {
-        id: crypto.randomUUID(),
-        accountId: id,
-        identityId: identity.id,
-        to: kind === 'forward' ? [] : recipients?.to || [],
-        cc: recipients?.cc || [],
-        bcc: [],
-        subject: message
-          ? (kind === 'forward' ? 'Fwd: ' : /^re:/i.test(message.subject) ? '' : 'Re: ') +
-            message.subject
-          : '',
-        attachments: [],
-        updatedAt: new Date().toISOString(),
-        status: 'local',
-        ...(message?.security?.encrypted
-          ? { encryption: 'encrypt' as const, encryptionRequired: true }
-          : {}),
-        ...(message && kind !== 'forward'
-          ? {
-              inReplyTo: message.messageId,
-              references: [...(message.references || []), ...(message.messageId || [])],
-              replyThreadId: message.threadId,
-            }
-          : {}),
-        ...partial,
-        html,
-        text,
-      }
-      if (kind === 'forward' && message?.attachments?.length)
-        draft.attachments = (
-          await api.stageRemoteAttachments(id, message.attachments, draft.encryption === 'encrypt')
-        ).map((a) => ({ ...a, cid: undefined }))
-      setComposer(draft)
-    } catch (e) {
-      fail(e)
-    }
-  }
   const onMailto = (url: string) => {
     try {
       if (!accounts.length) {
@@ -951,10 +888,12 @@ export function App() {
         ? thread.data.at(-1)!.subject + ' · '
         : route.q
           ? 'Search · '
-          : '') +
+          : homeActive
+            ? 'Home · '
+            : '') +
       (unread ? 'Inbox (' + unread.toLocaleString() + ') · ' : '') +
       'inlark'
-  }, [route.thread, route.q, thread.data, mailboxCounts.unread])
+  }, [route.thread, route.q, thread.data, mailboxCounts.unread, homeActive])
   useEffect(() => {
     // Reopen where you left off: the same view, account and folder (not a stale conversation).
     try {
@@ -1099,8 +1038,8 @@ export function App() {
     return () => window.clearTimeout(timer)
   }, [arriving])
   const focusSearch = () => {
+    setSearch(route.q || '')
     setSearchOpen(true)
-    requestAnimationFrame(() => searchInput.current?.select())
   }
   const latest = thread.data && replyTarget(thread.data)
   // The newest mailing-list message carries the sender's current unsubscribe address.
@@ -1145,7 +1084,7 @@ export function App() {
         ? 'unstar'
         : 'star',
     )
-  const hasTarget = !!route.thread || !!selected.size || !!focused
+  const hasTarget = !!route.thread || (!homeActive && (!!selected.size || !!focused))
   /** Opens a conversation the user picked, as opposed to one the reader moved on to by itself. */
   const openChosen = (c: Conversation) => {
     noteFirstKey('open')
@@ -1159,7 +1098,7 @@ export function App() {
   const trashKey = () => (view === 'drafts' ? discardDrafts(draftSelected) : void act('trash'))
   const canTrash = !blocked && (view === 'drafts' ? !!draftSelected.size : hasTarget)
   const canAct = !blocked && hasTarget
-  const inList = !blocked && !route.thread
+  const inList = !blocked && !route.thread && !homeActive
   const inThread = !blocked && !!route.thread && !!latest
   const inMailList = inList && view !== 'drafts'
   const toggleUnread = () =>
@@ -1205,7 +1144,7 @@ export function App() {
       settings: { run: () => openSettings(), ignoreInputs: ignoreInputsForCommand },
       toggleSidebar: { run: () => setCollapsed((c) => !c) },
       compose: { run: () => void compose() },
-      search: { run: focusSearch },
+      search: { run: focusSearch, ignoreInputs: ignoreInputsForCommand },
       refresh: {
         run: () => void refresh(),
         enabled: true,
@@ -1220,12 +1159,12 @@ export function App() {
       toggleUnread: { run: toggleUnread, enabled: inMailList },
       toggleDensity: { run: toggleDensity, enabled: inMailList },
       createFolder: { run: createFolder, enabled: !blocked && !!accounts.length },
-      next: { run: (event) => step(1, event?.repeat, true) },
-      previous: { run: (event) => step(-1, event?.repeat, true) },
-      open: { run: openFocused },
+      next: { run: (event) => step(1, event?.repeat, true), enabled: inList || inThread },
+      previous: { run: (event) => step(-1, event?.repeat, true), enabled: inList || inThread },
+      open: { run: openFocused, enabled: inList },
       authAction: {
         run: () => authTarget && void applyAuth(authTarget.candidate, authTarget.key),
-        enabled: !blocked && !!authTarget,
+        enabled: !blocked && !!authTarget && (inList || inThread),
       },
       back: {
         ignoreInputs: (binding) => !sameBinding(binding, ['Escape']),
@@ -1369,11 +1308,13 @@ export function App() {
     }
     id = toasts.show(question)
   }
-  const title = currentFolder?.name || views.find((v) => v.id === view)?.title || 'All mail'
+  const title = homeActive
+    ? 'Home'
+    : currentFolder?.name || views.find((v) => v.id === view)?.title || 'All mail'
   const location: MailLocation = { view, account: route.account, folder: route.folder }
   // Named in the search field and when nothing matches, so the scope is never a surprise.
   const narrowed = !!route.folder || view !== 'all'
-  const searchName = narrowed ? title : 'all mail'
+  const searchName = homeActive ? 'mail' : narrowed ? title : 'all mail'
   const wider = widerLocation(location, accounts.length)
   const searchWider = () => {
     if (!wider) return
@@ -1387,149 +1328,8 @@ export function App() {
     boxesByAccount: mailboxCounts.boxesByAccount,
     currentLabel: title,
   })
-  const commandTarget = view !== 'drafts' && (route.thread || selected.size || focused)
-  const limited = (action: MailAction) => {
-    const reason = commandTarget ? unavailable(action) : undefined
-    return reason ? { disabled: true, description: reason } : {}
-  }
-  const conversationCommands: Command[] = commandTarget
-    ? [
-        {
-          id: 'archive',
-          label: 'Archive',
-          icon: Archive,
-          key: keys('archive'),
-          run: () => void act('archive'),
-          ...limited('archive'),
-        },
-        {
-          id: 'trash',
-          label: 'Move to trash',
-          icon: Trash2,
-          key: keys('trash'),
-          keywords: 'delete',
-          run: () => void act('trash'),
-          ...limited('trash'),
-        },
-        {
-          id: 'read',
-          label: 'Mark as read',
-          icon: MailOpen,
-          key: keys('read'),
-          run: () => void act('read'),
-        },
-        {
-          id: 'unread',
-          label: 'Mark as unread',
-          icon: Mail,
-          key: keys('unread'),
-          run: () => void act('unread'),
-        },
-        {
-          id: 'star',
-          label: 'Star or unstar',
-          icon: Star,
-          key: keys('star'),
-          keywords: 'flag favorite',
-          run: toggleStar,
-        },
-        ...(!allMatching
-          ? [
-              {
-                id: 'move',
-                label: 'Move to folder…',
-                icon: FolderInput,
-                key: keys('move'),
-                keywords: 'label file',
-                run: () => openMove(targets()),
-                ...limited('move'),
-              },
-            ]
-          : []),
-        {
-          id: 'spam',
-          label: 'Mark as spam',
-          icon: ShieldX,
-          key: keys('spam'),
-          keywords: 'junk',
-          run: () => void act('spam'),
-          ...limited('spam'),
-        },
-        {
-          id: 'not-spam',
-          label: 'Not spam',
-          icon: ShieldCheck,
-          key: keys('notSpam'),
-          keywords: 'junk',
-          run: () => void act('notSpam'),
-          ...limited('notSpam'),
-        },
-        {
-          id: 'restore',
-          label: 'Restore to inbox',
-          icon: Inbox,
-          key: keys('restore'),
-          keywords: 'recover unarchive',
-          run: () => void act('restore'),
-          ...limited('restore'),
-        },
-        ...(latest && route.thread
-          ? [
-              {
-                id: 'reply',
-                label: 'Reply',
-                icon: Reply,
-                key: keys('reply'),
-                run: () => void compose(latest),
-              },
-              {
-                id: 'reply-all',
-                label: 'Reply all',
-                icon: ReplyAll,
-                key: keys('replyAll'),
-                run: () => void compose(latest, 'replyAll'),
-              },
-              {
-                id: 'forward',
-                label: 'Forward',
-                icon: Forward,
-                key: keys('forward'),
-                run: () => void compose(latest, 'forward'),
-              },
-            ]
-          : []),
-        ...(colorSwitch && route.thread
-          ? [
-              {
-                id: 'message-colors',
-                label: colorSwitch.dark ? 'Show with light background' : 'Show in dark colors',
-                icon: colorSwitch.dark ? Sun : Moon,
-                key: keys('messageColors'),
-                keywords: 'dark mode light theme colors white background invert',
-                run: colorSwitch.toggle,
-              },
-            ]
-          : []),
-        ...(unsubscribeState && unsubscribeState !== 'done'
-          ? [
-              {
-                id: 'unsubscribe',
-                label: 'Unsubscribe from mailing list',
-                icon: MailMinus,
-                key: keys('unsubscribe'),
-                keywords: 'newsletter opt out stop',
-                run: () => void unsubscribe(),
-                ...(unsubscribeState === 'pending'
-                  ? { disabled: true, description: 'Unsubscribing…' }
-                  : {}),
-              },
-            ]
-          : []),
-      ].map((c) => ({
-        ...c,
-        group: route.thread ? 'Conversation' : selected.size > 1 ? 'Selection' : 'Conversation',
-      }))
-    : []
+  const commandTarget =
+    view !== 'drafts' && (route.thread || (!homeActive && (selected.size || focused)))
   const commands: Command[] = [
     ...heldSends.held.map((send) => ({
       id: 'send-now:' + send.draftId,
@@ -1567,7 +1367,22 @@ export function App() {
           },
         ]
       : []),
-    ...conversationCommands,
+    ...conversationCommands({
+      active: !!commandTarget,
+      allMatching,
+      message: latest,
+      inThread: !!route.thread,
+      selectionCount: selected.size,
+      colorSwitch,
+      unsubscribeState,
+      keys,
+      unavailable,
+      act,
+      move: () => openMove(targets()),
+      compose,
+      toggleStar,
+      unsubscribe,
+    }),
     {
       id: 'compose',
       group: 'Mail',
@@ -1595,7 +1410,7 @@ export function App() {
       keywords: 'refresh sync reload',
       run: () => void refresh(),
     },
-    ...(view !== 'drafts' && !route.thread
+    ...(view !== 'drafts' && !route.thread && !homeActive
       ? [
           {
             id: 'filter',
@@ -1616,194 +1431,39 @@ export function App() {
           },
         ]
       : []),
-    ...views.map((v) => ({
-      id: 'view-' + v.id,
-      group: 'Go to',
-      label: v.title,
-      icon: v.icon,
-      key: v.shortcut && keys(v.shortcut),
-      keywords: 'go open view ' + (v.id === 'junk' ? 'junk' : ''),
-      run: () => go({ view: v.id }),
-    })),
-    {
-      id: 'view-all',
-      group: 'Go to',
-      label: 'All mail',
-      icon: Mail,
-      key: keys('goAll'),
-      keywords: 'go open view',
-      run: () => go({ view: 'all' }),
-    },
-    ...(accounts.length > 1
-      ? [
-          {
-            id: 'account-all',
-            group: 'Accounts',
-            label: 'All accounts',
-            icon: Inbox,
-            keywords: 'unified switch account',
-            checked: !account,
-            run: () => go({ view: 'inbox' }),
-          },
-          ...accounts.map((a) => ({
-            id: 'account-' + a.id,
-            group: 'Accounts',
-            label: a.name,
-            icon: Inbox,
-            account: a,
-            keywords: a.email + ' switch account',
-            checked: account?.id === a.id,
-            run: () => go({ view: 'inbox', account: a.id }),
-          })),
-        ]
-      : []),
-    ...(boxes.data || [])
-      .filter((b) => !b.role)
-      .map((b) => ({
-        id: 'folder-' + b.id,
-        group: 'Folders',
-        label: b.name,
-        icon: Folder,
-        keywords: 'folder open go',
-        run: () => go({ view: 'all', account: b.accountId, folder: b.id }),
-      })),
-    {
-      id: 'folder-new',
-      group: 'Folders',
-      label: 'Create a folder…',
-      icon: FolderPlus,
-      key: keys('createFolder'),
-      keywords: 'new folder',
-      run: createFolder,
-      disabled: !accounts.length,
-    },
-    ...(['dark', 'light', 'system'] as const).map((theme) => ({
-      id: 'theme-' + theme,
-      group: 'Preferences',
-      label: { dark: 'Dark theme', light: 'Light theme', system: 'Match system theme' }[theme],
-      icon: { dark: Moon, light: Sun, system: Monitor }[theme],
-      keywords: 'appearance theme mode colour color',
-      checked: settings.theme === theme,
-      run: () => void savePreferences({ theme }),
-    })),
-    {
-      id: 'density',
-      group: 'Preferences',
-      label: density === 'compact' ? 'Comfortable density' : 'Compact density',
-      icon: Rows3,
-      key: keys('toggleDensity'),
-      keywords: 'display rows spacing list',
-      run: toggleDensity,
-    },
-    {
-      id: 'sidebar',
-      group: 'Preferences',
-      label: collapsed ? 'Expand sidebar' : 'Collapse sidebar',
-      icon: collapsed ? PanelLeftOpen : PanelLeftClose,
-      key: keys('toggleSidebar'),
-      keywords: 'navigation panel hide show',
-      run: () => setCollapsed(!collapsed),
-    },
-    {
-      id: 'settings',
-      group: 'Preferences',
-      label: 'Settings',
-      icon: SettingsIcon,
-      key: keys('settings'),
-      keywords: 'preferences options',
-      run: () => openSettings(),
-    },
-    {
-      id: 'accounts',
-      group: 'Preferences',
-      label: 'Manage accounts',
-      icon: UserRound,
-      keywords: 'add connect sign in',
-      run: () => openSettings('accounts'),
-    },
-    {
-      id: 'signatures',
-      group: 'Preferences',
-      label: 'Edit signatures',
-      icon: PenLine,
-      keywords: 'sign-off',
-      run: () => openSettings('signatures'),
-    },
-    {
-      id: 'encryption',
-      group: 'Preferences',
-      label: 'Encryption settings',
-      icon: LockKeyhole,
-      keywords: 'openpgp pgp gpg keys security privacy backup',
-      run: () => openSettings('encryption'),
-    },
-    ...(encryption.data?.vault === 'unlocked'
-      ? [
-          {
-            id: 'lock-keys',
-            group: 'Preferences',
-            label: 'Lock encryption keys',
-            icon: Lock,
-            keywords: 'vault openpgp security',
-            run: () =>
-              void lockVault()
-                .then(() => notify('Encryption keys locked.'))
-                .catch((e) => notify(friendlyError(e), 'error')),
-          },
-        ]
-      : encryption.data?.vault === 'locked'
-        ? [
-            {
-              id: 'unlock-keys',
-              group: 'Preferences',
-              label: 'Unlock encryption keys',
-              icon: LockOpen,
-              keywords: 'vault openpgp security',
-              run: () => void unlock(),
-            },
-          ]
-        : []),
-    {
-      id: 'shortcuts',
-      group: 'Help',
-      label: 'Keyboard shortcuts',
-      icon: Keyboard,
-      key: keys('shortcuts'),
-      keywords: 'help keys hotkeys',
-      run: () => setHelp(true),
-    },
-    ...(accounts.length
-      ? [
-          {
-            id: 'first-keys',
-            group: 'Help',
-            label: 'Learn the essential shortcuts',
-            icon: Keyboard,
-            keywords: 'getting started intro introduction tutorial guide onboarding keys basics',
-            run: () => {
-              // The card lives in the sidebar, which may be collapsed.
-              setCollapsed(false)
-              updateFirstKeys(restartFirstKeys)
-            },
-          },
-        ]
-      : []),
-    {
-      id: 'shortcut-settings',
-      group: 'Help',
-      label: 'Customize keyboard shortcuts',
-      icon: Keyboard,
-      keywords: 'hotkeys keys bindings change edit',
-      run: () => openSettings('shortcuts'),
-    },
-    {
-      id: 'support',
-      group: 'Help',
-      label: 'Buy me a coffee',
-      icon: Coffee,
-      keywords: 'support donate donation sponsor tip thanks',
-      run: () => void openSupportPage(),
-    },
+    ...navigationCommands({
+      destinations: views,
+      accounts,
+      account,
+      mailboxes: boxes.data ?? [],
+      keys,
+      go,
+      createFolder,
+    }),
+    ...preferenceCommands({
+      settings,
+      density,
+      collapsed,
+      vault: encryption.data?.vault,
+      hasAccounts: !!accounts.length,
+      keys,
+      savePreferences,
+      toggleDensity,
+      toggleSidebar: () => setCollapsed(!collapsed),
+      openSettings,
+      lockKeys: () => {
+        void lockVault()
+          .then(() => notify('Encryption keys locked.'))
+          .catch((error) => fail(error))
+      },
+      unlockKeys: () => void unlock(),
+      showShortcuts: () => setHelp(true),
+      learnShortcuts: () => {
+        setCollapsed(false)
+        updateFirstKeys(restartFirstKeys)
+      },
+      support: () => void openSupportPage(),
+    }),
   ]
   const activeIndex = conversations.findIndex(
     (c) => c.id === route.thread && c.accountId === route.threadAccount,
@@ -1875,6 +1535,30 @@ export function App() {
    * Toasts and dialogs, which the welcome screen needs as much as the mailbox does. The key keeps
    * them mounted when one gives way to the other, so an open dialog or a toast isn't lost.
    */
+  const workspaceContext = useContextMenuTrigger(
+    [
+      {
+        label: 'Compose message',
+        icon: <SquarePen size={14} />,
+        disabled: blocked,
+        onSelect: () => compose(),
+      },
+      {
+        label: 'Search mail',
+        icon: <Search size={14} />,
+        disabled: blocked,
+        onSelect: () => setPaletteOpen(true),
+      },
+      {
+        label: 'Refresh mail',
+        icon: <RefreshCw size={14} />,
+        disabled: busy,
+        onSelect: () => refresh(),
+      },
+      { label: 'Settings…', disabled: blocked, onSelect: () => openSettings() },
+    ],
+    'Workspace actions',
+  )
   const overlays = (
     <Fragment key="overlays">
       <Toaster />
@@ -1912,10 +1596,30 @@ export function App() {
         open={paletteOpen}
         onClose={() => setPaletteOpen(false)}
         onSearch={(q) => {
-          setSearchOpen(true)
+          setSearchOpen(false)
           go({ q, view: 'all' })
         }}
         commands={commands}
+      />
+      <MailSearchModal
+        open={searchOpen}
+        onOpenChange={setSearchOpen}
+        value={search}
+        onChange={setSearch}
+        placeholder={'Search ' + searchName}
+        scope={homeActive ? 'All mail' : title}
+        onSubmit={() => {
+          setSearchOpen(false)
+          go(
+            {
+              ...(homeActive ? { view: 'all' } : {}),
+              q: search.trim() || undefined,
+              thread: undefined,
+              threadAccount: undefined,
+            },
+            false,
+          )
+        }}
       />
       <ShortcutDialog open={help} onClose={() => setHelp(false)} />
       {unlockDialog}
@@ -1959,11 +1663,11 @@ export function App() {
       />
       <ConfirmActionDialog
         action={confirmAction}
-        count={allMatching ? total : targets().length}
+        count={confirmTargets.current?.length ?? (allMatching ? total : targets().length)}
         onClose={() => setConfirmAction(undefined)}
         onConfirm={(action) => {
           setConfirmAction(undefined)
-          void act(action, undefined, undefined, true)
+          void act(action, confirmTargets.current, undefined, true)
         }}
       />
     </Fragment>
@@ -1990,6 +1694,7 @@ export function App() {
     )
   return (
     <div
+      {...workspaceContext}
       className={cn(
         'app-shell flex h-full min-w-0 pt-[max(8px,var(--titlebar-height))] pb-2 pr-2 pl-0 bg-sidebar',
         '[--row-height:64px] [--rail:224px]',
@@ -2007,6 +1712,8 @@ export function App() {
         boxesByAccount={mailboxCounts.boxesByAccount}
         route={route}
         view={view}
+        homeActive={homeActive}
+        onHome={() => go({ view: 'home' })}
         draftCount={drafts.data?.filter((d) => !discarding.has('local:' + d.id)).length || 0}
         hasServerDrafts={mailboxCounts.drafts > 0}
         sendingIssues={pendingSends.length}
@@ -2027,7 +1734,9 @@ export function App() {
       />
       <main className="main-content @container/mail shadow-[0_2px_8px_#0000000a] relative flex-1 min-w-0 flex flex-col bg-background border border-solid border-border-strong rounded-xl overflow-hidden">
         <UpdateNotice status={updateStatus} />
-        {!boot.data ? (
+        {!boot.data && !boot.isError ? (
+          <MailListLoading label="Opening your inbox" conversations />
+        ) : !boot.data ? (
           <EmptyState
             icon={Mail}
             title={boot.isError ? 'inlark couldn’t start' : 'Starting inlark'}
@@ -2075,11 +1784,11 @@ export function App() {
               onOpenEncryption={() => openSettings('encryption')}
               onSwitchedToLight={switchedToLight}
             />
-          ) : (
+          ) : thread.isError ? (
             <EmptyState
-              icon={thread.isError ? WifiOff : Mail}
-              title={thread.isError ? 'This conversation is unavailable' : 'Opening conversation'}
-              description={thread.isError ? friendlyError(thread.error) : undefined}
+              icon={WifiOff}
+              title="This conversation is unavailable"
+              description={friendlyError(thread.error)}
             >
               <div className="empty-actions flex flex-wrap justify-center gap-2">
                 {thread.isError && (
@@ -2090,7 +1799,73 @@ export function App() {
                 <Button onClick={back}>Back to {title.toLowerCase()}</Button>
               </div>
             </EmptyState>
+          ) : (
+            <div className="p-6">
+              <MessageLoading />
+            </div>
           )
+        ) : homeActive ? (
+          <Home
+            scope={account?.name || 'All accounts'}
+            messageMenu={(message) => {
+              const conversation = conversations.find((item) => item.key === message.id)
+              if (!conversation) return []
+              const chosen = [{ accountId: conversation.accountId, threadId: conversation.id }]
+              return conversationMenu({
+                account: accounts.find((item) => item.id === conversation.accountId),
+                view: 'inbox',
+                unread: conversation.unread,
+                starred: conversation.starred,
+                busy,
+                subject: conversation.subject,
+                sender: conversation.from[0]?.email,
+                onOpen: () => openChosen(conversation),
+                onAction: (action) => void act(action, chosen),
+                onMove: () => openMove(chosen),
+              })
+            }}
+            messages={conversations.map((conversation) => ({
+              id: conversation.key,
+              threadId: conversation.id,
+              subject: conversation.subject,
+              from: conversation.from,
+              preview: conversation.messages.some((message) => message.security?.encrypted)
+                ? 'Encrypted message'
+                : conversation.preview,
+              receivedAt: conversation.receivedAt,
+              hasAttachment: conversation.hasAttachment,
+              keywords: { $seen: !conversation.unread, $flagged: conversation.starred },
+              accountName: accounts.find((item) => item.id === conversation.accountId)?.name,
+            }))}
+            unreadCount={
+              account
+                ? mailboxCounts.readyByAccount[account.id]
+                  ? mailboxCounts.byAccount[account.id]
+                  : undefined
+                : accounts.every((item) => mailboxCounts.readyByAccount[item.id])
+                  ? mailboxCounts.unread
+                  : undefined
+            }
+            loading={mail.isLoading}
+            refreshing={mail.isFetching}
+            error={
+              mail.isError
+                ? friendlyError(mail.error)
+                : mail.data?.pages.some((page) => page.failedAccounts.length)
+                  ? 'Some accounts are unavailable. Showing mail from connected accounts.'
+                  : mailboxCounts.failed
+                    ? 'Inbox totals could not be refreshed. Showing your available recent mail.'
+                    : undefined
+            }
+            onOpen={(id) => {
+              const conversation = conversations.find((item) => item.key === id)
+              if (conversation) openChosen(conversation)
+            }}
+            onInbox={() => go({ view: 'inbox', account: route.account })}
+            onRefresh={() => void refresh()}
+            onSearch={() => setPaletteOpen(true)}
+            onCompose={() => void compose()}
+          />
         ) : (
           <>
             <div
@@ -2129,30 +1904,14 @@ export function App() {
                       <div className="menu-label py-1.75 px-2.5 text-[11px] text-muted">
                         Mail accounts
                       </div>
-                      <MenuItem onClick={() => go({ view, q: route.q })}>
-                        <Inbox size={15} />
-                        <span
-                          className={cn(
-                            'account-menu-label [&_strong]:block [&_strong]:overflow-hidden [&_strong]:text-ellipsis',
-                            '[&_strong]:whitespace-nowrap [&_small]:block [&_small]:overflow-hidden [&_small]:text-ellipsis',
-                            '[&_small]:whitespace-nowrap [&_strong]:font-medium [&_small]:text-muted [&_small]:text-[10px]',
-                            '[&_small]:mt-[2px] flex-1 min-w-0',
-                          )}
-                        >
-                          <strong>All accounts</strong>
-                          <small>Unified inbox</small>
-                        </span>
-                        {!account && (
-                          <Check size={14} className="account-menu-check text-primary" />
-                        )}
-                      </MenuItem>
-                      <div className="account-menu-divider h-[1px] m-1.25 bg-border" />
-                      {accounts.map((item) => (
-                        <MenuItem
-                          key={item.id}
-                          onClick={() => go({ view, q: route.q, account: item.id })}
-                        >
-                          <AccountMark account={item} size={28} />
+                      <MenuRadioGroup
+                        value={account?.id ?? ''}
+                        onValueChange={(value) =>
+                          go({ view, q: route.q, ...(value ? { account: value } : {}) })
+                        }
+                      >
+                        <MenuRadioItem value="">
+                          <Inbox size={15} />
                           <span
                             className={cn(
                               'account-menu-label [&_strong]:block [&_strong]:overflow-hidden [&_strong]:text-ellipsis',
@@ -2161,14 +1920,28 @@ export function App() {
                               '[&_small]:mt-[2px] flex-1 min-w-0',
                             )}
                           >
-                            <strong>{item.name}</strong>
-                            <small>{item.email}</small>
+                            <strong>All accounts</strong>
+                            <small>Unified inbox</small>
                           </span>
-                          {item.id === account?.id && (
-                            <Check size={14} className="account-menu-check text-primary" />
-                          )}
-                        </MenuItem>
-                      ))}
+                        </MenuRadioItem>
+                        <div className="account-menu-divider h-[1px] m-1.25 bg-border" />
+                        {accounts.map((item) => (
+                          <MenuRadioItem key={item.id} value={item.id}>
+                            <AccountMark account={item} size={28} />
+                            <span
+                              className={cn(
+                                'account-menu-label [&_strong]:block [&_strong]:overflow-hidden [&_strong]:text-ellipsis',
+                                '[&_strong]:whitespace-nowrap [&_small]:block [&_small]:overflow-hidden [&_small]:text-ellipsis',
+                                '[&_small]:whitespace-nowrap [&_strong]:font-medium [&_small]:text-muted [&_small]:text-[10px]',
+                                '[&_small]:mt-[2px] flex-1 min-w-0',
+                              )}
+                            >
+                              <strong>{item.name}</strong>
+                              <small>{item.email}</small>
+                            </span>
+                          </MenuRadioItem>
+                        ))}
+                      </MenuRadioGroup>
                     </div>
                   </Dropdown>
                 </div>
@@ -2189,6 +1962,15 @@ export function App() {
                     <span className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">
                       Results for “{route.q}”
                     </span>
+                    <IconButton
+                      label="Clear search"
+                      onClick={() => {
+                        setSearch('')
+                        go({ q: undefined }, false)
+                      }}
+                    >
+                      <X size={13} />
+                    </IconButton>
                     {wider && (
                       <>
                         <span className="text-faint" aria-hidden="true">
@@ -2236,57 +2018,14 @@ export function App() {
                     <div className="menu-label py-1.75 px-2.5 text-[11px] text-muted">
                       Message density
                     </div>
-                    <MenuItem onClick={() => setDensity('comfortable')}>
-                      <span className="menu-check w-3.75 inline-flex text-primary">
-                        {density === 'comfortable' && <Check size={14} />}
-                      </span>
-                      Comfortable
-                    </MenuItem>
-                    <MenuItem onClick={() => setDensity('compact')}>
-                      <span className="menu-check w-3.75 inline-flex text-primary">
-                        {density === 'compact' && <Check size={14} />}
-                      </span>
-                      Compact
-                    </MenuItem>
+                    <MenuRadioGroup value={density} onValueChange={setDensity}>
+                      <MenuRadioItem value="comfortable">Comfortable</MenuRadioItem>
+                      <MenuRadioItem value="compact">Compact</MenuRadioItem>
+                    </MenuRadioGroup>
                   </Dropdown>
                 )}
               </div>
             </div>
-            {searchOpen && (
-              <form
-                className={cn(
-                  'mail-search mt-0 mb-4 mx-7 flex items-center gap-2.5 border border-solid border-border-strong bg-surface',
-                  'py-[3px] pr-2 pl-3.25 rounded-[7px] text-muted [&_input]:border-0 [&_input]:bg-none [&_input]:bg-transparent',
-                  '[&_input]:py-1.75 [&_input]:px-0 [&_input]:text-[13px] focus-within:border-primary-solid',
-                  'focus-within:shadow-[0_0_0_3px_var(--accent-tint)] [&_input:focus-visible]:outline-none @max-[680px]/mail:ml-5',
-                  '@max-[680px]/mail:mr-5',
-                )}
-                onSubmit={(e) => {
-                  e.preventDefault()
-                  go({ q: search.trim() || undefined }, false)
-                }}
-              >
-                <Search size={16} />
-                <input
-                  ref={searchInput}
-                  placeholder={'Search ' + searchName}
-                  aria-label={'Search ' + searchName}
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                />
-                <kbd>Enter</kbd>
-                <IconButton
-                  label="Clear search"
-                  onClick={() => {
-                    setSearch('')
-                    setSearchOpen(false)
-                    go({ q: undefined }, false)
-                  }}
-                >
-                  <X size={14} />
-                </IconButton>
-              </form>
-            )}
             {!!filterChips.length && (
               <div
                 className="active-filters flex flex-wrap items-center gap-1.5 pt-0 pb-3.5 px-7 @max-[680px]/mail:pl-5 @max-[680px]/mail:pr-5"
@@ -2644,142 +2383,52 @@ export function App() {
                   ))}
               </div>
             ) : !conversations.length && mail.isLoading ? (
-              <div
-                className={cn(
-                  'mail-list flex-1 overflow-auto min-h-0 outline-none [overflow-anchor:none] [scrollbar-gutter:stable] pb-4',
-                  'focus-visible:shadow-[inset_0_0_0_1px_var(--border-strong)] focus-visible:rounded-none [&:has(.selected)]:pb-22',
-                  '[&:has(.selected)_.row-selector_.checkbox]:opacity-100 [&:has(.selected)_.unread-dot]:opacity-0 list-skeleton',
-                  '[&_.skeleton-row:nth-child(n+6)]:opacity-60 [&_.skeleton-row:nth-child(n+8)]:opacity-30',
-                )}
-                aria-busy="true"
-                aria-label="Loading mail"
-              >
-                {Array.from({ length: 9 }, (_, i) => (
-                  <div
-                    className={cn(
-                      'mail-row flex items-center h-[var(--row-height)] py-0 pr-5 pl-7 gap-4 border-b border-solid border-b-border',
-                      'text-[13px] relative [&.unread]:bg-[color-mix(in_srgb,_var(--surface)_32%,_var(--bg))]',
-                      '[&.focused]:shadow-[inset_2px_0_var(--accent)] [&.focused]:bg-selected [&.selected]:bg-selected',
-                      '[&:hover_.row-selector_.checkbox]:opacity-100 [&.selected_.row-selector_.checkbox]:opacity-100',
-                      '[&:hover_.unread-dot]:opacity-0 [&.selected_.unread-dot]:opacity-0 [&:hover_.row-star]:opacity-100',
-                      '[&:focus-within_.row-star]:opacity-100 [&:hover_.row-quick-actions]:opacity-100',
-                      '[&:hover_.row-quick-actions]:pointer-events-auto [&:focus-within_.row-quick-actions]:opacity-100',
-                      '[&:focus-within_.row-quick-actions]:pointer-events-auto @max-[900px]/mail:gap-3 @max-[900px]/mail:pl-5.5',
-                      '@max-[900px]/mail:pr-3.5 @max-[680px]/mail:py-0 @max-[680px]/mail:pr-4 @max-[680px]/mail:pl-5',
-                      '@max-[680px]/mail:gap-3 @max-[680px]/mail:[.density-comfortable_&]:grid',
-                      '@max-[680px]/mail:[.density-comfortable_&]:grid-cols-[16px_minmax(0,_1fr)_auto]',
-                      '@max-[680px]/mail:[.density-comfortable_&]:grid-rows-[22px_20px]',
-                      '@max-[680px]/mail:[.density-comfortable_&]:gap-[2px_12px]',
-                      '@max-[680px]/mail:[.density-comfortable_&]:content-center skeleton-row cursor-default pointer-events-none',
-                      'hover:bg-none hover:bg-transparent [&>.skeleton-line:first-of-type]:shrink-0',
-                      '[&>.skeleton-line:first-of-type]:w-30 [&_.row-content]:gap-2.25',
-                      '[.density-compact_&_.skeleton-line.faint]:hidden',
-                    )}
-                    key={i}
-                  >
-                    <span
-                      className={cn(
-                        'row-selector relative w-4 shrink-0 h-6 flex items-center justify-center [&_.checkbox]:absolute',
-                        '[&_.checkbox]:opacity-0 [&:focus-within_.checkbox]:opacity-100 [&:focus-within_.unread-dot]:opacity-0',
-                        '@max-[680px]/mail:[.density-comfortable_&]:col-start-1 @max-[680px]/mail:[.density-comfortable_&]:row-start-1',
-                        '@max-[680px]/mail:[.density-comfortable_&]:row-end-3',
-                      )}
-                    />
-                    <span
-                      className={cn(
-                        'skeleton-avatar block',
-                        'bg-[linear-gradient(_90deg,_var(--skeleton)_0%,_color-mix(in_srgb,_var(--skeleton)_45%,_transparent)_50%,_var(--skeleton)_100%_)]',
-                        '[background-size:200%_100%] animate-[shimmer_1.4s_ease-in-out_infinite] w-7 h-7 rounded-[7px] shrink-0 -mr-1.5',
-                      )}
-                    />
-                    <span
-                      className={cn(
-                        'skeleton-line block h-2.5 rounded-sm',
-                        'bg-[linear-gradient(_90deg,_var(--skeleton)_0%,_color-mix(in_srgb,_var(--skeleton)_45%,_transparent)_50%,_var(--skeleton)_100%_)]',
-                        '[background-size:200%_100%] animate-[shimmer_1.4s_ease-in-out_infinite] [&.faint]:opacity-55',
-                      )}
-                      style={{ width: 120 + ((i * 37) % 50) }}
-                    />
-                    <span
-                      className={cn(
-                        'row-content flex-1 min-w-0 flex flex-col gap-[3px] overflow-hidden whitespace-nowrap',
-                        '[.density-compact_&]:flex-row [.density-compact_&]:gap-3 [.density-compact_&]:items-baseline',
-                        '@max-[680px]/mail:[.density-comfortable_&]:col-start-2 @max-[680px]/mail:[.density-comfortable_&]:col-end-4',
-                        '@max-[680px]/mail:[.density-comfortable_&]:row-start-2 @max-[680px]/mail:[.density-comfortable_&]:flex-row',
-                        '@max-[680px]/mail:[.density-comfortable_&]:gap-2.5 @max-[680px]/mail:[.density-comfortable_&]:items-baseline',
-                      )}
-                    >
-                      <span
-                        className={cn(
-                          'skeleton-line block h-2.5 rounded-sm',
-                          'bg-[linear-gradient(_90deg,_var(--skeleton)_0%,_color-mix(in_srgb,_var(--skeleton)_45%,_transparent)_50%,_var(--skeleton)_100%_)]',
-                          '[background-size:200%_100%] animate-[shimmer_1.4s_ease-in-out_infinite] [&.faint]:opacity-55',
-                        )}
-                        style={{ width: 40 + ((i * 23) % 35) + '%' }}
-                      />
-                      <span
-                        className={cn(
-                          'skeleton-line block h-2.5 rounded-sm',
-                          'bg-[linear-gradient(_90deg,_var(--skeleton)_0%,_color-mix(in_srgb,_var(--skeleton)_45%,_transparent)_50%,_var(--skeleton)_100%_)]',
-                          '[background-size:200%_100%] animate-[shimmer_1.4s_ease-in-out_infinite] [&.faint]:opacity-55 faint',
-                        )}
-                        style={{ width: 55 + ((i * 17) % 30) + '%' }}
-                      />
-                    </span>
-                    <span
-                      className={cn(
-                        'skeleton-line block h-2.5 rounded-sm',
-                        'bg-[linear-gradient(_90deg,_var(--skeleton)_0%,_color-mix(in_srgb,_var(--skeleton)_45%,_transparent)_50%,_var(--skeleton)_100%_)]',
-                        '[background-size:200%_100%] animate-[shimmer_1.4s_ease-in-out_infinite] [&.faint]:opacity-55',
-                      )}
-                      style={{ width: 44 }}
-                    />
-                  </div>
-                ))}
-              </div>
-            ) : !conversations.length ? (
-              mail.isLoading ? (
-                <EmptyState icon={Mail} title="Loading mail">
-                  <Spinner />
-                </EmptyState>
-              ) : (
-                <EmptyState
-                  {...emptyListState(view, {
-                    searching: !!route.q || hasSearchFilters,
-                    unreadOnly: !!filters.unread,
-                    scope: narrowed ? title : undefined,
-                    syncing: arrivingMail
-                      ? { names: incomplete.map((a) => a.name), only: accounts.length === 1 }
-                      : undefined,
-                    keys,
-                  })}
-                >
-                  {arrivingMail && incomplete.length === 1 && !!incomplete[0].indexing?.total && (
-                    <span className="text-[11px] text-muted">
-                      <IndexingMeter indexing={incomplete[0].indexing} label="Indexed" />
-                    </span>
-                  )}
-                  {(hasSearchFilters || (!!route.q && wider)) && (
-                    <div className="empty-actions flex flex-wrap justify-center gap-2">
-                      {wider && <Button onClick={searchWider}>{wider.label}</Button>}
-                      {hasSearchFilters && (
-                        <Button onClick={() => setFilters({})}>Clear filters</Button>
-                      )}
-                    </div>
-                  )}
-                  {view === 'inbox' &&
-                    !route.q &&
-                    !hasFilters &&
-                    !arrivingMail &&
-                    keys('compose') && (
-                      <span className="empty-hint inline-flex items-center gap-2 text-[12px] text-faint">
-                        <ShortcutHint id="compose" /> Write a message
-                      </span>
-                    )}
-                </EmptyState>
-              )
+              <MailListLoading
+                label={route.q ? 'Searching mail' : 'Loading messages'}
+                conversations
+              />
             ) : (
               <ConversationList
+                emptyState={
+                  !conversations.length && (
+                    <EmptyState
+                      {...emptyListState(view, {
+                        searching: !!route.q || hasSearchFilters,
+                        unreadOnly: !!filters.unread,
+                        scope: narrowed ? title : undefined,
+                        syncing: arrivingMail
+                          ? { names: incomplete.map((a) => a.name), only: accounts.length === 1 }
+                          : undefined,
+                        keys,
+                      })}
+                    >
+                      {arrivingMail &&
+                        incomplete.length === 1 &&
+                        !!incomplete[0].indexing?.total && (
+                          <span className="text-[11px] text-muted">
+                            <IndexingMeter indexing={incomplete[0].indexing} label="Indexed" />
+                          </span>
+                        )}
+                      {(hasSearchFilters || (!!route.q && wider)) && (
+                        <div className="empty-actions flex flex-wrap justify-center gap-2">
+                          {wider && <Button onClick={searchWider}>{wider.label}</Button>}
+                          {hasSearchFilters && (
+                            <Button onClick={() => setFilters({})}>Clear filters</Button>
+                          )}
+                        </div>
+                      )}
+                      {view === 'inbox' &&
+                        !route.q &&
+                        !hasFilters &&
+                        !arrivingMail &&
+                        keys('compose') && (
+                          <span className="empty-hint inline-flex items-center gap-2 text-[12px] text-faint">
+                            <ShortcutHint id="compose" /> Write a message
+                          </span>
+                        )}
+                    </EmptyState>
+                  )
+                }
                 conversations={conversations}
                 accounts={accounts}
                 queryId={queryId}
@@ -2806,6 +2455,17 @@ export function App() {
                   ])
                 }
                 onAuth={authFromRow}
+                onContextAction={(action, conversation) => {
+                  void act(
+                    action,
+                    conversationContextTargets(conversation, conversations, selected, allMatching),
+                  )
+                }}
+                onContextMove={(conversation) =>
+                  openMove(
+                    conversationContextTargets(conversation, conversations, selected, false)!,
+                  )
+                }
               />
             )}
             <footer
@@ -2816,30 +2476,36 @@ export function App() {
                 '@max-[900px]/mail:px-5',
               )}
             >
-              <span role="status">
-                {busy || unanswered ? (
-                  <>
-                    <Spinner size={11} />
-                    {progress || 'Updating…'}
-                  </>
-                ) : (
-                  <>
-                    <span
-                      className={cn(
-                        'connection-dot w-1.25 h-1.25 rounded-full bg-success inline-block shrink-0',
-                        accounts.some((a) => a.status !== 'connected') &&
-                          'connection-pending bg-danger',
-                      )}
-                    />
-                    {accounts.every((a) => a.status === 'connected')
-                      ? 'All accounts connected'
-                      : accounts.filter((a) => a.status === 'connected').length +
-                        ' of ' +
-                        accounts.length +
-                        ' connected'}
-                  </>
-                )}
-              </span>
+              <MailActivityStatus
+                activity={mailActivity}
+                refresh={() => void refresh()}
+                fallback={
+                  <span className="flex items-center gap-1.5">
+                    {busy || unanswered ? (
+                      <>
+                        <Spinner size={11} />
+                        {progress || 'Updating…'}
+                      </>
+                    ) : (
+                      <>
+                        <span
+                          className={cn(
+                            'connection-dot w-1.25 h-1.25 rounded-full bg-success inline-block shrink-0',
+                            accounts.some((a) => a.status !== 'connected') &&
+                              'connection-pending bg-danger',
+                          )}
+                        />
+                        {accounts.every((a) => a.status === 'connected')
+                          ? 'All accounts connected'
+                          : accounts.filter((a) => a.status === 'connected').length +
+                            ' of ' +
+                            accounts.length +
+                            ' connected'}
+                      </>
+                    )}
+                  </span>
+                }
+              />
               <button
                 className={cn(
                   'footer-shortcuts flex items-center gap-1.5 bg-none bg-transparent border-0 text-muted text-[10px] py-1 px-0',

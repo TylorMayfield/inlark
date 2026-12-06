@@ -14,17 +14,73 @@ import {
 import './codex-settings.css'
 import './codex-command.css'
 import { CodexEmailBridge, type CodexEmailSelection } from './codex-email'
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import {
+  CodexMailboxBridge,
+  codexLocalDate,
+  type CodexMailPlan,
+  type CodexMailSource,
+  type CodexMailboxScope,
+  type CodexMailboxContext,
+} from './codex-mailbox'
+import { LocalToolsSettings } from './local-tools/LocalToolsSettings'
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from 'react'
+
+const CodexControlsContext = createContext<{
+  enabled: boolean
+  expanded: boolean
+  running: boolean
+  open: () => void
+  trigger: RefObject<HTMLButtonElement | null>
+} | null>(null)
+
+export function useCodexControls() {
+  return useContext(CodexControlsContext)
+}
+
+export function CodexSidebarControl({ disabled }: { disabled: boolean }) {
+  const codex = useCodexControls()
+  if (!codex) return null
+  const modifier = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl'
+  return (
+    <button
+      ref={codex.trigger}
+      type="button"
+      aria-label={codex.enabled ? 'Ask Codex' : 'Set up Codex'}
+      aria-haspopup="dialog"
+      aria-expanded={codex.expanded}
+      title={`${codex.enabled ? 'Ask Codex' : 'Set up Codex'} · ${modifier} + J`}
+      className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs text-muted hover:bg-hover hover:text-foreground focus-visible:outline-2 disabled:opacity-40"
+      disabled={disabled}
+      onClick={codex.open}
+    >
+      {codex.running ? (
+        <RefreshCw size={16} className="motion-safe:animate-spin" aria-hidden />
+      ) : (
+        <Sparkles size={16} strokeWidth={1.65} aria-hidden />
+      )}
+      <span className="flex-1">{codex.running ? 'Codex is working…' : 'Ask Codex'}</span>
+      <kbd className="text-[10px] text-faint">{modifier} J</kbd>
+    </button>
+  )
+}
 
 type Status = {
   installed: boolean
   version: string | null
   auth: 'signedIn' | 'signedOut' | 'unknown' | 'unchecked'
-  update: boolean
 }
 const button =
   'rounded-md border border-border-strong bg-raised px-3 py-2 text-xs font-medium hover:bg-hover focus-visible:outline-2 disabled:opacity-40'
-const subtle = 'text-xs text-muted'
 
 function errorText(error: unknown) {
   return typeof error === 'string' && error.length < 240
@@ -37,8 +93,6 @@ export function CodexControls({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<Status>()
   const [checking, setChecking] = useState(false)
   const [settingsError, setSettingsError] = useState('')
-  const [settingsNotice, setSettingsNotice] = useState('')
-  const [confirm, setConfirm] = useState(false)
   const [busy, setBusy] = useState(false)
   const [expanded, setExpanded] = useState(false)
   const [running, setRunning] = useState(false)
@@ -50,9 +104,32 @@ export function CodexControls({ children }: { children: ReactNode }) {
   const [replySource, setReplySource] = useState<CodexEmailSelection | null>(null)
   const [preparingReply, setPreparingReply] = useState(false)
   const [showEmailPreview, setShowEmailPreview] = useState(false)
+  const [mailbox, setMailbox] = useState<CodexMailboxScope | null>(null)
+  const [includeMailbox, setIncludeMailbox] = useState(true)
+  const [sources, setSources] = useState<CodexMailSource[]>([])
+  const [sourceScope, setSourceScope] = useState<CodexMailboxScope | null>(null)
+  const [findingMail, setFindingMail] = useState(false)
   const replyLock = useRef(false)
   const emailGeneration = useRef(0)
   const hasEmailScope = useRef(false)
+  const registerMailbox = useCallback((scope: CodexMailboxScope) => {
+    setMailbox(scope)
+    return () => {
+      emailGeneration.current++
+      hasEmailScope.current = false
+      setMailbox((current) => (current === scope ? null : current))
+      setEmail(null)
+      setIncludeEmail(false)
+      setShowEmailPreview(false)
+      setReplySource(null)
+      setSources([])
+      setSourceScope(null)
+      setResponse('')
+      setText('')
+      setRunError('')
+      setExpanded(false)
+    }
+  }, [])
   const clearEmailScope = useCallback(() => {
     if (!hasEmailScope.current) return
     hasEmailScope.current = false
@@ -62,11 +139,15 @@ export function CodexControls({ children }: { children: ReactNode }) {
     setShowEmailPreview(false)
     setReplySource(null)
     setResponse('')
+    setSources([])
+    setSourceScope(null)
     setText('')
     setRunError('')
     setExpanded(false)
   }, [])
   const dialog = useRef<HTMLDialogElement>(null)
+  const commandDialog = useRef<HTMLDialogElement>(null)
+  const commandOpener = useRef<HTMLElement | null>(null)
   const input = useRef<HTMLTextAreaElement>(null)
   const dock = useRef<HTMLButtonElement>(null)
   const settingsLock = useRef(false)
@@ -90,6 +171,17 @@ export function CodexControls({ children }: { children: ReactNode }) {
       live = false
     }
   }, [])
+
+  useLayoutEffect(() => {
+    const element = commandDialog.current
+    if (!element) return
+    if (enabled && expanded) {
+      if (!element.open) element.showModal()
+      input.current?.focus()
+    } else if (element.open) {
+      element.close()
+    }
+  }, [enabled, expanded])
 
   async function check() {
     if (settingsLock.current || runLock.current) return
@@ -120,6 +212,8 @@ export function CodexControls({ children }: { children: ReactNode }) {
         hasEmailScope.current = false
         setText('')
         setResponse('')
+        setSources([])
+        setSourceScope(null)
         setEmail(null)
         setIncludeEmail(false)
         setShowEmailPreview(false)
@@ -135,35 +229,19 @@ export function CodexControls({ children }: { children: ReactNode }) {
     }
   }
 
-  async function update() {
-    if (!confirm || !status?.update || settingsLock.current || runLock.current) return
-    settingsLock.current = true
-    setBusy(true)
-    setConfirm(false)
-    setSettingsError('')
-    setSettingsNotice('')
-    try {
-      setStatus(await invoke<Status>('codex_update'))
-      setSettingsNotice('Update finished. The version above reflects the installed CLI.')
-    } catch (error) {
-      setStatus(undefined)
-      setSettingsError(errorText(error))
-    } finally {
-      settingsLock.current = false
-      setBusy(false)
-    }
-  }
-
   function askAbout(source: CodexEmailSelection) {
     if (runLock.current || replyLock.current) return
+    rememberOpener()
     hasEmailScope.current = true
     setEmail(source)
-    setIncludeEmail(false)
+    setIncludeEmail(true)
     setShowEmailPreview(false)
     setReplySource(null)
     setRunError('')
     if (response) setText('')
     setResponse('')
+    setSources([])
+    setSourceScope(null)
     setExpanded(true)
     requestAnimationFrame(() => input.current?.focus())
   }
@@ -179,6 +257,7 @@ export function CodexControls({ children }: { children: ReactNode }) {
     )
       return
     const attached = includeEmail ? email : null
+    const mailScope = !email && includeMailbox ? mailbox : null
     if (attached && !attached.isCurrent()) {
       setRunError('Reopen that email before sharing it, or remove it to run without context.')
       return
@@ -189,19 +268,50 @@ export function CodexControls({ children }: { children: ReactNode }) {
     setRunError('')
     setResponse('')
     setReplySource(null)
+    setSources([])
+    setSourceScope(null)
     try {
+      let mailboxContext: CodexMailboxContext | undefined
+      let matchedSources: CodexMailSource[] = []
+      if (mailScope) {
+        const assertCurrent = () => {
+          if (generation !== emailGeneration.current || !mailScope.isCurrent())
+            throw new Error('The active mail account changed. Ask again in this account.')
+        }
+        assertCurrent()
+        setFindingMail(true)
+        const plan = await invoke<CodexMailPlan>('codex_plan_mail', {
+          prompt: text.trim(),
+          provider: mailScope.provider,
+          today: codexLocalDate(),
+        })
+        assertCurrent()
+        if (plan.query !== null) {
+          const result = await mailScope.search(plan)
+          assertCurrent()
+          mailboxContext = result.context
+          matchedSources = result.sources
+        }
+        setFindingMail(false)
+      }
+      if (generation !== emailGeneration.current) return
       const result = await invoke<string>('codex_run', {
         prompt: text.trim(),
         ...(attached ? { emailContext: attached.context } : {}),
+        ...(mailboxContext ? { mailboxContext } : {}),
       })
       if (generation !== emailGeneration.current) return
       setResponse(result)
       setReplySource(attached?.openReply ? attached : null)
+      setSources(matchedSources)
+      setSourceScope(mailScope)
     } catch (error) {
-      if (generation === emailGeneration.current) setRunError(errorText(error))
+      if (generation === emailGeneration.current)
+        setRunError(error instanceof Error ? error.message : errorText(error))
     } finally {
       runLock.current = false
       setRunning(false)
+      setFindingMail(false)
     }
   }
 
@@ -230,7 +340,34 @@ export function CodexControls({ children }: { children: ReactNode }) {
 
   function closeCommandBar() {
     setExpanded(false)
-    requestAnimationFrame(() => dock.current?.focus({ preventScroll: true }))
+    requestAnimationFrame(() => {
+      const opener = commandOpener.current
+      const target =
+        opener?.isConnected && !opener.closest('[hidden], [inert]') ? opener : dock.current
+      target?.focus({ preventScroll: true })
+    })
+  }
+
+  function rememberOpener() {
+    const active = document.activeElement
+    commandOpener.current =
+      active instanceof HTMLElement && active !== document.body ? active : dock.current
+  }
+
+  function openCodex() {
+    if (enabled) {
+      rememberOpener()
+      setExpanded(true)
+    } else {
+      showSettings()
+    }
+  }
+
+  function showSettings() {
+    commandDialog.current?.close()
+    setExpanded(false)
+    dialog.current?.showModal()
+    void check()
   }
 
   function removeEmail() {
@@ -240,6 +377,8 @@ export function CodexControls({ children }: { children: ReactNode }) {
     setShowEmailPreview(false)
     setReplySource(null)
     setResponse('')
+    setSources([])
+    setSourceScope(null)
     setRunError('')
   }
 
@@ -264,21 +403,85 @@ export function CodexControls({ children }: { children: ReactNode }) {
     'inline-grid size-9 place-items-center rounded-lg text-muted hover:bg-hover hover:text-foreground focus-visible:outline-2'
   return (
     <>
-      <CodexEmailBridge.Provider value={{ enabled: enabled === true, askAbout, clearEmailScope }}>
-        {children}
-      </CodexEmailBridge.Provider>
-      <div className="fixed right-4 bottom-13 z-40 flex max-w-[calc(100%-2rem)] flex-col items-end gap-2">
-        {enabled && expanded && (
-          <section
-            aria-label="Codex command bar"
-            className="codex-command flex max-w-full flex-col rounded-xl border border-border-strong bg-surface shadow-2xl"
-            onKeyDown={(e) => {
-              if (e.key !== 'Escape') return
-              e.preventDefault()
-              e.stopPropagation()
-              closeCommandBar()
-            }}
+      <CodexControlsContext.Provider
+        value={{ enabled: enabled === true, expanded, running, open: openCodex, trigger: dock }}
+      >
+        <CodexMailboxBridge.Provider value={{ register: registerMailbox }}>
+          <CodexEmailBridge.Provider
+            value={{ enabled: enabled === true, askAbout, clearEmailScope }}
           >
+            {children}
+          </CodexEmailBridge.Provider>
+        </CodexMailboxBridge.Provider>
+      </CodexControlsContext.Provider>
+      <dialog
+        ref={commandDialog}
+        aria-labelledby="codex-command-title"
+        className="codex-command rounded-xl border border-border-strong bg-surface p-0 text-foreground shadow-2xl"
+        onCancel={(event) => {
+          event.preventDefault()
+          closeCommandBar()
+        }}
+        onClose={(event) => {
+          if (!event.currentTarget.open) setExpanded(false)
+        }}
+        onClick={(event) => {
+          if (event.target === event.currentTarget) closeCommandBar()
+        }}
+      >
+        {enabled && expanded && (
+          <div className="flex min-w-0 flex-col">
+            <header className="flex items-center gap-2 border-b border-border px-3 py-2">
+              <Sparkles size={15} className="text-muted" aria-hidden />
+              <h2 id="codex-command-title" className="flex-1 text-xs font-medium text-strong">
+                Ask Codex
+              </h2>
+              <button
+                type="button"
+                aria-label="Codex settings"
+                title="Codex settings"
+                className="codex-command-icon"
+                onClick={showSettings}
+              >
+                <Settings size={14} aria-hidden />
+              </button>
+              <button
+                type="button"
+                aria-label="Close Codex command bar"
+                title="Close (Esc)"
+                onClick={closeCommandBar}
+                className="codex-command-icon"
+              >
+                <X size={14} aria-hidden />
+              </button>
+            </header>
+            {!email && mailbox && (
+              <div className="flex min-w-0 items-center gap-2 border-b border-border px-3 py-1.5">
+                <button
+                  type="button"
+                  className="codex-command-context"
+                  aria-label="Search this mail account for context"
+                  aria-pressed={includeMailbox}
+                  disabled={blocked}
+                  title={
+                    includeMailbox
+                      ? 'Turn off mail context'
+                      : 'Search this account when you ask about mail'
+                  }
+                  onClick={() => setIncludeMailbox((value) => !value)}
+                >
+                  <Mail size={12} aria-hidden />
+                  {includeMailbox ? 'Mail included' : 'Include mail'}
+                </button>
+                <span
+                  className="min-w-0 flex-1 truncate text-[11px] text-muted"
+                  title={mailbox.account}
+                >
+                  {mailbox.account}
+                </span>
+                <span className="shrink-0 text-[10px] text-faint">Read only</span>
+              </div>
+            )}
             {email && (
               <>
                 <div className="flex min-w-0 items-center gap-1.5 border-b border-border px-2 py-1">
@@ -351,6 +554,30 @@ export function CodexControls({ children }: { children: ReactNode }) {
                 >
                   {response}
                 </div>
+                {sources.length > 0 && (
+                  <div className="codex-command-sources" aria-label="Emails used in this answer">
+                    <p className="text-[10px] text-faint">
+                      {sources.length === 1 ? 'Source' : 'Sources'}
+                    </p>
+                    {sources.map((source) => (
+                      <button
+                        key={source.id}
+                        type="button"
+                        className="codex-command-source"
+                        title={`${source.from} · ${source.subject || '(No subject)'}`}
+                        onClick={() => {
+                          if (!sourceScope?.isCurrent()) return
+                          closeCommandBar()
+                          sourceScope.open(source.id)
+                        }}
+                      >
+                        <Mail size={12} aria-hidden />
+                        <span>{source.subject || '(No subject)'}</span>
+                        <ArrowUpRight size={12} aria-hidden />
+                      </button>
+                    ))}
+                  </div>
+                )}
                 {replySource?.openReply && (
                   <button
                     type="button"
@@ -381,9 +608,11 @@ export function CodexControls({ children }: { children: ReactNode }) {
               <textarea
                 ref={input}
                 aria-label="Codex prompt"
-                placeholder={running ? 'Thinking…' : 'Ask Codex…'}
+                placeholder={
+                  findingMail ? 'Finding relevant mail…' : running ? 'Thinking…' : 'Ask Codex…'
+                }
                 className="codex-command-input min-w-0 flex-1 bg-transparent px-1.5 py-1.5 text-[13px] focus:outline-none"
-                rows={1}
+                rows={2}
                 maxLength={4000}
                 value={running ? '' : text}
                 disabled={running || preparingReply}
@@ -407,64 +636,18 @@ export function CodexControls({ children }: { children: ReactNode }) {
                   <ArrowUpRight size={16} aria-hidden />
                 )}
               </button>
-              <button
-                type="button"
-                aria-label="Close Codex command bar"
-                title="Close (Esc)"
-                onClick={closeCommandBar}
-                className="codex-command-icon"
-              >
-                <X size={14} aria-hidden />
-              </button>
             </form>
+            <p className="px-3 pb-2.5 text-[10px] text-faint">
+              Enter to send · Shift + Enter for a new line
+            </p>
             {running && (
               <span role="status" className="sr-only">
                 Codex is working
               </span>
             )}
-          </section>
-        )}
-        {!(enabled && expanded) && (
-          <div className="flex items-center rounded-xl border border-border-strong bg-surface p-0.5 shadow-lg">
-            <button
-              type="button"
-              ref={dock}
-              aria-label={enabled ? 'Open Codex command bar' : 'Set up Codex'}
-              title={enabled ? (running ? 'Codex working…' : 'Ask Codex') : 'Set up Codex'}
-              aria-expanded={enabled ? false : undefined}
-              aria-haspopup={!enabled ? 'dialog' : undefined}
-              className={grip + ' text-primary'}
-              onClick={() => {
-                if (enabled) {
-                  setExpanded(true)
-                  requestAnimationFrame(() => input.current?.focus())
-                } else {
-                  dialog.current?.showModal()
-                  setConfirm(false)
-                  void check()
-                }
-              }}
-            >
-              <Sparkles size={18} aria-hidden />
-            </button>
-            {enabled && (
-              <button
-                type="button"
-                aria-label="Settings"
-                title="Codex settings"
-                className={grip}
-                onClick={() => {
-                  dialog.current?.showModal()
-                  setConfirm(false)
-                  void check()
-                }}
-              >
-                <Settings size={17} aria-hidden />
-              </button>
-            )}
           </div>
         )}
-      </div>
+      </dialog>
       <dialog
         ref={dialog}
         aria-labelledby="codex-settings-title"
@@ -513,7 +696,7 @@ export function CodexControls({ children }: { children: ReactNode }) {
                   Enable Codex
                 </label>
                 <p id="codex-enable-help" className="mt-1 text-xs leading-relaxed text-muted">
-                  Show Ask Codex in the bottom-right corner.
+                  Open Ask Codex from the sidebar or with Ctrl/⌘ + J.
                 </p>
               </div>
               <button
@@ -531,94 +714,37 @@ export function CodexControls({ children }: { children: ReactNode }) {
               </button>
             </div>
 
-            <section aria-labelledby="codex-installation-title" className="mt-6">
-              <h4 id="codex-installation-title" className="mb-2 text-xs font-semibold text-muted">
-                Local installation
-              </h4>
-              <div className="codex-installation">
-                <dl className="m-0 text-sm">
-                  <div className="codex-install-row">
-                    <dt>CLI version</dt>
-                    <dd className="font-mono text-xs text-strong">
-                      {checking
-                        ? 'Checking…'
-                        : (status?.version ?? (status ? 'Not found' : 'Not checked'))}
-                    </dd>
-                  </div>
-                  <div className="codex-install-row">
-                    <dt>Account</dt>
-                    <dd className="text-strong">{checking ? 'Checking…' : auth}</dd>
-                  </div>
-                </dl>
-                <div className="codex-install-actions">
-                  <button
-                    type="button"
-                    className={button + ' inline-flex items-center gap-1.5'}
-                    disabled={blocked}
-                    onClick={() => void check()}
-                  >
-                    <RefreshCw size={13} aria-hidden /> Check status
-                  </button>
-                  {status?.update && !confirm && (
-                    <button
-                      type="button"
-                      className={button}
-                      disabled={blocked}
-                      onClick={() => setConfirm(true)}
-                    >
-                      Update Codex
-                    </button>
-                  )}
-                </div>
-                {confirm && (
-                  <div className="codex-install-confirm">
-                    <p className={subtle}>
-                      This may download and replace your installed Codex CLI.
-                    </p>
-                    <div className="mt-2 flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        className={button}
-                        disabled={blocked}
-                        onClick={() => void update()}
-                      >
-                        Confirm update
-                      </button>
-                      <button
-                        type="button"
-                        className={button}
-                        disabled={blocked}
-                        onClick={() => setConfirm(false)}
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  </div>
-                )}
+            <section aria-label="Codex account" className="mt-4 mb-6">
+              <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
+                <p className="text-muted">
+                  Account <span className="ml-2 text-strong">{checking ? 'Checking…' : auth}</span>
+                </p>
+                <button
+                  type="button"
+                  className={button}
+                  disabled={blocked}
+                  onClick={() => void check()}
+                >
+                  Check sign-in
+                </button>
               </div>
-              {status && (!status.installed || status.auth === 'signedOut' || !status.update) && (
-                <p className="mt-2 text-xs leading-relaxed text-muted">
-                  {!status.installed
-                    ? 'Install the Codex CLI, then check status again.'
-                    : status.auth === 'signedOut'
-                      ? 'Run codex login in your terminal, then check status again.'
-                      : 'Use your original installer to update this copy of Codex.'}
+              {status?.auth === 'signedOut' && (
+                <p className="mt-2 text-xs text-muted">
+                  Run codex login in your terminal, then check sign-in again.
                 </p>
               )}
-              {(settingsError || settingsNotice) && (
-                <p
-                  className="mt-2 text-xs leading-relaxed text-muted"
-                  role={settingsError ? 'alert' : 'status'}
-                >
-                  {settingsError || settingsNotice}
+              {settingsError && (
+                <p className="mt-2 text-xs text-danger" role="alert">
+                  {settingsError}
                 </p>
               )}
             </section>
+            <LocalToolsSettings compact />
             <p className="codex-privacy">
               <ShieldCheck size={15} strokeWidth={1.7} aria-hidden />
               <span>
-                Codex can use an email you choose. Preview it before sharing; other mail stays out
-                of the prompt.
+                Ask about mail in your active account. Relevant email text is shared with Codex when
+                mail context is on. Attachments stay out, and Codex cannot change or send mail.
               </span>
             </p>
           </div>

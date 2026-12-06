@@ -1,7 +1,7 @@
-import type { NativeMessage } from './jmap-native'
+import type { NativeMessage, SmartCategory } from './native-mail/contracts'
+export type { SmartCategory } from './native-mail/contracts'
 
 export const smartCategories = ['people', 'notifications', 'newsletters'] as const
-export type SmartCategory = (typeof smartCategories)[number]
 export type SmartMode = 'classic' | 'focused' | 'unread'
 export type SmartGroup = 'priority' | 'starred' | SmartCategory | 'seen'
 export type SenderRule = { category?: SmartCategory; priority?: boolean }

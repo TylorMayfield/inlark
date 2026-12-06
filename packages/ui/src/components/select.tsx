@@ -1,6 +1,7 @@
 import { Fragment } from 'react'
 import { Select as BaseSelect } from '@base-ui/react/select'
 import { cn } from '../lib/utils'
+import { menuItemClassName, menuPopupClassName } from '../lib/menu-styles'
 import { Check, ChevronDown, type IconComponent } from '../icons'
 
 export type SelectOption<Value extends string> = {
@@ -30,16 +31,22 @@ export function Select<Value extends string>({
   onValueChange,
   disabled,
   id,
+  required,
+  title,
   className,
   'aria-label': ariaLabel,
+  'aria-labelledby': ariaLabelledBy,
 }: {
   value: Value
   options: readonly SelectOption<Value>[]
   onValueChange: (value: Value) => void
   disabled?: boolean
   id?: string
+  required?: boolean
+  title?: string
   className?: string
   'aria-label'?: string
+  'aria-labelledby'?: string
 }) {
   const SelectedIcon = options.find((option) => option.value === value)?.icon
   const item = (option: SelectOption<Value>) => (
@@ -48,9 +55,8 @@ export function Select<Value extends string>({
       value={option.value}
       disabled={option.disabled}
       className={cn(
-        'menu-item flex items-center gap-2.25 text-[12px] py-1.75 px-2.5 rounded-xs outline-none cursor-pointer',
-        'data-highlighted:bg-hover data-highlighted:text-strong data-disabled:opacity-40 [&.danger]:text-danger',
-        '[&_kbd]:ml-auto select-item [&>svg:first-child]:shrink-0 [&>svg:first-child]:text-muted',
+        menuItemClassName,
+        'select-item [&>svg:first-child]:shrink-0 [&>svg:first-child]:text-muted',
       )}
     >
       {option.icon && <option.icon size={14} />}
@@ -67,6 +73,7 @@ export function Select<Value extends string>({
       value={value}
       items={options}
       disabled={disabled}
+      required={required}
       onValueChange={(next) => {
         if (next !== null) onValueChange(next)
       }}
@@ -74,6 +81,8 @@ export function Select<Value extends string>({
       <BaseSelect.Trigger
         id={id}
         aria-label={ariaLabel}
+        aria-labelledby={ariaLabelledBy}
+        title={title}
         className={cn(
           'select-trigger flex items-center gap-2 w-full min-w-0 h-9 py-0 pr-2.5 pl-2.75 text-foreground bg-field border',
           'border-solid border-border-strong rounded-md text-[12px] text-left transition-[border-color,background]',
@@ -97,10 +106,8 @@ export function Select<Value extends string>({
         >
           <BaseSelect.Popup
             className={cn(
-              'dropdown bg-raised border border-solid border-border-strong rounded-lg shadow-popup p-1.25 z-120',
-              'origin-[var(--transform-origin)] transition-[opacity,transform] duration-100 ease-[ease]',
-              'data-starting-style:opacity-0 data-starting-style:transform-[scale(0.98)] data-ending-style:opacity-0',
-              'data-ending-style:transform-[scale(0.98)] select-popup min-w-[var(--anchor-width)]',
+              menuPopupClassName,
+              'select-popup z-120 min-w-[var(--anchor-width)] max-w-[calc(100vw-16px)]',
               'max-h-[min(320px,_var(--available-height))] overflow-y-auto',
             )}
           >

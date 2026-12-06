@@ -1,7 +1,8 @@
-import { Extension, type Command, type JSONContent } from '@tiptap/react'
 import type { Draft, Signature } from '@inlark/core'
+import { Extension, type Command, type JSONContent } from '@tiptap/react'
+import { textSignatureMarker } from './signature-format'
 
-export const textSignatureMarker = 'data-inlark-signature-text'
+export { textSignatureMarker } from './signature-format'
 
 /** Plain signatures stay editable, but can be distinguished from the user's message. */
 export const SignatureParagraph = Extension.create({
@@ -42,6 +43,10 @@ export const replaceSignature =
     let from = tr.doc.content.size
     let to = from
     let found = false
+    // A newly added signature belongs above the preserved message history.
+    tr.doc.forEach((node, position) => {
+      if (node.type.name === 'quotedMessage' && from === tr.doc.content.size) from = to = position
+    })
     tr.doc.forEach((node, position) => {
       if (
         !found &&
@@ -70,6 +75,7 @@ export function hasDraftContent(
   const text = (node: JSONContent): string =>
     node.type === 'hardBreak' ? '\n' : node.text || (node.content || []).map(text).join('')
   const meaningful = (node: JSONContent): boolean => {
+    if (node.type === 'quotedMessage') return true
     if (node.type === 'signature') return false
     if (node.type === 'paragraph' && node.attrs?.signature) {
       // Editing an otherwise automatic plain signature is still work that must be saved.

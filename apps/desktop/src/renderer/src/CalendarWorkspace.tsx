@@ -1,6 +1,8 @@
-import { CalendarSubscriptions, useCalendarSubscriptions } from './CalendarSubscriptions'
+import { CalendarSubscriptions, type useCalendarSubscriptions } from './CalendarSubscriptions'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Calendar, ChevronLeft, ChevronRight, X } from '@inlark/ui/icons'
+import { ContextMenuTarget } from '@inlark/ui'
+import { copyContextText } from './ContextMenus'
 import {
   calendarKey,
   dateKey,
@@ -14,6 +16,7 @@ import {
   type CalendarEvent,
 } from './calendar'
 import './calendar.css'
+import { calendarConnectionStatus } from './calendar-connection'
 
 const month = new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' })
 const dayLabel = new Intl.DateTimeFormat(undefined, {
@@ -48,9 +51,23 @@ function readStore(): Store {
   }
 }
 
-export function CalendarWorkspace({ close }: { close: () => void }) {
-  const sync = useCalendarSubscriptions()
+export function CalendarWorkspace({
+  close,
+  sync,
+  googleAccount,
+  embedded = false,
+  active = true,
+}: {
+  close: () => void
+  sync: ReturnType<typeof useCalendarSubscriptions>
+  googleAccount?: string
+  embedded?: boolean
+  active?: boolean
+}) {
   const [showSubscriptions, setShowSubscriptions] = useState(false)
+  const [googleSetup, setGoogleSetup] = useState(false)
+  const [setupRequest, setSetupRequest] = useState(0)
+  const connection = calendarConnectionStatus(sync)
   const [externalId, setExternalId] = useState('')
   const [today, setToday] = useState(dateKey)
   const [selected, select] = useState(today)
@@ -67,7 +84,6 @@ export function CalendarWorkspace({ close }: { close: () => void }) {
   const agenda = useRef<HTMLElement>(null)
   const opener = useRef<HTMLElement | null>(null)
   useEffect(() => {
-    heading.current?.focus()
     const refreshDay = () => setToday(dateKey())
     const timer = window.setInterval(refreshDay, 60000)
     function refreshStorage(event: StorageEvent) {
@@ -90,8 +106,11 @@ export function CalendarWorkspace({ close }: { close: () => void }) {
   }, [])
   const editing = !!editor
   useEffect(() => {
-    if (editing) editTitle.current?.focus()
-  }, [editing])
+    if (active) heading.current?.focus()
+  }, [active])
+  useEffect(() => {
+    if (active && editing) editTitle.current?.focus()
+  }, [active, editing])
 
   const days = periodDays(selected, mode)
   const events = [...store.events.map((event) => ({ ...event, source: '' })), ...sync.events]
@@ -110,6 +129,7 @@ export function CalendarWorkspace({ close }: { close: () => void }) {
       : `${shortDay.format(localDate(first))} – ${shortDay.format(localDate(last))}, ${localDate(last).getFullYear()}`
 
   function begin(event?: CalendarEvent) {
+    setShowSubscriptions(false)
     setExternalId('')
     editingRef.current = true
     opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
@@ -188,8 +208,12 @@ export function CalendarWorkspace({ close }: { close: () => void }) {
     setError('')
   }
 
+  const Root = embedded ? 'section' : 'main'
   return (
-    <main className="inlark-calendar" aria-label="Calendar">
+    <Root
+      className={`inlark-calendar${embedded ? ' inlark-calendar-embedded' : ''}`}
+      aria-label="Calendar"
+    >
       <header className="cal-top">
         <button
           type="button"
@@ -207,15 +231,39 @@ export function CalendarWorkspace({ close }: { close: () => void }) {
           type="button"
           className="cal-button cal-local"
           aria-expanded={showSubscriptions}
-          disabled={editing}
+          disabled={editing || sync.busy}
           onClick={() => {
             setExternalId('')
+            setGoogleSetup(false)
             setShowSubscriptions(!showSubscriptions)
           }}
         >
           Calendars{sync.feeds.length ? ' · ' + sync.feeds.length : ''}
         </button>
       </header>
+      <div className={`cal-sync-bar cal-sync-${connection.tone}`}>
+        <div className="cal-sync-copy" role="status">
+          <span className="cal-sync-dot" aria-hidden />
+          <div>
+            <strong>{connection.title}</strong>
+            <p>{connection.detail}</p>
+          </div>
+        </div>
+        <button
+          className="cal-button"
+          disabled={editing || sync.busy}
+          onClick={() => {
+            setExternalId('')
+            setGoogleSetup(sync.ready && !sync.feeds.length && !sync.problem)
+            setSetupRequest((value) => value + 1)
+            setShowSubscriptions(true)
+          }}
+        >
+          {sync.ready && !sync.feeds.length && !sync.problem
+            ? 'Connect Google Calendar'
+            : 'Manage calendars'}
+        </button>
+      </div>
       <div className="cal-content">
         <section className="cal-sheet" aria-label="Calendar dates">
           <div className="cal-toolbar">
@@ -275,40 +323,75 @@ export function CalendarWorkspace({ close }: { close: () => void }) {
               const list = eventLists[index]
               const visible = mode === 'week' ? 5 : 2
               return (
-                <button
-                  type="button"
+                <ContextMenuTarget
                   key={day}
-                  className={`cal-cell ${day.slice(0, 7) !== selected.slice(0, 7) && mode === 'month' ? 'cal-adjacent' : ''}`}
-                  aria-label={`${dayLabel.format(localDate(day))}, ${list.length} ${list.length === 1 ? 'event' : 'events'}`}
-                  aria-pressed={day === selected}
-                  aria-current={day === today ? 'date' : undefined}
-                  onClick={() => chooseDay(day)}
+                  label="Calendar day actions"
+                  items={[
+                    { label: 'Open day', onSelect: () => chooseDay(day) },
+                    {
+                      label: 'New event…',
+                      disabled: store.blocked || conflict || editing,
+                      onSelect: () => {
+                        chooseDay(day)
+                        begin({
+                          id: '',
+                          title: '',
+                          date: day,
+                          endDate: day,
+                          allDay: false,
+                          start: '09:00',
+                          end: '10:00',
+                          location: '',
+                          notes: '',
+                        })
+                      },
+                    },
+                    {
+                      label: 'Copy date',
+                      onSelect: () => copyContextText(dayLabel.format(localDate(day))),
+                    },
+                  ]}
                 >
-                  <span className="cal-number">{localDate(day).getDate()}</span>
-                  <span className="cal-events" aria-hidden>
-                    {list.slice(0, visible).map((item) => (
-                      <span
-                        className={`cal-chip ${item.allDay ? 'cal-all-day' : ''} ${item.source ? 'cal-subscribed-chip' : ''}`}
-                        key={item.id}
-                      >
-                        {!item.allDay && item.date === day && mode === 'week' && (
-                          <small>{formatTime(item.start)} </small>
-                        )}
-                        {item.title}
-                      </span>
-                    ))}
-                    {list.length > visible && (
-                      <span className="cal-overflow">+{list.length - visible} more</span>
-                    )}
-                  </span>
-                </button>
+                  <button
+                    type="button"
+                    key={day}
+                    className={`cal-cell ${day.slice(0, 7) !== selected.slice(0, 7) && mode === 'month' ? 'cal-adjacent' : ''}`}
+                    aria-label={`${dayLabel.format(localDate(day))}, ${list.length} ${list.length === 1 ? 'event' : 'events'}`}
+                    aria-pressed={day === selected}
+                    aria-current={day === today ? 'date' : undefined}
+                    onClick={() => chooseDay(day)}
+                  >
+                    <span className="cal-number">{localDate(day).getDate()}</span>
+                    <span className="cal-events" aria-hidden>
+                      {list.slice(0, visible).map((item) => (
+                        <span
+                          className={`cal-chip ${item.allDay ? 'cal-all-day' : ''} ${item.source ? 'cal-subscribed-chip' : ''}`}
+                          key={item.id}
+                        >
+                          {!item.allDay && item.date === day && mode === 'week' && (
+                            <small>{formatTime(item.start)} </small>
+                          )}
+                          {item.title}
+                        </span>
+                      ))}
+                      {list.length > visible && (
+                        <span className="cal-overflow">+{list.length - visible} more</span>
+                      )}
+                    </span>
+                  </button>
+                </ContextMenuTarget>
               )
             })}
           </div>
         </section>
         {showSubscriptions ? (
           <section className="cal-agenda" aria-label="Calendar settings">
-            <CalendarSubscriptions sync={sync} />
+            <CalendarSubscriptions
+              key={setupRequest}
+              sync={sync}
+              googleAccount={googleAccount}
+              startGoogle={googleSetup}
+            />
           </section>
         ) : (
           <section className="cal-agenda" aria-label="Selected day" tabIndex={-1} ref={agenda}>
@@ -324,7 +407,7 @@ export function CalendarWorkspace({ close }: { close: () => void }) {
                 disabled={store.blocked || conflict || editing}
                 onClick={() => begin()}
               >
-                + Event
+                + Local event
               </button>
             </div>
             <p className="sr-only" role="status">
@@ -341,12 +424,18 @@ export function CalendarWorkspace({ close }: { close: () => void }) {
               </p>
             )}
             {!store.blocked && !selectedEvents.length && !editing && (
-              <p className="cal-empty">No events this day.</p>
+              <p className="cal-empty">
+                {!sync.ready
+                  ? 'Checking your calendars…'
+                  : sync.feeds.length
+                    ? 'No events this day.'
+                    : 'No local events this day.'}
+              </p>
             )}
             {editing && editor ? (
               <form className="cal-form" onSubmit={submit}>
                 <div className="cal-form-top">
-                  <h3>{editor.id ? 'Edit event' : 'New event'}</h3>
+                  <h3>{editor.id ? 'Edit local event' : 'New local event'}</h3>
                   <button
                     type="button"
                     className="cal-button cal-icon"
@@ -356,6 +445,9 @@ export function CalendarWorkspace({ close }: { close: () => void }) {
                     <X size={15} aria-hidden />
                   </button>
                 </div>
+                <p className="cal-sub-help">
+                  Saved on this device only. This event won’t be added to Google Calendar.
+                </p>
                 <label>
                   Title
                   <input
@@ -476,32 +568,68 @@ export function CalendarWorkspace({ close }: { close: () => void }) {
             ) : (
               <ul className="cal-agenda-events">
                 {selectedEvents.map((item) => (
-                  <li key={item.id}>
-                    <button
-                      className="cal-event"
-                      disabled={!item.source && (store.blocked || conflict)}
-                      aria-expanded={item.source ? externalId === item.id : undefined}
-                      onClick={() =>
-                        item.source
-                          ? setExternalId(externalId === item.id ? '' : item.id)
-                          : begin(item)
-                      }
-                    >
-                      <strong>{item.title}</strong>
-                      <span>{eventTime(item)}</span>
-                      {item.location && <span>{item.location}</span>}
-                      {item.source && <span className="cal-source">{item.source} · Read-only</span>}
-                    </button>
-                    {external?.id === item.id && (
-                      <div className="cal-feed-notes">{item.notes || 'No event notes.'}</div>
-                    )}
-                  </li>
+                  <ContextMenuTarget
+                    key={item.id}
+                    label="Calendar event actions"
+                    items={[
+                      {
+                        label: item.source ? 'View event details' : 'Edit event…',
+                        disabled: !item.source && (store.blocked || conflict),
+                        onSelect: () => (item.source ? setExternalId(item.id) : begin(item)),
+                      },
+                      { label: 'Copy event title', onSelect: () => copyContextText(item.title) },
+                      ...(item.location
+                        ? [
+                            {
+                              label: 'Copy location',
+                              onSelect: () => copyContextText(item.location),
+                            },
+                          ]
+                        : []),
+                      ...(!item.source
+                        ? [
+                            {
+                              label: 'Delete event…',
+                              danger: true,
+                              disabled: store.blocked || conflict,
+                              onSelect: () => {
+                                begin(item)
+                                setConfirmDelete(true)
+                              },
+                            },
+                          ]
+                        : []),
+                    ]}
+                  >
+                    <li>
+                      <button
+                        className="cal-event"
+                        disabled={!item.source && (store.blocked || conflict)}
+                        aria-expanded={item.source ? externalId === item.id : undefined}
+                        onClick={() =>
+                          item.source
+                            ? setExternalId(externalId === item.id ? '' : item.id)
+                            : begin(item)
+                        }
+                      >
+                        <strong>{item.title}</strong>
+                        <span>{eventTime(item)}</span>
+                        {item.location && <span>{item.location}</span>}
+                        {item.source && (
+                          <span className="cal-source">{item.source} · Read-only</span>
+                        )}
+                      </button>
+                      {external?.id === item.id && (
+                        <div className="cal-feed-notes">{item.notes || 'No event notes.'}</div>
+                      )}
+                    </li>
+                  </ContextMenuTarget>
                 ))}
               </ul>
             )}
           </section>
         )}
       </div>
-    </main>
+    </Root>
   )
 }

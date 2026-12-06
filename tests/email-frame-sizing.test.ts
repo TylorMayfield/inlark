@@ -1,0 +1,183 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+  emailViewportLengths,
+  observeEmailFrameSize,
+} from '../apps/desktop/src/renderer/src/email-frame-sizing'
+
+afterEach(() => vi.unstubAllGlobals())
+
+function reader(viewportValue?: string) {
+  let contentHeight = 240.25
+  let width = 600
+  let overflow = 0
+  const jobs = new Map<number, FrameRequestCallback>()
+  let id = 0
+  const view = {
+    innerHeight: 800,
+    requestAnimationFrame: vi.fn((callback: FrameRequestCallback) => {
+      jobs.set(++id, callback)
+      return id
+    }),
+    cancelAnimationFrame: vi.fn((job: number) => jobs.delete(job)),
+  }
+  const rootStyle = { setProperty: vi.fn() }
+  const viewportStyle = Object.assign(['min-height'], {
+    getPropertyValue: () => viewportValue ?? '',
+    getPropertyPriority: () => 'important',
+    setProperty: (_name: string, value: string) => {
+      viewportValue = value
+    },
+  })
+  const body = {
+    style: rootStyle,
+    get scrollHeight() {
+      return overflow
+    },
+    getBoundingClientRect: () => ({ height: contentHeight }),
+  }
+  const doc = Object.assign(new EventTarget(), {
+    body,
+    documentElement: { style: rootStyle },
+    styleSheets: [],
+    querySelectorAll: () => (viewportValue ? [{ style: viewportStyle }] : []),
+  }) as unknown as Document
+  const write = vi.fn()
+  const style = {
+    get height() {
+      return height
+    },
+    set height(value: string) {
+      height = value
+      write(value)
+    },
+  }
+  let height = '150px'
+  const frame = {
+    style,
+    ownerDocument: { defaultView: view },
+    getBoundingClientRect: () => ({ width }),
+  } as unknown as HTMLIFrameElement
+  let notify: ResizeObserverCallback
+  const disconnect = vi.fn()
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(callback: ResizeObserverCallback) {
+        notify = callback
+      }
+      observe() {}
+      disconnect = disconnect
+    },
+  )
+  const stop = observeEmailFrameSize(frame, doc)
+  return {
+    frame,
+    doc,
+    write,
+    stop,
+    disconnect,
+    jobs,
+    viewportValue: () => viewportValue,
+    overflow: (value: number) => {
+      overflow = value
+    },
+    content: (value: number) => {
+      contentHeight = value
+    },
+    width: (value: number) => {
+      width = value
+    },
+    resize: (target = body) => notify([{ target } as ResizeObserverEntry], {} as ResizeObserver),
+    flush: () => {
+      const callbacks = [...jobs.values()]
+      jobs.clear()
+      callbacks.forEach((callback) => callback(0))
+    },
+  }
+}
+
+describe('email frame sizing', () => {
+  it('keeps original viewport units across repeated frame loads and later width changes', () => {
+    const r = reader('100vmin')
+    expect(r.viewportValue()).toBe('600px')
+    r.stop()
+    const stop = observeEmailFrameSize(r.frame, r.doc)
+    r.width(320)
+    r.resize(r.frame as never)
+    r.flush()
+    expect(r.viewportValue()).toBe('320px')
+    stop()
+  })
+  it('anchors height-dependent viewport units outside the frame, preserving width units', () => {
+    expect(emailViewportLengths('calc(100vh - 20px)', 800, 600)).toBe('calc(800px - 20px)')
+    expect(emailViewportLengths('50dvh 20svh 10lvh 5vb', 800, 600)).toBe('400px 160px 80px 40px')
+    expect(emailViewportLengths('50vmin 50vmax 100vw 25%', 800, 600)).toBe('300px 400px 100vw 25%')
+  })
+
+  it('includes visible content overflowing a fixed-height sender wrapper', () => {
+    const r = reader()
+    r.content(50)
+    r.overflow(400)
+    r.resize()
+    r.flush()
+    expect(r.frame.style.height).toBe('400px')
+    r.stop()
+  })
+  it('settles at intrinsic content height without accumulating padding or repeated writes', () => {
+    const r = reader()
+    expect(r.frame.style.height).toBe('241px')
+    for (let i = 0; i < 30; i++) {
+      r.resize()
+      r.flush()
+    }
+    expect(r.write).toHaveBeenCalledTimes(1)
+    r.resize(r.frame as never)
+    expect(r.jobs.size).toBe(0)
+    r.stop()
+  })
+
+  it('coalesces image loads and quote changes, and allows content to shrink', () => {
+    const r = reader()
+    r.content(800)
+    r.doc.dispatchEvent(new Event('load'))
+    r.resize()
+    r.resize()
+    expect(r.jobs.size).toBe(1)
+    r.flush()
+    expect(r.frame.style.height).toBe('800px')
+    r.content(110)
+    r.doc.dispatchEvent(new Event('toggle'))
+    r.flush()
+    expect(r.frame.style.height).toBe('110px')
+    r.stop()
+  })
+
+  it('remeasures width changes and keeps the existing minimum and safety cap', () => {
+    const r = reader()
+    r.content(420)
+    r.width(320)
+    r.resize(r.frame as never)
+    r.flush()
+    expect(r.frame.style.height).toBe('420px')
+    r.content(12)
+    r.resize()
+    r.flush()
+    expect(r.frame.style.height).toBe('72px')
+    r.content(50000)
+    r.resize()
+    r.flush()
+    expect(r.frame.style.height).toBe('30000px')
+    r.stop()
+  })
+
+  it('cancels queued sizing and removes load listeners when leaving a message', () => {
+    const r = reader()
+    r.resize()
+    r.stop()
+    expect(r.disconnect).toHaveBeenCalledOnce()
+    expect(r.jobs.size).toBe(0)
+    r.doc.dispatchEvent(new Event('load'))
+    r.resize()
+    expect(r.jobs.size).toBe(0)
+  })
+})

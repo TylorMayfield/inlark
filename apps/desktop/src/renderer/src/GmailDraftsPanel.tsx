@@ -1,6 +1,9 @@
 import { ArrowUpRight, FileText, SquarePen, X } from '@inlark/ui/icons'
 import { gmailDraftSummary } from './gmail-draft-summary'
 import type { GmailDraft } from './jmap-native'
+import { ContextMenuTarget } from '@inlark/ui'
+import { copyContextText } from './ContextMenus'
+import { LoadingState } from './LoadingStates'
 
 const button =
   'rounded-md border border-border-strong bg-surface px-3 py-1.5 text-xs font-medium hover:bg-hover focus-visible:outline-2 disabled:opacity-40'
@@ -45,7 +48,15 @@ export function GmailDraftsPanel({
       <div className="grid max-w-3xl gap-5 p-5">
         <section aria-label="Drafts on this device" className="grid gap-2">
           <h3 className="text-xs font-semibold text-muted">On this device</h3>
-          {failed ? (
+          {failed && draft !== undefined && (
+            <p className={muted} role="alert">
+              Could not refresh your saved draft. Showing the last saved version.{' '}
+              <button type="button" className="underline" onClick={retry}>
+                Retry
+              </button>
+            </p>
+          )}
+          {failed && draft === undefined ? (
             <div className="grid justify-items-start gap-2 rounded-md border border-border-strong p-3">
               <p className={muted} role="alert">
                 Could not read the saved draft. It has not been cleared.
@@ -57,25 +68,47 @@ export function GmailDraftsPanel({
           ) : support === false ? (
             <p className={muted}>Local draft recovery is available on macOS and Linux.</p>
           ) : draft === undefined ? (
-            <p className={muted} role="status">
-              Checking for a saved draft…
-            </p>
-          ) : summary ? (
-            <button
-              className="flex w-full min-w-0 items-center gap-3 rounded-md border border-border-strong bg-surface p-3 text-left hover:bg-hover focus-visible:outline-2 disabled:opacity-40"
-              onClick={reopen}
-              disabled={!canCompose}
-              type="button"
+            <LoadingState
+              label="Checking for a saved draft"
+              className="rounded-md border border-border-strong p-4"
             >
-              <span className="grid size-8 shrink-0 place-items-center rounded-md bg-primary/10 text-primary">
-                <FileText size={15} aria-hidden />
-              </span>
-              <span className="grid min-w-0 flex-1 gap-1">
-                <span className="truncate text-sm font-semibold">{summary.title}</span>
-                <span className={muted + ' truncate'}>{summary.detail}</span>
-              </span>
-              <span className="shrink-0 text-xs font-medium text-primary">{summary.action}</span>
-            </button>
+              <div className="grid gap-3">
+                <i className="loading-line w-1/3" />
+                <i className="loading-line w-2/3" />
+              </div>
+            </LoadingState>
+          ) : summary ? (
+            <ContextMenuTarget
+              label="Draft actions"
+              items={[
+                {
+                  label: summary.action,
+                  icon: <SquarePen size={14} />,
+                  disabled: !canCompose,
+                  onSelect: reopen,
+                },
+                {
+                  label: 'Copy subject',
+                  onSelect: () => copyContextText(draft?.subject || '(No subject)'),
+                },
+              ]}
+            >
+              <button
+                className="flex w-full min-w-0 items-center gap-3 rounded-md border border-border-strong bg-surface p-3 text-left hover:bg-hover focus-visible:outline-2 disabled:opacity-40"
+                onClick={reopen}
+                disabled={!canCompose}
+                type="button"
+              >
+                <span className="grid size-8 shrink-0 place-items-center rounded-md bg-primary/10 text-primary">
+                  <FileText size={15} aria-hidden />
+                </span>
+                <span className="grid min-w-0 flex-1 gap-1">
+                  <span className="truncate text-sm font-semibold">{summary.title}</span>
+                  <span className={muted + ' truncate'}>{summary.detail}</span>
+                </span>
+                <span className="shrink-0 text-xs font-medium text-primary">{summary.action}</span>
+              </button>
+            </ContextMenuTarget>
           ) : (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border-strong p-3">
               <p className={muted}>No draft saved on this device.</p>

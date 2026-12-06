@@ -172,8 +172,8 @@ export function CommandPalette({
         className={cn(
           'command-results p-2.25 max-h-[min(430px,_calc(100vh_-_260px))] overflow-auto [&_button]:w-full [&_button]:flex',
           '[&_button]:items-center [&_button]:bg-none [&_button]:bg-transparent [&_button]:border-0 [&_button]:rounded-md',
-          '[&_button]:text-secondary [&_button]:text-left [&_button.active]:bg-hover [&_button.active]:text-foreground',
-          '[&_button:hover]:bg-hover [&_button:hover]:text-foreground [&_button.active_svg]:text-primary',
+          '[&_button]:text-secondary [&_button]:text-left [&_button.active]:bg-foreground/10 [&_button.active]:text-strong',
+          '[&_button:hover]:bg-foreground/10 [&_button:hover]:text-strong [&_button.active_svg]:text-primary',
           '[&_button]:text-[13px] pt-1 pb-2 px-2 [&_button]:gap-2.75 [&_button]:py-1.75 [&_button]:px-2.5',
           '[&_button.active_.command-icon]:text-strong [&_button.active_.command-icon]:border-foreground/22',
           '[&_button.unavailable_.command-text>:first-child]:opacity-55 [&_button.unavailable_.command-icon]:opacity-55',

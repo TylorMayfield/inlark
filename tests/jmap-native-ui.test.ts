@@ -79,6 +79,31 @@ describe('native JMAP renderer contract', () => {
     })
   })
 
+  it('restores Gmail without sending credentials through the renderer and supports session-only login', async () => {
+    const session = {
+      accounts: [{ id: 'gmail-fixture', name: 'fixture@example.test', isReadOnly: false }],
+      primaryAccountId: 'gmail-fixture',
+    }
+    const invoke = vi.fn(async <T>(_name: string, _args?: Record<string, unknown>) => session as T)
+    const gmail = nativeGmail(invoke)
+    expect(await gmail.restore()).toEqual(session)
+    expect(invoke).toHaveBeenCalledExactlyOnceWith('gmail_restore')
+    await gmail.connect({
+      username: 'fixture@example.test',
+      password: 'abcdefghijklmnop',
+      serverUrl: '',
+      authMode: 'basic',
+      remember: false,
+    })
+    expect(invoke).toHaveBeenLastCalledWith('gmail_connect', {
+      username: 'fixture@example.test',
+      password: 'abcdefghijklmnop',
+      remember: false,
+    })
+    await gmail.disconnect()
+    expect(invoke).toHaveBeenLastCalledWith('gmail_disconnect', undefined)
+  })
+
   it('scopes the local Gmail draft operations to the selected account', async () => {
     const draft = {
       recipient: 'x@example.test',
@@ -206,6 +231,33 @@ describe('native JMAP renderer contract', () => {
           ...payload,
         },
       ],
+    ])
+  })
+
+  it('routes inbox quick actions to their chosen row and explicitly scopes grouped actions', async () => {
+    const invoke = vi.fn(
+      async <T>(_name: string, _args?: Record<string, unknown>) => undefined as T,
+    )
+    const gmail = nativeGmail(invoke)
+    await gmail.setStarred('account', 'hovered-row', true)
+    await gmail.trash('account', 'hovered-row')
+    await gmail.setRead('account', 'grouped-row', false, true)
+    await gmail.setStarred('account', 'grouped-row', false, true)
+    await gmail.archive('account', 'grouped-row', true)
+    await gmail.trash('account', 'grouped-row', true)
+    expect(invoke.mock.calls).toEqual([
+      ['gmail_set_starred', { accountId: 'account', emailId: 'hovered-row', starred: true }],
+      ['gmail_trash', { accountId: 'account', emailId: 'hovered-row' }],
+      [
+        'gmail_set_read',
+        { accountId: 'account', emailId: 'grouped-row', read: false, conversation: true },
+      ],
+      [
+        'gmail_set_starred',
+        { accountId: 'account', emailId: 'grouped-row', starred: false, conversation: true },
+      ],
+      ['gmail_archive', { accountId: 'account', emailId: 'grouped-row', conversation: true }],
+      ['gmail_trash', { accountId: 'account', emailId: 'grouped-row', conversation: true }],
     ])
   })
 

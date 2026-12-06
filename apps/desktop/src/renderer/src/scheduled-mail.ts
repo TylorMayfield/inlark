@@ -1,21 +1,5 @@
-import type { GmailRecipients } from './jmap-native'
-
-export type ScheduledMessage = {
-  accountId: string
-  identityId: string
-  recipients: GmailRecipients
-  subject: string
-  body: string
-  sendAt: number
-}
-
-export type OutboxState =
-  'queued' | 'sending' | 'submitted' | 'rejected' | 'uncertain' | 'cancelled'
-export type ScheduledEntry = Omit<ScheduledMessage, 'accountId'> & {
-  id: string
-  state: OutboxState
-  confirmedInSent: boolean
-}
+import type { ScheduledEntry } from './native-mail/contracts'
+export type { OutboxState, ScheduledEntry, ScheduledMessage } from './native-mail/contracts'
 
 export const scheduleHorizon = 30 * 24 * 3600 * 1000
 

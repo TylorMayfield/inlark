@@ -20,6 +20,9 @@ import {
   ArrowUpRight,
   FileText,
   Lock,
+  Reply,
+  Forward,
+  PencilEdit,
 } from '@inlark/ui/icons'
 import { Modal, Button, IconButton, Select, Spinner } from '@inlark/ui'
 import {
@@ -51,6 +54,8 @@ import {
 import { SignatureNode } from './signature'
 import { linkTarget } from './link-target'
 import { SignatureParagraph, hasDraftContent, replaceSignature } from './composer-document'
+import { QuotedMessage, prepareQuotedDraft } from './quoted-message'
+import './composer.css'
 
 /** One From choice: an account and one of its sending addresses. */
 const senderKey = (accountId: string, identityId: string) => JSON.stringify([accountId, identityId])
@@ -239,6 +244,17 @@ export function Composer({
       return next
     })
   const form = useForm({ defaultValues: { subject: initial.subject } })
+  const [initialContent] = useState(
+    () =>
+      (initial.html && prepareQuotedDraft(initial.html)) ||
+      '<p>' +
+        initial.text
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/\n/g, '<br/>') +
+        '</p>',
+  )
   const editor = useEditor({
     extensions: [
       StarterKit.configure({
@@ -247,23 +263,20 @@ export function Composer({
         horizontalRule: false,
         link: { openOnClick: false },
       }),
-      Placeholder.configure({ placeholder: 'Write your message…' }),
+      Placeholder.configure({
+        placeholder: initial.replyThreadId ? 'Write your reply…' : 'Write your message…',
+        showOnlyCurrent: false,
+        includeChildren: true,
+      }),
       SignatureNode,
       SignatureParagraph,
+      QuotedMessage,
     ],
-    content:
-      initial.html ||
-      '<p>' +
-        initial.text
-          .replace(/&/g, '&amp;')
-          .replace(/</g, '&lt;')
-          .replace(/>/g, '&gt;')
-          .replace(/\n/g, '<br/>') +
-        '</p>',
+    content: initialContent,
     editorProps: {
       attributes: {
         class:
-          "compose-editor [&[contenteditable='false']_.compose-signature-remove]:hidden min-h-45 outline-none text-[15px] leading-[1.8] text-foreground",
+          "compose-editor [&[contenteditable='false']_.compose-signature-remove]:hidden [&[contenteditable='false']_.compose-quote-remove]:hidden outline-none text-foreground",
         'aria-label': 'Message body',
         spellcheck: 'true',
       },
@@ -649,8 +662,8 @@ export function Composer({
         <Dialog.Backdrop className="compose-backdrop fixed inset-x-0 bottom-0 top-(--titlebar-height) bg-[#0004] z-70 transition-[opacity] duration-160 ease-[ease] data-starting-style:opacity-0 data-ending-style:opacity-0" />
         <Dialog.Popup
           className={cn(
-            'composer fixed right-6 bottom-6 w-[min(660px,_calc(100vw_-_48px))]',
-            'h-[min(700px,_calc(100vh_-_48px_-_var(--titlebar-height)))]',
+            'composer fixed right-6 bottom-6 w-[min(720px,_calc(100vw_-_48px))]',
+            'h-[min(640px,_calc(100dvh_-_48px_-_var(--titlebar-height)))]',
             'bg-surface border border-solid border-border-strong rounded-2xl shadow-popup z-71 flex flex-col overflow-hidden',
             'transition-[opacity,transform,filter] duration-160 ease-[ease] data-starting-style:opacity-0',
             'data-nested-dialog-open:brightness-[0.62]',
@@ -673,8 +686,14 @@ export function Composer({
               'shrink-0',
             )}
           >
-            <span>
-              <span className="compose-dot w-1.25 h-1.25 rounded-full inline-block bg-primary mr-1.5" />{' '}
+            <span className="compose-title">
+              {initial.replyThreadId ? (
+                <Reply size={16} aria-hidden />
+              ) : /^fwd:/i.test(initial.subject) ? (
+                <Forward size={16} aria-hidden />
+              ) : (
+                <PencilEdit size={16} aria-hidden />
+              )}
               {initial.replyThreadId
                 ? 'Reply'
                 : /^fwd:/i.test(initial.subject)
@@ -941,115 +960,114 @@ export function Composer({
               <span>{tooLarge}</span>
             </div>
           )}
-          <fieldset
-            className={cn(
-              'compose-format flex gap-1.25 items-center py-1.75 px-4.5 border-t border-solid border-t-border',
-              '[&:is(fieldset)]:m-0 [&:is(fieldset)]:min-w-0 [&:is(fieldset)]:border-l-0 [&:is(fieldset)]:border-r-0',
-              '[&:is(fieldset)]:border-b-0 [&:is(fieldset):disabled]:opacity-50 m-0 border-r-0 border-l-0 border-b-0 min-w-0',
-              '[&_.active-format]:bg-primary-tint [&_.active-format]:text-primary',
-            )}
-            disabled={locked}
-          >
-            <IconButton
-              label="Bold"
-              shortcut={boldKeys}
-              onClick={() => editor?.chain().focus().toggleBold().run()}
-              className={cn(formatting?.bold && 'active-format bg-hover text-primary')}
-              aria-pressed={formatting?.bold || false}
-            >
-              <Bold size={14} />
-            </IconButton>
-            <IconButton
-              label="Italic"
-              className={cn(formatting?.italic && 'active-format bg-hover text-primary')}
-              aria-pressed={formatting?.italic || false}
-              shortcut={italicKeys}
-              onClick={() => editor?.chain().focus().toggleItalic().run()}
-            >
-              <Italic size={14} />
-            </IconButton>
-            <IconButton
-              label="Bulleted list"
-              className={cn(formatting?.bulletList && 'active-format bg-hover text-primary')}
-              aria-pressed={formatting?.bulletList || false}
-              onClick={() => editor?.chain().focus().toggleBulletList().run()}
-            >
-              <BulletList size={15} />
-            </IconButton>
-            <IconButton
-              label={formatting?.link ? 'Edit link' : 'Add link'}
-              className={cn(formatting?.link && 'active-format bg-hover text-primary')}
-              aria-pressed={formatting?.link || false}
-              onClick={() => {
-                const href: string = editor?.getAttributes('link').href || ''
-                setEditingLink(!!href)
-                setLinkValue(href.replace(/^mailto:/i, ''))
-                setLinkError('')
-                setLinkOpen(true)
-              }}
-            >
-              <Link2 size={15} />
-            </IconButton>
-            <span className="toolbar-divider w-[1px] h-4.25 bg-border-strong my-0 mx-1" />
-            <IconButton
-              label="Attach files"
-              shortcut={keys('attachFiles')}
-              onClick={() => void attachFiles()}
-            >
-              <Paperclip size={15} />
-            </IconButton>
-            {(own || protection !== 'none') && (
-              <ProtectionMenu
-                mode={protection}
-                shortcut={own ? keys('toggleEncryption') : undefined}
-                onChange={setProtection}
-                onSettings={onOpenEncryption}
-              />
-            )}
-          </fieldset>
-          <div className="compose-footer flex items-center gap-2.5 py-3.25 px-5 border-t border-solid border-t-border">
-            <Button
-              variant="primary"
-              onClick={() => void send()}
-              disabled={sending || changingFrom || account.status !== 'connected'}
-            >
-              {sending ? (
-                <Spinner size={14} />
-              ) : protection === 'encrypt' && draft.status !== 'uncertain' ? (
-                <Lock size={13} />
-              ) : (
-                <Send size={13} />
-              )}{' '}
-              {sending
-                ? draft.status === 'uncertain'
-                  ? 'Checking delivery…'
-                  : 'Sending…'
-                : draft.status === 'uncertain'
-                  ? 'Check delivery'
-                  : isDemo
-                    ? 'Simulate send'
-                    : protection === 'encrypt'
-                      ? 'Send encrypted'
-                      : protection === 'sign'
-                        ? 'Send signed'
-                        : 'Send message'}
-              {sendShortcut && (
-                <span className="send-shortcut text-[11px] opacity-60 ml-2.5">
-                  {bindingText(sendShortcut)}
-                </span>
+          <div className="compose-controls">
+            <fieldset
+              className={cn(
+                'compose-format flex gap-1.25 items-center py-1.75 px-4.5 border-t border-solid border-t-border',
+                '[&:is(fieldset)]:m-0 [&:is(fieldset)]:min-w-0 [&:is(fieldset)]:border-l-0 [&:is(fieldset)]:border-r-0',
+                '[&:is(fieldset)]:border-b-0 [&:is(fieldset):disabled]:opacity-50 m-0 border-r-0 border-l-0 border-b-0 min-w-0',
+                '[&_.active-format]:bg-primary-tint [&_.active-format]:text-primary',
               )}
-            </Button>
-            <span className="compose-account flex-1 text-right text-muted text-[11px] max-[700px]:text-[10px]">
-              {identity?.email ?? (senderMissing ? '' : account.email)}
-            </span>
-            <IconButton
-              label="Discard draft"
-              shortcut={keys('discardDraft')}
-              onClick={() => setDiscardOpen(true)}
               disabled={locked}
             >
-              <Trash2 size={15} />
-            </IconButton>
+              <IconButton
+                label="Bold"
+                shortcut={boldKeys}
+                onClick={() => editor?.chain().focus().toggleBold().run()}
+                className={cn(formatting?.bold && 'active-format bg-hover text-primary')}
+                aria-pressed={formatting?.bold || false}
+              >
+                <Bold size={14} />
+              </IconButton>
+              <IconButton
+                label="Italic"
+                className={cn(formatting?.italic && 'active-format bg-hover text-primary')}
+                aria-pressed={formatting?.italic || false}
+                shortcut={italicKeys}
+                onClick={() => editor?.chain().focus().toggleItalic().run()}
+              >
+                <Italic size={14} />
+              </IconButton>
+              <IconButton
+                label="Bulleted list"
+                className={cn(formatting?.bulletList && 'active-format bg-hover text-primary')}
+                aria-pressed={formatting?.bulletList || false}
+                onClick={() => editor?.chain().focus().toggleBulletList().run()}
+              >
+                <BulletList size={15} />
+              </IconButton>
+              <IconButton
+                label={formatting?.link ? 'Edit link' : 'Add link'}
+                className={cn(formatting?.link && 'active-format bg-hover text-primary')}
+                aria-pressed={formatting?.link || false}
+                onClick={() => {
+                  const href: string = editor?.getAttributes('link').href || ''
+                  setEditingLink(!!href)
+                  setLinkValue(href.replace(/^mailto:/i, ''))
+                  setLinkError('')
+                  setLinkOpen(true)
+                }}
+              >
+                <Link2 size={15} />
+              </IconButton>
+              <span className="toolbar-divider w-[1px] h-4.25 bg-border-strong my-0 mx-1" />
+              <IconButton
+                label="Attach files"
+                shortcut={keys('attachFiles')}
+                onClick={() => void attachFiles()}
+              >
+                <Paperclip size={15} />
+              </IconButton>
+              {(own || protection !== 'none') && (
+                <ProtectionMenu
+                  mode={protection}
+                  shortcut={own ? keys('toggleEncryption') : undefined}
+                  onChange={setProtection}
+                  onSettings={onOpenEncryption}
+                />
+              )}
+            </fieldset>
+            <div className="compose-footer">
+              <IconButton
+                label="Discard draft"
+                shortcut={keys('discardDraft')}
+                onClick={() => setDiscardOpen(true)}
+                disabled={locked}
+              >
+                <Trash2 size={15} />
+              </IconButton>
+              <Button
+                variant="primary"
+                onClick={() => void send()}
+                disabled={sending || changingFrom || account.status !== 'connected'}
+              >
+                {sending ? (
+                  <Spinner size={14} />
+                ) : protection === 'encrypt' && draft.status !== 'uncertain' ? (
+                  <Lock size={13} />
+                ) : (
+                  <Send size={13} />
+                )}{' '}
+                {sending
+                  ? draft.status === 'uncertain'
+                    ? 'Checking delivery…'
+                    : 'Sending…'
+                  : draft.status === 'uncertain'
+                    ? 'Check delivery'
+                    : isDemo
+                      ? 'Simulate send'
+                      : protection === 'encrypt'
+                        ? 'Send encrypted'
+                        : protection === 'sign'
+                          ? 'Send signed'
+                          : 'Send message'}
+                {sendShortcut && (
+                  <span className="send-shortcut text-[11px] opacity-60 ml-2.5">
+                    {bindingText(sendShortcut)}
+                  </span>
+                )}
+              </Button>
+            </div>
           </div>
         </Dialog.Popup>
       </Dialog.Portal>

@@ -1,6 +1,7 @@
 import DOMPurify from 'dompurify'
+import { emailFrameSizingStyles } from './email-frame-sizing'
 
-const maxSource = 1_000_000
+const maxSource = 1024 * 1024
 const maxInlineImage = 300_000
 const rasterData = /^data:image\/(?:png|jpeg|gif|webp);base64,[a-z\d+/]+={0,2}$/i
 const http = /^https?:\/\//i
@@ -19,8 +20,11 @@ export function mailLink(value: string): string | null {
 const cssProperties = new Set(
   (
     'background background-color border border-bottom border-bottom-color border-bottom-style ' +
-    'border-bottom-width border-collapse border-color border-left border-radius border-right ' +
-    'border-spacing border-style border-top border-width box-sizing color display flex flex-basis ' +
+    'border-bottom-width border-collapse border-color border-left border-left-color border-left-style ' +
+    'border-left-width border-radius border-top-left-radius border-top-right-radius ' +
+    'border-bottom-left-radius border-bottom-right-radius border-right border-right-color ' +
+    'border-right-style border-right-width border-spacing border-style border-top border-top-color ' +
+    'border-top-style border-top-width border-width box-sizing color display flex flex-basis ' +
     'flex-direction flex-grow flex-shrink flex-wrap font font-family font-size font-style ' +
     'font-weight gap height justify-content align-items letter-spacing line-height list-style-type ' +
     'margin margin-bottom margin-left margin-right margin-top max-height max-width min-height ' +
@@ -93,7 +97,11 @@ const attrs = (
 export type SafeMail = { source: string; links: string[]; remoteImages: boolean }
 
 /** Never mounts the raw email. The cleaned document is then isolated by a sandbox and CSP. */
-export function prepareNativeMailHtml(raw: string, dark: boolean): SafeMail | null {
+export function prepareNativeMailHtml(
+  raw: string,
+  dark: boolean,
+  allowRemoteImages = false,
+): SafeMail | null {
   if (!raw.trim() || raw.length > maxSource) return null
   const inert = document.createElement('template')
   inert.innerHTML = raw
@@ -146,7 +154,15 @@ export function prepareNativeMailHtml(raw: string, dark: boolean): SafeMail | nu
       const image = el as HTMLImageElement
       const src = image.getAttribute('src') ?? ''
       if (src.length <= maxInlineImage && rasterData.test(src)) continue
-      if (http.test(src) || src.startsWith('//')) remoteImages = true
+      if (http.test(src) || src.startsWith('//')) {
+        remoteImages = true
+        const url = mailLink(src.startsWith('//') ? 'https:' + src : src)
+        if (allowRemoteImages && url) {
+          image.setAttribute('src', url)
+          image.setAttribute('referrerpolicy', 'no-referrer')
+          continue
+        }
+      }
       if (image.alt.trim()) {
         const placeholder = document.createElement('span')
         placeholder.className = 'inlark-image-placeholder'
@@ -167,13 +183,15 @@ export function prepareNativeMailHtml(raw: string, dark: boolean): SafeMail | nu
     ';background:' +
     (paper ? '#fff;color:#17212d' : '#1d1e21;color:#e6e8ee') +
     '}body{font:14px/1.48 system-ui,sans-serif;margin:0;padding:12px 14px;overflow-wrap:anywhere}' +
-    'a[href]{color:inherit;text-decoration:underline;cursor:pointer}' +
+    ':where(a[href]){color:inherit;text-decoration:underline;cursor:pointer}' +
     '.inlark-image-placeholder{display:inline-block;font:12px/1.4 system-ui,sans-serif;opacity:.72;padding:6px}' +
     'pre{white-space:pre-wrap}'
   const constraints =
     'img{max-width:100%!important;height:auto}table{max-width:100%!important}body{min-width:0!important}'
   const csp =
-    "default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'"
+    "default-src 'none'; img-src data:" +
+    (allowRemoteImages ? ' https: http:' : '') +
+    "; style-src 'unsafe-inline'; script-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'"
   return {
     source:
       '<!doctype html><html><head><meta charset="utf-8"><meta name="referrer" content="no-referrer">' +
@@ -186,6 +204,7 @@ export function prepareNativeMailHtml(raw: string, dark: boolean): SafeMail | nu
       senderCss +
       '\n' +
       constraints +
+      emailFrameSizingStyles +
       '</style></head>' +
       clean.outerHTML +
       '</html>',

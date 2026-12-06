@@ -8,7 +8,7 @@ import {
   useRef,
   memo,
 } from 'react'
-import type { Ref, RefObject } from 'react'
+import type { ReactNode, Ref, RefObject } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import type { Account, Conversation, MailAction, View } from '@inlark/core'
 import { Spinner } from '@inlark/ui'
@@ -35,6 +35,10 @@ const ListConversationRow = memo(function ListConversationRow({
   onSelect,
   onAction,
   onAuth,
+  onContextAction,
+  onContextMove,
+  contextUnread,
+  contextStarred,
 }: {
   conversation: Conversation
   account?: Account
@@ -48,6 +52,10 @@ const ListConversationRow = memo(function ListConversationRow({
   onSelect: (key: string, range: boolean) => void
   onAction: (action: MailAction, conversation: Conversation) => void
   onAuth: (conversation: Conversation) => void
+  onContextAction: (action: MailAction, conversation: Conversation) => void
+  onContextMove?: (conversation: Conversation) => void
+  contextUnread: boolean
+  contextStarred: boolean
 }) {
   return (
     <ConversationRow
@@ -67,6 +75,11 @@ const ListConversationRow = memo(function ListConversationRow({
       onToggleRead={() => onAction(conversation.unread ? 'read' : 'unread', conversation)}
       onStar={() => onAction(conversation.starred ? 'unstar' : 'star', conversation)}
       onAuth={() => onAuth(conversation)}
+      view={view}
+      onContextAction={(action) => onContextAction(action, conversation)}
+      onContextMove={onContextMove ? () => onContextMove(conversation) : undefined}
+      contextUnread={selected ? contextUnread : undefined}
+      contextStarred={selected ? contextStarred : undefined}
     />
   )
 })
@@ -94,6 +107,9 @@ export function ConversationList({
   onSelect,
   onAction,
   onAuth,
+  onContextAction,
+  onContextMove,
+  emptyState,
 }: {
   conversations: Conversation[]
   accounts: Account[]
@@ -117,8 +133,15 @@ export function ConversationList({
   onSelect: (key: string, range: boolean) => void
   onAction: (action: MailAction, conversation: Conversation) => void
   onAuth: (conversation: Conversation) => void
+  onContextAction: (action: MailAction, conversation: Conversation) => void
+  onContextMove: (conversation: Conversation) => void
+  emptyState?: ReactNode
 }) {
   const rowHeight = density === 'compact' ? 44 : 64
+  const contextSelection = conversations.filter((item) => allMatching || selected.has(item.key))
+  const contextUnread = contextSelection.some((item) => item.unread)
+  const contextStarred =
+    contextSelection.length > 0 && contextSelection.every((item) => item.starred)
   const groupHeight = 36
   const scrollAnchor = useRef<{ query: string; key: string; delta: number } | undefined>(undefined)
   const accountById = useMemo(
@@ -245,87 +268,116 @@ export function ConversationList({
   }, [lastVisibleIndex, rows.length, hasNextPage, isFetchingNextPage, onFetchNextPage])
 
   return (
-    <div
-      className={cn(
-        'mail-list flex-1 overflow-auto min-h-0 outline-none [overflow-anchor:none] [scrollbar-gutter:stable] pb-4',
-        'focus-visible:shadow-[inset_0_0_0_1px_var(--border-strong)] focus-visible:rounded-none [&:has(.selected)]:pb-22',
-        '[&:has(.selected)_.row-selector_.checkbox]:opacity-100 [&:has(.selected)_.unread-dot]:opacity-0',
-      )}
-      ref={listRef}
-      tabIndex={0}
-      role="grid"
-      aria-label="Conversations"
-      aria-activedescendant={focused ? 'mail-' + encodeURIComponent(focused) : undefined}
-      aria-rowcount={total}
-      aria-multiselectable="true"
-      onScroll={() => {
-        const top = listRef.current?.scrollTop || 0
-        offsets.current.set(queryId, top)
-        const visible = items.find(
-          (item) => item.start + item.size > top && 'conversation' in rows[item.index],
-        )
-        if (visible) {
-          const row = rows[visible.index]
-          if ('conversation' in row)
-            scrollAnchor.current = {
-              query: queryId,
-              key: row.conversation.key,
-              delta: top - visible.start,
-            }
-        }
-      }}
-    >
-      <div style={{ height: virtual.getTotalSize(), position: 'relative', width: '100%' }}>
-        {items.map((item) => {
-          const row = rows[item.index]
-          return (
-            <div
-              key={item.key}
-              style={{
-                position: 'absolute',
-                top: 0,
-                left: 0,
-                width: '100%',
-                height: item.size,
-                transform: 'translateY(' + item.start + 'px)',
-              }}
-            >
-              {'group' in row ? (
-                <div
-                  className={cn(
-                    'date-group h-9 flex items-center py-0 px-7 text-muted text-[11px] font-medium bg-background border-b',
-                    'border-solid border-b-border @max-[900px]/mail:pl-5.5 @max-[900px]/mail:pr-5.5 @max-[680px]/mail:py-0',
-                    '@max-[680px]/mail:px-5',
-                  )}
-                >
-                  {row.group}
-                </div>
-              ) : (
-                <ListConversationRow
-                  conversation={row.conversation}
-                  account={accountById.get(row.conversation.accountId)}
-                  selected={allMatching || selected.has(row.conversation.key)}
-                  focused={focused === row.conversation.key}
-                  busy={busy}
-                  remoteImages={remoteImages}
-                  view={view}
-                  onOpen={onOpen}
-                  onFocus={onFocus}
-                  onSelect={onSelect}
-                  onAction={onAction}
-                  onAuth={onAuth}
-                />
-              )}
-            </div>
+    <div className="relative flex min-h-0 flex-1 flex-col">
+      <div
+        className={cn(
+          'mail-list relative flex-1 overflow-auto min-h-0 outline-none [overflow-anchor:none] [scrollbar-gutter:stable] pb-4',
+          'focus-visible:shadow-[inset_0_0_0_1px_var(--border-strong)] focus-visible:rounded-none [&:has(.selected)]:pb-22',
+          '[&:has(.selected)_.row-selector_.checkbox]:opacity-100 [&:has(.selected)_.unread-dot]:opacity-0',
+        )}
+        ref={listRef}
+        tabIndex={0}
+        role="grid"
+        aria-label="Conversations"
+        aria-activedescendant={focused ? 'mail-' + encodeURIComponent(focused) : undefined}
+        aria-rowcount={total}
+        aria-multiselectable="true"
+        onKeyDown={(event) => {
+          if (
+            event.target !== event.currentTarget ||
+            !((event.shiftKey && event.key === 'F10') || event.key === 'ContextMenu')
           )
-        })}
-      </div>
-      {isFetchingNextPage && (
-        <div className="load-more flex items-center justify-center gap-2 text-[12px] text-muted p-3.75">
-          <Spinner size={14} />
-          Loading more conversations…
+            return
+          const row = document.getElementById('mail-' + encodeURIComponent(focused))
+          if (!row) return
+          const rect = row.getBoundingClientRect()
+          const menuEvent = new MouseEvent('contextmenu', {
+            bubbles: true,
+            cancelable: true,
+            clientX: rect.left + 24,
+            clientY: rect.top + 20,
+          })
+          row.dispatchEvent(menuEvent)
+          if (menuEvent.defaultPrevented) {
+            event.preventDefault()
+            event.stopPropagation()
+          }
+        }}
+        onScroll={() => {
+          const top = listRef.current?.scrollTop || 0
+          offsets.current.set(queryId, top)
+          const visible = items.find(
+            (item) => item.start + item.size > top && 'conversation' in rows[item.index],
+          )
+          if (visible) {
+            const row = rows[visible.index]
+            if ('conversation' in row)
+              scrollAnchor.current = {
+                query: queryId,
+                key: row.conversation.key,
+                delta: top - visible.start,
+              }
+          }
+        }}
+      >
+        <div style={{ height: virtual.getTotalSize(), position: 'relative', width: '100%' }}>
+          {items.map((item) => {
+            const row = rows[item.index]
+            return (
+              <div
+                key={item.key}
+                style={{
+                  position: 'absolute',
+                  top: 0,
+                  left: 0,
+                  width: '100%',
+                  height: item.size,
+                  transform: 'translateY(' + item.start + 'px)',
+                }}
+              >
+                {'group' in row ? (
+                  <div
+                    data-mail-motion={'heading-' + row.group}
+                    className={cn(
+                      'date-group h-9 flex items-center py-0 px-7 text-muted text-[11px] font-medium bg-background border-b',
+                      'border-solid border-b-border @max-[900px]/mail:pl-5.5 @max-[900px]/mail:pr-5.5 @max-[680px]/mail:py-0',
+                      '@max-[680px]/mail:px-5',
+                    )}
+                  >
+                    {row.group}
+                  </div>
+                ) : (
+                  <ListConversationRow
+                    conversation={row.conversation}
+                    account={accountById.get(row.conversation.accountId)}
+                    selected={allMatching || selected.has(row.conversation.key)}
+                    focused={focused === row.conversation.key}
+                    busy={busy}
+                    remoteImages={remoteImages}
+                    view={view}
+                    onOpen={onOpen}
+                    onFocus={onFocus}
+                    onSelect={onSelect}
+                    onAction={onAction}
+                    onAuth={onAuth}
+                    onContextAction={onContextAction}
+                    onContextMove={allMatching ? undefined : onContextMove}
+                    contextUnread={contextUnread}
+                    contextStarred={contextStarred}
+                  />
+                )}
+              </div>
+            )
+          })}
         </div>
-      )}
+        {isFetchingNextPage && (
+          <div className="load-more flex items-center justify-center gap-2 text-[12px] text-muted p-3.75">
+            <Spinner size={14} />
+            Loading more conversations…
+          </div>
+        )}
+      </div>
+      {emptyState && <div className="absolute inset-0 flex flex-col">{emptyState}</div>}
     </div>
   )
 }

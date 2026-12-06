@@ -11,6 +11,8 @@ export type ComposeSeed = {
   mode: ResponseMode | 'new'
   draft: GmailDraft
   original?: { emailId: string; attachments: NativeAttachment[] }
+  /** Rendering context only; the native plain-text wire body remains in the draft. */
+  quoteHtml?: string | null
 }
 export const attachmentBytes = 8 * 1024 * 1024
 export const attachmentCount = 8
@@ -68,6 +70,7 @@ export function responseDraft(
   return {
     mode,
     draft: result,
+    ...(message.htmlBody ? { quoteHtml: message.htmlBody } : {}),
     ...(mode === 'forward' && message.attachments?.length
       ? { original: { emailId: message.id, attachments: message.attachments } }
       : {}),

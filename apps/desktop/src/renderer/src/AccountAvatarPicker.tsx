@@ -2,6 +2,7 @@ import { useRef, useState, type RefObject } from 'react'
 import { Menu } from '@base-ui/react/menu'
 import { ImageRemove, ImageUpload, Shuffle } from '@inlark/ui/icons'
 import { MenuItem, cn } from '@inlark/ui'
+import { menuPopupClassName } from '@inlark/ui/lib/menu-styles'
 import type { AccountAppearance } from '@inlark/core'
 import { AccountTile } from './AccountMark'
 import { accountImage, accountImageTypes } from './account-image'
@@ -64,14 +65,7 @@ export function AccountAvatarPicker({
         </Menu.Trigger>
         <Menu.Portal container={portalContainer}>
           <Menu.Positioner sideOffset={6} align="start" className="account-avatar-menu z-130">
-            <Menu.Popup
-              className={cn(
-                'dropdown min-w-45 bg-raised border border-solid border-border-strong rounded-lg shadow-popup p-1.25 z-120',
-                'origin-[var(--transform-origin)] transition-[opacity,transform] duration-100 ease-[ease]',
-                'data-starting-style:opacity-0 data-starting-style:transform-[scale(0.98)] data-ending-style:opacity-0',
-                'data-ending-style:transform-[scale(0.98)]',
-              )}
-            >
+            <Menu.Popup className={cn(menuPopupClassName, 'min-w-45 z-120')}>
               <MenuItem onClick={() => input.current?.click()}>
                 <ImageUpload size={15} />
                 {value.image ? 'Replace picture…' : 'Upload picture…'}

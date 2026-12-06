@@ -221,7 +221,7 @@ export function RecipientField({
           className={cn(
             'recipient-suggestions [&_button]:flex [&_button]:items-center [&_button]:gap-2.5 [&_button]:w-full',
             '[&_button]:py-1.5 [&_button]:px-2 [&_button]:text-left [&_button]:border-0 [&_button]:rounded-sm',
-            '[&_button]:bg-none [&_button]:bg-transparent [&_button.active]:bg-hover [&_span:not(.avatar)]:min-w-0',
+            '[&_button]:bg-none [&_button]:bg-transparent [&_button.active]:bg-foreground/10 [&_button.active]:text-strong [&_span:not(.avatar)]:min-w-0',
             '[&_strong]:block [&_strong]:overflow-hidden [&_strong]:text-ellipsis [&_strong]:whitespace-nowrap',
             '[&_small]:block [&_small]:overflow-hidden [&_small]:text-ellipsis [&_small]:whitespace-nowrap',
             '[&_strong]:text-[12px] [&_strong]:font-medium [&_small]:text-[11px] [&_small]:text-muted absolute z-5',

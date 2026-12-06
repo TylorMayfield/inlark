@@ -3,10 +3,18 @@
   flex-direction: column;
   height: 100%;
   min-width: 0;
+  min-height: 0;
+  container-type: inline-size;
   padding: calc(var(--titlebar-height, 0px) + 8px) 12px 12px;
   background: var(--sidebar);
   color: var(--text);
   font-size: 12px;
+}
+.inlark-calendar-embedded {
+  overflow: hidden;
+  padding: 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
 }
 .cal-top {
   display: grid;
@@ -36,6 +44,50 @@
   justify-self: end;
   color: var(--muted);
   font-size: 11px;
+}
+.cal-sync-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--bg);
+}
+.cal-sync-copy {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  min-width: 0;
+}
+.cal-sync-copy strong {
+  font-size: 12px;
+  font-weight: 600;
+}
+.cal-sync-copy p {
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.cal-sync-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-top: 5px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.cal-sync-success .cal-sync-dot {
+  background: var(--green);
+}
+.cal-sync-error .cal-sync-dot {
+  background: var(--red, #dd6464);
+}
+.cal-sync-syncing .cal-sync-dot {
+  background: var(--accent);
 }
 .cal-content {
   display: grid;
@@ -93,6 +145,7 @@
   background: var(--hover);
 }
 .cal-button:focus-visible,
+.cal-settings-link:focus-visible,
 .cal-cell:focus-visible,
 .cal-event:focus-visible,
 .cal-form :is(input, textarea):focus-visible {
@@ -290,7 +343,7 @@
 .cal-delete {
   color: var(--red, #dd6464);
 }
-@media (max-width: 700px) {
+@container (max-width: 700px) {
   .cal-content {
     display: flex;
     flex-direction: column;
@@ -330,6 +383,41 @@
 .cal-sub-help {
   font-size: 11px;
   color: var(--muted);
+  line-height: 1.6;
+}
+.cal-google-connect,
+.cal-google-setup {
+  display: grid;
+  gap: 10px;
+}
+.cal-google-connect {
+  padding: 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.cal-google-connect strong {
+  font-size: 12px;
+  font-weight: 600;
+}
+.cal-account {
+  overflow-wrap: anywhere;
+}
+.cal-settings-link {
+  display: block;
+  text-align: center;
+  white-space: normal;
+  color: var(--accent);
+  text-decoration: none;
+}
+.cal-setup-steps {
+  display: grid;
+  gap: 8px;
+  padding-left: 18px;
+  margin: 0;
+  list-style: decimal;
+  font-size: 11px;
+  line-height: 1.6;
 }
 .cal-feed-list {
   display: grid;

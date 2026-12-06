@@ -3,7 +3,6 @@ import type { ReactNode } from 'react'
 import type { UseQueryResult } from '@tanstack/react-query'
 import {
   AlertCircle,
-  Check,
   ChevronDown,
   Lock,
   LockKeyhole,
@@ -11,7 +10,7 @@ import {
   Signature,
   type IconComponent,
 } from '@inlark/ui/icons'
-import { Button, Dropdown, MenuItem, Spinner } from '@inlark/ui'
+import { Button, Dropdown, MenuItem, MenuRadioGroup, MenuRadioItem, Spinner } from '@inlark/ui'
 import {
   friendlyError,
   type EncryptionIdentity,
@@ -86,20 +85,21 @@ export function ProtectionMenu({
         </Button>
       }
     >
-      {(Object.keys(modes) as Protection[]).map((value) => {
-        const option = modes[value]
-        const OptionIcon = option.icon
-        return (
-          <MenuItem key={value} onClick={() => onChange(value)}>
-            <OptionIcon size={15} className={cn(value === mode && 'text-primary')} />
-            <span className="flex flex-col min-w-0">
-              <span>{option.label}</span>
-              <span className="text-[11px] text-muted">{option.detail}</span>
-            </span>
-            {value === mode && <Check size={13} className="ml-auto text-primary" />}
-          </MenuItem>
-        )
-      })}
+      <MenuRadioGroup value={mode} onValueChange={(value) => onChange(value as Protection)}>
+        {(Object.keys(modes) as Protection[]).map((value) => {
+          const option = modes[value]
+          const OptionIcon = option.icon
+          return (
+            <MenuRadioItem key={value} value={value}>
+              <OptionIcon size={15} className={cn(value === mode && 'text-primary')} />
+              <span className="flex flex-col min-w-0">
+                <span>{option.label}</span>
+                <span className="text-[11px] text-muted">{option.detail}</span>
+              </span>
+            </MenuRadioItem>
+          )
+        })}
+      </MenuRadioGroup>
       <div className="h-[1px] m-1.25 bg-border" />
       <MenuItem onClick={onSettings}>
         <LockKeyhole size={14} />

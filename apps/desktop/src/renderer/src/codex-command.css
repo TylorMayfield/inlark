@@ -1,7 +1,13 @@
 .codex-command {
-  width: 368px;
-  max-height: calc(100dvh - 4.5rem);
+  width: min(520px, calc(100% - 32px));
+  max-width: none;
+  margin: min(18dvh, 140px) auto auto;
+  max-height: calc(100dvh - min(18dvh, 140px) - 24px);
   overflow: auto;
+}
+
+.codex-command::backdrop {
+  background: #0005;
 }
 
 .codex-command:focus-within {
@@ -66,4 +72,40 @@
 .codex-command-context[aria-pressed='true'] {
   background: var(--accent-tint);
   color: var(--accent);
+}
+
+.codex-command-sources {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  padding: 0 12px 10px;
+}
+
+.codex-command-source {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  min-height: 26px;
+  padding: 3px 6px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.codex-command-source span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.codex-command-source svg {
+  flex-shrink: 0;
+}
+
+.codex-command-source:hover {
+  background: var(--hover);
+  color: var(--text-strong);
 }

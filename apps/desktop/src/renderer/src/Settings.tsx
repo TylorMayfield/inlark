@@ -1,3 +1,4 @@
+import { SidebarItem } from './native-mail/navigation/WorkspaceSidebar'
 import { cn } from '@inlark/ui'
 import { useEffect, useRef, useState } from 'react'
 import { Wordmark } from '@inlark/ui/components/wordmark'
@@ -20,8 +21,19 @@ import {
   Keyboard,
   LockKeyhole,
   Coffee,
+  Monitor,
 } from '@inlark/ui/icons'
-import { Button, Dropdown, EmptyState, MenuItem, Modal, Select, Switch } from '@inlark/ui'
+import {
+  Button,
+  Dropdown,
+  EmptyState,
+  MenuItem,
+  Modal,
+  Select,
+  Switch,
+  ContextMenuTarget,
+} from '@inlark/ui'
+import { copyContextText } from './ContextMenus'
 import {
   friendlyError,
   undoSendChoices,
@@ -47,6 +59,7 @@ import { undoSendDelay } from './held-sends'
 import { clearColorOverrides, defaultColors } from './message-colors'
 import { useShortcutText } from './shortcuts'
 import { openSupportPage } from './SupportCard'
+import { StorageSettings } from './storage/StorageSettings'
 
 /** A miniature of the app window in one theme. */
 function ThemePreview({ theme, className }: { theme: 'dark' | 'light'; className?: string }) {
@@ -279,21 +292,16 @@ export function SettingsPanel({
               ['accounts', 'Accounts', Mail],
               ['signatures', 'Signatures', PenLine],
               ['encryption', 'Encryption', LockKeyhole],
+              ['storage', 'Storage', Monitor],
               ['shortcuts', 'Shortcuts', Keyboard],
               ['about', 'About', Info],
             ].map(([id, name, Icon]) => {
               const Component = Icon as typeof Mail
               return (
-                <button
+                <SidebarItem
                   key={String(id)}
                   aria-current={tab === id ? 'page' : undefined}
-                  className={cn(
-                    'flex gap-2.5 items-center h-8 bg-transparent border-0 py-0 px-2.5 text-left text-secondary rounded-md',
-                    'transition-[color,background] duration-120 ease-[ease] text-[13px] hover:bg-hover hover:text-foreground',
-                    'max-[700px]:px-2 max-[700px]:text-[12px] max-[700px]:gap-1.75',
-                    tab === id &&
-                      'active bg-selected hover:bg-selected text-strong hover:text-strong font-medium',
-                  )}
+
                   onClick={() => {
                     setTab(String(id))
                     setSetup(undefined)
@@ -301,7 +309,7 @@ export function SettingsPanel({
                 >
                   <Component className={cn('text-muted', tab === id && 'text-strong')} size={15} />
                   {String(name)}
-                </button>
+                </SidebarItem>
               )
             })}
           </nav>
@@ -311,6 +319,12 @@ export function SettingsPanel({
               'max-[700px]:pt-12 max-[700px]:pb-5 max-[700px]:px-5',
             )}
           >
+            {tab === 'storage' && (
+              <>
+                <h3 className="mb-6 text-[20px] font-[550] tracking-[-0.5px]">Storage</h3>
+                <StorageSettings />
+              </>
+            )}
             {tab === 'general' && (
               <>
                 <h3 className="m-0 text-[20px] font-[550] tracking-[-0.5px]">General</h3>
@@ -636,158 +650,195 @@ export function SettingsPanel({
                         (account.status !== 'connected' && account.status !== 'connecting') ||
                         !!account.outgoingError
                       return (
-                        <div
-                          className="settings-account-entry border-b border-solid border-b-border"
+                        <ContextMenuTarget
                           key={account.id}
+                          label="Account actions"
+                          items={[
+                            {
+                              label: 'Edit label and name',
+                              icon: <SquarePen size={14} />,
+                              onSelect: () => setEditing(account.id),
+                            },
+                            {
+                              label: 'Edit connection…',
+                              icon: <SettingsIcon size={14} />,
+                              onSelect: () => setSetup({ mode: 'edit', account }),
+                            },
+                            {
+                              label: 'Copy email address',
+                              onSelect: () => copyContextText(account.email),
+                            },
+                            {
+                              label: 'Reconnect',
+                              icon: <RefreshCw size={14} />,
+                              onSelect: () =>
+                                api
+                                  .reconnect(account.connectionId)
+                                  .then(() => notify('Reconnected.'))
+                                  .catch((e) => notify(friendlyError(e), 'error')),
+                            },
+                            { separator: true },
+                            {
+                              label: 'Remove account…',
+                              icon: <Trash2 size={14} />,
+                              danger: true,
+                              onSelect: () => setRemove(account),
+                            },
+                          ]}
                         >
                           <div
-                            className={cn(
-                              'settings-account [&_strong]:block [&_strong]:font-medium [&_small]:flex [&_small]:gap-1.25',
-                              '[&_small]:items-center [&_small]:text-[11px] [&_small]:mt-1 [&_strong]:text-[13px]',
-                              '[&_strong_.protocol-tag]:ml-2 [&_strong_.protocol-tag]:[vertical-align:1px] [&_strong_.protocol-tag]:h-4',
-                              '[&_strong_.protocol-tag]:text-[9px] [&_small.outgoing-error]:items-start [&_small.outgoing-error]:mt-[3px]',
-                              '[&_small.outgoing-error_svg]:shrink-0 [&_small.outgoing-error_svg]:mt-[2px] flex items-center gap-2.5 py-4.5',
-                              'px-0',
-                            )}
+                            className="settings-account-entry border-b border-solid border-b-border"
+                            key={account.id}
                           >
-                            <AccountAvatarPicker
-                              name={account.name}
-                              email={account.email}
-                              value={{ seed: account.seed, image: account.image }}
-                              portalContainer={modalRef}
-                              onChange={(appearance) => updateAppearance(account, appearance)}
-                              onError={(e) => notify(friendlyError(e), 'error')}
-                            />
-                            <div className="settings-account-text flex-1 min-w-0">
-                              <strong>
-                                {account.name}
-                                <span
-                                  className={cn(
-                                    'protocol-tag inline-flex items-center h-4.5 py-0 px-1.5 border border-solid border-border-strong rounded-xs',
-                                    'text-[10px] font-medium tracking-[0.3px] text-muted whitespace-nowrap shrink-0',
-                                  )}
-                                  title={
-                                    protocol === 'imap'
-                                      ? 'Connected with IMAP and SMTP'
-                                      : 'Connected with JMAP'
-                                  }
-                                >
-                                  {protocol.toUpperCase()}
+                            <div
+                              className={cn(
+                                'settings-account [&_strong]:block [&_strong]:font-medium [&_small]:flex [&_small]:gap-1.25',
+                                '[&_small]:items-center [&_small]:text-[11px] [&_small]:mt-1 [&_strong]:text-[13px]',
+                                '[&_strong_.protocol-tag]:ml-2 [&_strong_.protocol-tag]:[vertical-align:1px] [&_strong_.protocol-tag]:h-4',
+                                '[&_strong_.protocol-tag]:text-[9px] [&_small.outgoing-error]:items-start [&_small.outgoing-error]:mt-[3px]',
+                                '[&_small.outgoing-error_svg]:shrink-0 [&_small.outgoing-error_svg]:mt-[2px] flex items-center gap-2.5 py-4.5',
+                                'px-0',
+                              )}
+                            >
+                              <AccountAvatarPicker
+                                name={account.name}
+                                email={account.email}
+                                value={{ seed: account.seed, image: account.image }}
+                                portalContainer={modalRef}
+                                onChange={(appearance) => updateAppearance(account, appearance)}
+                                onError={(e) => notify(friendlyError(e), 'error')}
+                              />
+                              <div className="settings-account-text flex-1 min-w-0">
+                                <strong>
+                                  {account.name}
+                                  <span
+                                    className={cn(
+                                      'protocol-tag inline-flex items-center h-4.5 py-0 px-1.5 border border-solid border-border-strong rounded-xs',
+                                      'text-[10px] font-medium tracking-[0.3px] text-muted whitespace-nowrap shrink-0',
+                                    )}
+                                    title={
+                                      protocol === 'imap'
+                                        ? 'Connected with IMAP and SMTP'
+                                        : 'Connected with JMAP'
+                                    }
+                                  >
+                                    {protocol.toUpperCase()}
+                                  </span>
+                                </strong>
+                                <span className="settings-account-email block text-muted text-[12px] leading-[1.6]">
+                                  {account.email}
+                                  {!!account.aliases?.length &&
+                                    ' · ' +
+                                      account.aliases.length +
+                                      (account.aliases.length === 1
+                                        ? ' more address'
+                                        : ' more addresses')}
                                 </span>
-                              </strong>
-                              <span className="settings-account-email block text-muted text-[12px] leading-[1.6]">
-                                {account.email}
-                                {!!account.aliases?.length &&
-                                  ' · ' +
-                                    account.aliases.length +
-                                    (account.aliases.length === 1
-                                      ? ' more address'
-                                      : ' more addresses')}
-                              </span>
-                              <small
-                                className={cn(
-                                  account.status === 'connected'
-                                    ? 'connected text-success'
-                                    : 'connection-error [&_.connection-dot]:bg-danger text-danger',
-                                )}
-                              >
-                                <span className="connection-dot w-1.25 h-1.25 rounded-full bg-success inline-block shrink-0" />
-                                {account.status === 'connected'
-                                  ? account.outgoingError
-                                    ? 'Receiving mail'
-                                    : account.sessionOnly
-                                      ? 'Connected · session only'
-                                      : 'Connected'
-                                  : account.status === 'connecting'
-                                    ? 'Connecting…'
-                                    : account.error || 'Disconnected'}
-                              </small>
-                              {account.outgoingError && (
-                                <small className="connection-error [&_.connection-dot]:bg-danger text-danger outgoing-error">
-                                  <Send size={11} />
-                                  <span>Sending unavailable: {account.outgoingError}</span>
-                                </small>
-                              )}
-                              {account.indexing && !account.indexing.complete && (
-                                <small className="account-indexing text-muted">
-                                  <IndexingMeter indexing={account.indexing} />
-                                </small>
-                              )}
-                            </div>
-                            <div className="account-actions flex gap-1">
-                              {needsSignIn && (
-                                <Button
-                                  size="small"
-                                  onClick={() => setSetup({ mode: 'signIn', account })}
+                                <small
+                                  className={cn(
+                                    account.status === 'connected'
+                                      ? 'connected text-success'
+                                      : 'connection-error [&_.connection-dot]:bg-danger text-danger',
+                                  )}
                                 >
-                                  Sign in again
-                                </Button>
-                              )}
-                              <Dropdown
-                                container={modalRef}
-                                className="settings-account-menu [&_.menu-item]:min-h-7.75 w-55"
-                                trigger={
+                                  <span className="connection-dot w-1.25 h-1.25 rounded-full bg-success inline-block shrink-0" />
+                                  {account.status === 'connected'
+                                    ? account.outgoingError
+                                      ? 'Receiving mail'
+                                      : account.sessionOnly
+                                        ? 'Connected · session only'
+                                        : 'Connected'
+                                    : account.status === 'connecting'
+                                      ? 'Connecting…'
+                                      : account.error || 'Disconnected'}
+                                </small>
+                                {account.outgoingError && (
+                                  <small className="connection-error [&_.connection-dot]:bg-danger text-danger outgoing-error">
+                                    <Send size={11} />
+                                    <span>Sending unavailable: {account.outgoingError}</span>
+                                  </small>
+                                )}
+                                {account.indexing && !account.indexing.complete && (
+                                  <small className="account-indexing text-muted">
+                                    <IndexingMeter indexing={account.indexing} />
+                                  </small>
+                                )}
+                              </div>
+                              <div className="account-actions flex gap-1">
+                                {needsSignIn && (
                                   <Button
                                     size="small"
-                                    className="account-manage-trigger data-popup-open:bg-hover data-popup-open:text-strong [&[data-popup-open]_svg]:transform-[rotate(180deg)]"
-                                    aria-label={'Manage ' + account.name + ' account'}
+                                    onClick={() => setSetup({ mode: 'signIn', account })}
                                   >
-                                    Manage
-                                    <ChevronDown size={13} />
+                                    Sign in again
                                   </Button>
-                                }
-                              >
-                                <MenuItem
-                                  onClick={() =>
-                                    setEditing(editing === account.id ? undefined : account.id)
-                                  }
-                                >
-                                  <SquarePen size={14} />
-                                  Edit label and name
-                                </MenuItem>
-                                <MenuItem onClick={() => setSetup({ mode: 'edit', account })}>
-                                  <SettingsIcon size={14} />
-                                  Edit connection…
-                                </MenuItem>
-                                {protocol === 'imap' && (
-                                  <>
-                                    <MenuItem onClick={() => setAliases(account)}>
-                                      <AtSign size={14} />
-                                      Email addresses…
-                                    </MenuItem>
-                                    <MenuItem onClick={() => setFolders(account)}>
-                                      <Folder size={14} />
-                                      Folders…
-                                    </MenuItem>
-                                  </>
                                 )}
-                                <MenuItem
-                                  onClick={() =>
-                                    void api
-                                      .reconnect(account.connectionId)
-                                      .then(() => notify('Reconnected.'))
-                                      .catch((e) => notify(friendlyError(e), 'error'))
+                                <Dropdown
+                                  container={modalRef}
+                                  className="settings-account-menu [&_.menu-item]:min-h-7.75 w-55"
+                                  trigger={
+                                    <Button
+                                      size="small"
+                                      className="account-manage-trigger data-popup-open:bg-hover data-popup-open:text-strong [&[data-popup-open]_svg]:transform-[rotate(180deg)]"
+                                      aria-label={'Manage ' + account.name + ' account'}
+                                    >
+                                      Manage
+                                      <ChevronDown size={13} />
+                                    </Button>
                                   }
                                 >
-                                  <RefreshCw size={14} />
-                                  Reconnect
-                                </MenuItem>
-                                <div className="account-menu-divider h-[1px] m-1.25 bg-border" />
-                                <MenuItem danger onClick={() => setRemove(account)}>
-                                  <Trash2 size={14} />
-                                  Remove account…
-                                </MenuItem>
-                              </Dropdown>
+                                  <MenuItem
+                                    onClick={() =>
+                                      setEditing(editing === account.id ? undefined : account.id)
+                                    }
+                                  >
+                                    <SquarePen size={14} />
+                                    Edit label and name
+                                  </MenuItem>
+                                  <MenuItem onClick={() => setSetup({ mode: 'edit', account })}>
+                                    <SettingsIcon size={14} />
+                                    Edit connection…
+                                  </MenuItem>
+                                  {protocol === 'imap' && (
+                                    <>
+                                      <MenuItem onClick={() => setAliases(account)}>
+                                        <AtSign size={14} />
+                                        Email addresses…
+                                      </MenuItem>
+                                      <MenuItem onClick={() => setFolders(account)}>
+                                        <Folder size={14} />
+                                        Folders…
+                                      </MenuItem>
+                                    </>
+                                  )}
+                                  <MenuItem
+                                    onClick={() =>
+                                      void api
+                                        .reconnect(account.connectionId)
+                                        .then(() => notify('Reconnected.'))
+                                        .catch((e) => notify(friendlyError(e), 'error'))
+                                    }
+                                  >
+                                    <RefreshCw size={14} />
+                                    Reconnect
+                                  </MenuItem>
+                                  <div className="account-menu-divider h-[1px] m-1.25 bg-border" />
+                                  <MenuItem danger onClick={() => setRemove(account)}>
+                                    <Trash2 size={14} />
+                                    Remove account…
+                                  </MenuItem>
+                                </Dropdown>
+                              </div>
                             </div>
+                            {editing === account.id && (
+                              <AccountDetailsForm
+                                account={account}
+                                onDone={() => setEditing(undefined)}
+                                notify={notify}
+                              />
+                            )}
                           </div>
-                          {editing === account.id && (
-                            <AccountDetailsForm
-                              account={account}
-                              onDone={() => setEditing(undefined)}
-                              notify={notify}
-                            />
-                          )}
-                        </div>
+                        </ContextMenuTarget>
                       )
                     })}
                   </div>

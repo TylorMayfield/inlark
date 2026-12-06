@@ -1,9 +1,11 @@
+import { SidebarItem } from './native-mail/navigation/WorkspaceSidebar'
 import { cn } from '@inlark/ui'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import {
   Archive,
   ChevronDown,
   Folder,
+  Home,
   Inbox,
   MoreHorizontal,
   PanelLeftClose,
@@ -20,7 +22,8 @@ import {
   Key,
   WifiOff,
 } from '@inlark/ui/icons'
-import { Button, Dropdown, IconButton, MenuItem, Spinner } from '@inlark/ui'
+import { Button, Dropdown, IconButton, MenuItem, Spinner, ContextMenuTarget } from '@inlark/ui'
+import { copyContextText } from './ContextMenus'
 import { Wordmark } from '@inlark/ui/components/wordmark'
 import type { Account, Mailbox, View } from '@inlark/core'
 import appIcon from '../../../resources/icon-mark.svg?no-inline'
@@ -65,11 +68,15 @@ export function Sidebar({
   onSettings,
   onShortcuts,
   onFolderAction,
+  homeActive = false,
+  onHome,
 }: {
   accounts: Account[]
   boxesByAccount: Record<string, Mailbox[]>
   route: { account?: string; folder?: string }
   view: View
+  homeActive?: boolean
+  onHome?: () => void
   draftCount: number
   hasServerDrafts: boolean
   /** Sends that still need a decision, shown in Drafts. */
@@ -180,6 +187,18 @@ export function Sidebar({
       </div>
       <div className="sidebar-scroll flex-1 min-h-0 overflow-y-hidden [scrollbar-gutter:stable] -mr-2.25 pt-0 pb-4 pr-[3px] pl-0 hover:overflow-y-auto focus-within:overflow-y-auto">
         <nav className="main-nav" aria-label="Mail views">
+          {onHome && (
+            <SidebarItem
+              type="button"
+              title="Home"
+              aria-current={homeActive ? 'page' : undefined}
+              className="nav-item [.sidebar-collapsed_&]:justify-center [.sidebar-collapsed_&]:p-1.75 [&>span]:min-w-0 [&>span]:flex-1 [&>span]:truncate [&_small]:text-[11px] [&_small]:tabular-nums"
+              onClick={onHome}
+            >
+              <Home size={16} strokeWidth={1.65} aria-hidden />
+              {!collapsed && <span>Home</span>}
+            </SidebarItem>
+          )}
           {views
             .filter(
               (v) =>
@@ -190,41 +209,45 @@ export function Sidebar({
                 view === 'drafts',
             )
             .map((v) => (
-              <button
+              <ContextMenuTarget
                 key={v.id}
-                title={
-                  v.title +
-                  (v.id === 'inbox' ? ' · ' + unreadCount + ' unread' : '') +
-                  (v.shortcut && keys(v.shortcut) ? ' · ' + keys(v.shortcut) : '')
-                }
-                aria-current={view === v.id && !route.account && !route.folder ? 'page' : undefined}
-                className={cn(
-                  'nav-item flex gap-2.5 items-center w-full h-8.5 py-0 px-2.5 border-0 bg-none bg-transparent rounded-md',
-                  'text-secondary text-[13px] text-left my-[2px] mx-0 transition-[color,background] duration-120 ease-[ease]',
-                  'focus-visible:outline-offset-[-2px] [&>svg]:text-muted [&>span:not(.account-mark)]:flex-1',
-                  '[&>span:not(.account-mark)]:overflow-hidden [&>span:not(.account-mark)]:text-ellipsis',
-                  '[&>span:not(.account-mark)]:whitespace-nowrap [&>span:not(.account-mark)]:relative',
-                  '[&>span:not(.account-mark)]:top-[1px] [&>small]:relative [&>small]:top-[1px] hover:bg-hover',
-                  'hover:text-foreground [&.active]:bg-selected [&.active]:text-strong [&.active]:font-medium',
-                  '[&.active_svg]:text-strong [&_small]:text-[11px] [&_small]:text-muted [&_small]:tabular-nums',
-                  '[&>.account-mark]:my-0 [&>.account-mark]:mx-[-1px] [.sidebar-collapsed_&]:justify-center',
-                  '[.sidebar-collapsed_&]:p-1.75',
-                  v.id === 'archive' && 'nav-secondary-start mt-3.25',
-                  view === v.id && !route.account && !route.folder && 'active',
-                )}
-                onClick={() => go({ view: v.id })}
+                label="Mailbox actions"
+                items={[
+                  {
+                    label: 'Open ' + v.title,
+                    icon: <v.icon size={14} />,
+                    onSelect: () => go({ view: v.id }),
+                  },
+                  { label: 'Copy mailbox name', onSelect: () => copyContextText(v.title) },
+                ]}
               >
-                <v.icon size={16} strokeWidth={1.65} />
-                {!collapsed && (
-                  <>
-                    <span>{v.title}</span>
-                    {v.id === 'drafts' && draftCount > 0 && <small>{draftCount}</small>}
-                    {v.id === 'inbox' && unreadCount > 0 && (
-                      <small>{unreadCount.toLocaleString()}</small>
-                    )}
-                  </>
-                )}
-              </button>
+                <SidebarItem
+                  key={v.id}
+                  title={
+                    v.title +
+                    (v.id === 'inbox' ? ' · ' + unreadCount + ' unread' : '') +
+                    (v.shortcut && keys(v.shortcut) ? ' · ' + keys(v.shortcut) : '')
+                  }
+                  aria-current={
+                    !homeActive && view === v.id && !route.account && !route.folder
+                      ? 'page'
+                      : undefined
+                  }
+                  className="nav-item [.sidebar-collapsed_&]:justify-center [.sidebar-collapsed_&]:p-1.75 [&>span]:min-w-0 [&>span]:flex-1 [&>span]:truncate [&_small]:text-[11px] [&_small]:tabular-nums"
+                  onClick={() => go({ view: v.id })}
+                >
+                  <v.icon size={16} strokeWidth={1.65} />
+                  {!collapsed && (
+                    <>
+                      <span>{v.title}</span>
+                      {v.id === 'drafts' && draftCount > 0 && <small>{draftCount}</small>}
+                      {v.id === 'inbox' && unreadCount > 0 && (
+                        <small>{unreadCount.toLocaleString()}</small>
+                      )}
+                    </>
+                  )}
+                </SidebarItem>
+              </ContextMenuTarget>
             ))}
         </nav>
         {accounts.length > 0 && (
@@ -258,62 +281,87 @@ export function Sidebar({
               const expanded = accountExpanded[a.id] !== false
               return (
                 <div className="account-tree" key={a.id}>
-                  <button
-                    className={cn(
-                      'nav-item flex gap-2.5 items-center w-full h-8.5 py-0 px-2.5 border-0 bg-none bg-transparent rounded-md',
-                      'text-secondary text-[13px] text-left my-[2px] mx-0 transition-[color,background] duration-120 ease-[ease]',
-                      'focus-visible:outline-offset-[-2px] [&>svg]:text-muted [&>span:not(.account-mark)]:flex-1',
-                      '[&>span:not(.account-mark)]:overflow-hidden [&>span:not(.account-mark)]:text-ellipsis',
-                      '[&>span:not(.account-mark)]:whitespace-nowrap [&>span:not(.account-mark)]:relative',
-                      '[&>span:not(.account-mark)]:top-[1px] [&>small]:relative [&>small]:top-[1px] hover:bg-hover',
-                      'hover:text-foreground [&.active]:bg-selected [&.active]:text-strong [&.active]:font-medium',
-                      '[&.active_svg]:text-strong [&_small]:text-[11px] [&_small]:text-muted [&_small]:tabular-nums',
-                      '[&>.account-mark]:my-0 [&>.account-mark]:mx-[-1px] [.sidebar-collapsed_&]:justify-center',
-                      '[.sidebar-collapsed_&]:p-1.75 account-toggle [&.account-current]:text-foreground [&_.account-chevron]:ml-auto',
-                      '[&_.account-chevron]:text-faint',
-                      route.account === a.id && 'account-current',
-                    )}
-                    title={
-                      a.email +
-                      ' · ' +
-                      (a.status === 'connected' ? (accountUnread[a.id] || 0) + ' unread' : a.status)
-                    }
-                    aria-expanded={collapsed ? undefined : expanded}
-                    aria-label={collapsed ? a.name + ' inbox' : undefined}
-                    onClick={() => {
-                      if (collapsed) go({ view: 'inbox', account: a.id })
-                      else setAccountExpanded((state) => ({ ...state, [a.id]: !expanded }))
-                    }}
+                  <ContextMenuTarget
+                    label="Account actions"
+                    items={[
+                      {
+                        label: 'Open inbox',
+                        icon: <Inbox size={14} />,
+                        onSelect: () => go({ view: 'inbox', account: a.id }),
+                      },
+                      {
+                        label: 'New folder…',
+                        icon: <Plus size={14} />,
+                        onSelect: () => onFolderAction('create', a.id),
+                      },
+                      { label: 'Copy email address', onSelect: () => copyContextText(a.email) },
+                      { separator: true },
+                      {
+                        label: 'Manage accounts…',
+                        icon: <SettingsIcon size={14} />,
+                        onSelect: () => onSettings('accounts'),
+                      },
+                    ]}
                   >
-                    <AccountMark
-                      account={a}
-                      size={18}
-                      className={cn(a.status !== 'connected' ? 'disconnected' : undefined)}
-                    />
-                    {!collapsed && (
-                      <>
-                        <span>{a.name}</span>
-                        {a.status === 'connecting' ? (
-                          <Spinner size={11} />
-                        ) : a.status !== 'connected' ? (
-                          <WifiOff
+                    <button
+                      className={cn(
+                        'nav-item flex gap-2.5 items-center w-full h-8.5 py-0 px-2.5 border-0 bg-none bg-transparent rounded-md',
+                        'text-secondary text-[13px] text-left my-[2px] mx-0 transition-[color,background] duration-120 ease-[ease]',
+                        'focus-visible:outline-offset-[-2px] [&>svg]:text-muted [&>span:not(.account-mark)]:flex-1',
+                        '[&>span:not(.account-mark)]:overflow-hidden [&>span:not(.account-mark)]:text-ellipsis',
+                        '[&>span:not(.account-mark)]:whitespace-nowrap [&>span:not(.account-mark)]:relative',
+                        '[&>span:not(.account-mark)]:top-[1px] [&>small]:relative [&>small]:top-[1px] hover:bg-hover',
+                        'hover:text-foreground [&.active]:bg-selected [&.active]:text-strong [&.active]:font-medium',
+                        '[&.active_svg]:text-strong [&_small]:text-[11px] [&_small]:text-muted [&_small]:tabular-nums',
+                        '[&>.account-mark]:my-0 [&>.account-mark]:mx-[-1px] [.sidebar-collapsed_&]:justify-center',
+                        '[.sidebar-collapsed_&]:p-1.75 account-toggle [&.account-current]:text-foreground [&_.account-chevron]:ml-auto',
+                        '[&_.account-chevron]:text-faint',
+                        route.account === a.id && 'account-current',
+                      )}
+                      title={
+                        a.email +
+                        ' · ' +
+                        (a.status === 'connected'
+                          ? (accountUnread[a.id] || 0) + ' unread'
+                          : a.status)
+                      }
+                      aria-expanded={collapsed ? undefined : expanded}
+                      aria-label={collapsed ? a.name + ' inbox' : undefined}
+                      onClick={() => {
+                        if (collapsed) go({ view: 'inbox', account: a.id })
+                        else setAccountExpanded((state) => ({ ...state, [a.id]: !expanded }))
+                      }}
+                    >
+                      <AccountMark
+                        account={a}
+                        size={18}
+                        className={cn(a.status !== 'connected' ? 'disconnected' : undefined)}
+                      />
+                      {!collapsed && (
+                        <>
+                          <span>{a.name}</span>
+                          {a.status === 'connecting' ? (
+                            <Spinner size={11} />
+                          ) : a.status !== 'connected' ? (
+                            <WifiOff
+                              size={12}
+                              className="account-offline text-faint"
+                              aria-label="Not connected"
+                            />
+                          ) : accountUnread[a.id] ? (
+                            <small>{accountUnread[a.id].toLocaleString()}</small>
+                          ) : null}
+                          <ChevronDown
                             size={12}
-                            className="account-offline text-faint"
-                            aria-label="Not connected"
+                            className={cn(
+                              'account-chevron shrink-0 transition-[transform] duration-120 ease-[ease] [&.closed]:transform-[rotate(-90deg)]',
+                              expanded ? '' : 'closed',
+                            )}
                           />
-                        ) : accountUnread[a.id] ? (
-                          <small>{accountUnread[a.id].toLocaleString()}</small>
-                        ) : null}
-                        <ChevronDown
-                          size={12}
-                          className={cn(
-                            'account-chevron shrink-0 transition-[transform] duration-120 ease-[ease] [&.closed]:transform-[rotate(-90deg)]',
-                            expanded ? '' : 'closed',
-                          )}
-                        />
-                      </>
-                    )}
-                  </button>
+                        </>
+                      )}
+                    </button>
+                  </ContextMenuTarget>
                   {!collapsed && expanded && (
                     <div
                       className="account-children [&_.nav-item]:h-7.5 [&_.nav-item]:text-[12px] [&_.nav-item>svg]:shrink-0 mt-[1px] mb-2 mr-0 ml-4.5 pl-1.25 border-l border-solid border-l-border"
@@ -324,89 +372,131 @@ export function Sidebar({
                       {views
                         .filter((v) => v.id !== 'drafts')
                         .map((v) => (
-                          <button
+                          <ContextMenuTarget
                             key={v.id}
-                            className={cn(
-                              'nav-item flex gap-2.5 items-center w-full h-8.5 py-0 px-2.5 border-0 bg-none bg-transparent rounded-md',
-                              'text-secondary text-[13px] text-left my-[2px] mx-0 transition-[color,background] duration-120 ease-[ease]',
-                              'focus-visible:outline-offset-[-2px] [&>svg]:text-muted [&>span:not(.account-mark)]:flex-1',
-                              '[&>span:not(.account-mark)]:overflow-hidden [&>span:not(.account-mark)]:text-ellipsis',
-                              '[&>span:not(.account-mark)]:whitespace-nowrap [&>span:not(.account-mark)]:relative',
-                              '[&>span:not(.account-mark)]:top-[1px] [&>small]:relative [&>small]:top-[1px] hover:bg-hover',
-                              'hover:text-foreground [&.active]:bg-selected [&.active]:text-strong [&.active]:font-medium',
-                              '[&.active_svg]:text-strong [&_small]:text-[11px] [&_small]:text-muted [&_small]:tabular-nums',
-                              '[&>.account-mark]:my-0 [&>.account-mark]:mx-[-1px] [.sidebar-collapsed_&]:justify-center',
-                              '[.sidebar-collapsed_&]:p-1.75',
-                              route.account === a.id && !route.folder && view === v.id && 'active',
-                            )}
-                            aria-current={
-                              route.account === a.id && !route.folder && view === v.id
-                                ? 'page'
-                                : undefined
-                            }
-                            onClick={() => go({ view: v.id, account: a.id })}
+                            label="Mailbox actions"
+                            items={[
+                              {
+                                label: 'Open ' + v.title,
+                                icon: <v.icon size={14} />,
+                                onSelect: () => go({ view: v.id, account: a.id }),
+                              },
+                              {
+                                label: 'Copy mailbox name',
+                                onSelect: () => copyContextText(v.title),
+                              },
+                            ]}
                           >
-                            <v.icon size={15} strokeWidth={1.65} />
-                            <span>{v.title}</span>
-                            {v.id === 'inbox' && accountUnread[a.id] > 0 && (
-                              <small>{accountUnread[a.id].toLocaleString()}</small>
-                            )}
-                          </button>
+                            <SidebarItem
+                              key={v.id}
+                              className="nav-item [.sidebar-collapsed_&]:justify-center [.sidebar-collapsed_&]:p-1.75 [&>span]:min-w-0 [&>span]:flex-1 [&>span]:truncate [&_small]:text-[11px] [&_small]:tabular-nums"
+                              aria-current={
+                                !homeActive &&
+                                route.account === a.id &&
+                                !route.folder &&
+                                view === v.id
+                                  ? 'page'
+                                  : undefined
+                              }
+                              onClick={() => go({ view: v.id, account: a.id })}
+                            >
+                              <v.icon size={15} strokeWidth={1.65} />
+                              <span>{v.title}</span>
+                              {v.id === 'inbox' && accountUnread[a.id] > 0 && (
+                                <small>{accountUnread[a.id].toLocaleString()}</small>
+                              )}
+                            </SidebarItem>
+                          </ContextMenuTarget>
                         ))}
                       {(boxesByAccount[a.id] || [])
                         .filter((b) => !b.role)
                         .map((b) => (
-                          <div
-                            className="folder-nav-row [&_.nav-item]:flex-1 [&_.nav-item]:min-w-0 [&>.button]:opacity-0 [&:hover>.button]:opacity-100 [&:focus-within>.button]:opacity-100 flex items-center"
+                          <ContextMenuTarget
                             key={b.id}
+                            label="Folder actions"
+                            items={[
+                              {
+                                label: 'Open folder',
+                                icon: <Folder size={14} />,
+                                onSelect: () => go({ view: 'all', account: a.id, folder: b.id }),
+                              },
+                              {
+                                label: 'Rename folder…',
+                                disabled: !b.rights.mayRename,
+                                onSelect: () => onFolderAction('rename', a.id, b),
+                              },
+                              {
+                                label: 'Copy folder name',
+                                onSelect: () => copyContextText(b.name),
+                              },
+                              { separator: true },
+                              {
+                                label: 'Delete folder…',
+                                icon: <Trash2 size={14} />,
+                                danger: true,
+                                disabled: !b.rights.mayDelete,
+                                onSelect: () => onFolderAction('delete', a.id, b),
+                              },
+                            ]}
                           >
-                            <button
-                              className={cn(
-                                'nav-item flex gap-2.5 items-center w-full h-8.5 py-0 px-2.5 border-0 bg-none bg-transparent rounded-md',
-                                'text-secondary text-[13px] text-left my-[2px] mx-0 transition-[color,background] duration-120 ease-[ease]',
-                                'focus-visible:outline-offset-[-2px] [&>svg]:text-muted [&>span:not(.account-mark)]:flex-1',
-                                '[&>span:not(.account-mark)]:overflow-hidden [&>span:not(.account-mark)]:text-ellipsis',
-                                '[&>span:not(.account-mark)]:whitespace-nowrap [&>span:not(.account-mark)]:relative',
-                                '[&>span:not(.account-mark)]:top-[1px] [&>small]:relative [&>small]:top-[1px] hover:bg-hover',
-                                'hover:text-foreground [&.active]:bg-selected [&.active]:text-strong [&.active]:font-medium',
-                                '[&.active_svg]:text-strong [&_small]:text-[11px] [&_small]:text-muted [&_small]:tabular-nums',
-                                '[&>.account-mark]:my-0 [&>.account-mark]:mx-[-1px] [.sidebar-collapsed_&]:justify-center',
-                                '[.sidebar-collapsed_&]:p-1.75',
-                                route.folder === b.id && route.account === a.id && 'active',
-                              )}
-                              aria-current={
-                                route.folder === b.id && route.account === a.id ? 'page' : undefined
-                              }
-                              onClick={() => go({ view: 'all', account: a.id, folder: b.id })}
+                            <div
+                              className="folder-nav-row [&_.nav-item]:flex-1 [&_.nav-item]:min-w-0 [&>.button]:opacity-0 [&:hover>.button]:opacity-100 [&:focus-within>.button]:opacity-100 flex items-center"
+                              key={b.id}
                             >
-                              <Folder size={14} />
-                              <span>{b.name}</span>
-                              {b.unreadEmails > 0 && (
-                                <small>{b.unreadEmails.toLocaleString()}</small>
-                              )}
-                            </button>
-                            <Dropdown
-                              trigger={
-                                <Button variant="ghost" size="icon" aria-label={'Manage ' + b.name}>
-                                  <MoreHorizontal size={13} />
-                                </Button>
-                              }
-                            >
-                              <MenuItem
-                                disabled={!b.rights.mayRename}
-                                onClick={() => onFolderAction('rename', a.id, b)}
+                              <button
+                                className={cn(
+                                  'nav-item flex gap-2.5 items-center w-full h-8.5 py-0 px-2.5 border-0 bg-none bg-transparent rounded-md',
+                                  'text-secondary text-[13px] text-left my-[2px] mx-0 transition-[color,background] duration-120 ease-[ease]',
+                                  'focus-visible:outline-offset-[-2px] [&>svg]:text-muted [&>span:not(.account-mark)]:flex-1',
+                                  '[&>span:not(.account-mark)]:overflow-hidden [&>span:not(.account-mark)]:text-ellipsis',
+                                  '[&>span:not(.account-mark)]:whitespace-nowrap [&>span:not(.account-mark)]:relative',
+                                  '[&>span:not(.account-mark)]:top-[1px] [&>small]:relative [&>small]:top-[1px] hover:bg-hover',
+                                  'hover:text-foreground [&.active]:bg-selected [&.active]:text-strong [&.active]:font-medium',
+                                  '[&.active_svg]:text-strong [&_small]:text-[11px] [&_small]:text-muted [&_small]:tabular-nums',
+                                  '[&>.account-mark]:my-0 [&>.account-mark]:mx-[-1px] [.sidebar-collapsed_&]:justify-center',
+                                  '[.sidebar-collapsed_&]:p-1.75',
+                                  route.folder === b.id && route.account === a.id && 'active',
+                                )}
+                                aria-current={
+                                  route.folder === b.id && route.account === a.id
+                                    ? 'page'
+                                    : undefined
+                                }
+                                onClick={() => go({ view: 'all', account: a.id, folder: b.id })}
                               >
-                                Rename folder
-                              </MenuItem>
-                              <MenuItem
-                                danger
-                                disabled={!b.rights.mayDelete}
-                                onClick={() => onFolderAction('delete', a.id, b)}
+                                <Folder size={14} />
+                                <span>{b.name}</span>
+                                {b.unreadEmails > 0 && (
+                                  <small>{b.unreadEmails.toLocaleString()}</small>
+                                )}
+                              </button>
+                              <Dropdown
+                                trigger={
+                                  <Button
+                                    variant="ghost"
+                                    size="icon"
+                                    aria-label={'Manage ' + b.name}
+                                  >
+                                    <MoreHorizontal size={13} />
+                                  </Button>
+                                }
                               >
-                                Delete folder
-                              </MenuItem>
-                            </Dropdown>
-                          </div>
+                                <MenuItem
+                                  disabled={!b.rights.mayRename}
+                                  onClick={() => onFolderAction('rename', a.id, b)}
+                                >
+                                  Rename folder
+                                </MenuItem>
+                                <MenuItem
+                                  danger
+                                  disabled={!b.rights.mayDelete}
+                                  onClick={() => onFolderAction('delete', a.id, b)}
+                                >
+                                  Delete folder
+                                </MenuItem>
+                              </Dropdown>
+                            </div>
+                          </ContextMenuTarget>
                         ))}
                       <button
                         className={cn(

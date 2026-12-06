@@ -2,6 +2,7 @@ import * as React from 'react'
 import { Popover } from '@base-ui/react/popover'
 import { DayPicker } from 'react-day-picker'
 import { cn } from '../lib/utils'
+import { menuPopupClassName } from '../lib/menu-styles'
 import { Calendar, ChevronLeft, ChevronRight, X } from '../icons'
 
 const calendarNavigationClasses = cn(
@@ -84,14 +85,7 @@ export function DatePicker({
       </div>
       <Popover.Portal>
         <Popover.Positioner sideOffset={6} align="start" className="date-positioner z-120">
-          <Popover.Popup
-            className={cn(
-              'dropdown bg-raised border border-solid border-border-strong rounded-lg shadow-popup z-120',
-              'origin-[var(--transform-origin)] transition-[opacity,transform] duration-100 ease-[ease]',
-              'data-starting-style:opacity-0 data-starting-style:transform-[scale(0.98)] data-ending-style:opacity-0',
-              'data-ending-style:transform-[scale(0.98)] date-popup min-w-0 p-3',
-            )}
-          >
+          <Popover.Popup className={cn(menuPopupClassName, 'date-popup z-120 min-w-0 p-3')}>
             <DayPicker
               mode="single"
               autoFocus

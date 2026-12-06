@@ -55,7 +55,7 @@ describe('email body fallback', async () => {
     expect(html).not.toContain(' title="unexpected')
     expect(html).not.toContain('<br>')
   })
-  it('shows plain text outside the HTML frame until the frame has readable content', () => {
+  it('reserves the body while the HTML frame prepares, without flashing a plain-text preview', () => {
     const message = {
       id: 'message',
       accountId: 'account',
@@ -63,7 +63,21 @@ describe('email body fallback', async () => {
       text: 'The message body remains readable.',
     } as Message
     const markup = renderToStaticMarkup(createElement(EmailBody, { message, remoteImages: false }))
-    expect(markup).toMatch(/class="[^"]*\bemail-fallback\b[^"]*"/)
-    expect(markup).toContain('The message body remains readable.')
+    expect(markup).toContain('message-body-loading')
+    expect(markup).toContain('aria-busy="true"')
+    expect(markup).not.toContain('The message body remains readable.')
+  })
+  it('uses the same body placeholder while fetching a conversation summary', () => {
+    const message = {
+      id: 'pending',
+      accountId: 'account',
+      from: [],
+      preview: 'Short preview',
+    } as Message
+    const markup = renderToStaticMarkup(
+      createElement(EmailBody, { message, remoteImages: false, loading: true }),
+    )
+    expect(markup).toContain('message-body-loading')
+    expect(markup).not.toContain('Short preview')
   })
 })

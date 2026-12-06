@@ -1,3 +1,4 @@
+import { MessageBodyLoading } from './LoadingStates'
 import { cn } from '@inlark/ui'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import DOMPurify from 'dompurify'
@@ -36,7 +37,17 @@ import {
   Sun,
 } from '@inlark/ui/icons'
 import { Tooltip } from '@base-ui/react/tooltip'
-import { Button, IconButton, Dropdown, MenuItem, Spinner } from '@inlark/ui'
+import {
+  Button,
+  IconButton,
+  Dropdown,
+  MenuItem,
+  Spinner,
+  ContextMenuTarget,
+  useContextMenuTrigger,
+} from '@inlark/ui'
+import { useDocumentContextMenu, copyContextText } from './ContextMenus'
+import { conversationMenu } from './conversation-menu'
 import {
   friendlyError,
   isDraft,
@@ -56,6 +67,7 @@ import { HintIconButton } from './HintIconButton'
 import { actionLimit } from './account-limits'
 import { ShortcutHint, useShortcutText } from './shortcuts'
 import { emailBodyHtml, emailSanitizeOptions } from './email-html'
+import { emailFrameSizingStyles, observeEmailFrameSize } from './email-frame-sizing'
 import {
   darkElementLimit,
   darkenFrame,
@@ -236,7 +248,8 @@ export function EmailBody({
   onOpenEncryption?: () => void
 }) {
   const frame = useRef<HTMLIFrameElement>(null)
-  const observer = useRef<ResizeObserver | null>(null)
+  const showContextMenu = useDocumentContextMenu()
+  const stopSizing = useRef<(() => void) | null>(null)
   const linkedDocument = useRef<Document | null>(null)
   const writtenSource = useRef<string | null>(null)
   const [source, setSource] = useState('')
@@ -378,6 +391,7 @@ export function EmailBody({
         '"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data: blob:; style-src \'unsafe-inline\'; base-uri \'none\'; form-action \'none\'"><meta name="referrer" content="no-referrer"><style>' +
         sharedStyles +
         (ownStyling ? paperStyles : adaptiveStyles(theme)) +
+        emailFrameSizingStyles +
         '</style></head><body>' +
         template.innerHTML +
         '</body></html>'
@@ -439,21 +453,8 @@ export function EmailBody({
     }, 3000)
     return () => window.clearTimeout(timeout)
   }, [source, frameReady, renderIssue])
-  const resizeFrame = () => {
-    try {
-      const element = frame.current
-      const body = element?.contentDocument?.body
-      if (element && body)
-        element.style.height = Math.min(30000, Math.max(80, body.scrollHeight + 8)) + 'px'
-    } catch (cause) {
-      setFrameReady(false)
-      const error =
-        cause instanceof Error ? (cause.stack ?? `${cause.name}: ${cause.message}`) : String(cause)
-      setRenderIssue(describeIssue('Resizing HTML frame', error))
-    }
-  }
   const onFrameLoad = () => {
-    observer.current?.disconnect()
+    stopSizing.current?.()
     if (!source || writtenSource.current !== source) return
     try {
       const doc = frame.current?.contentDocument
@@ -484,11 +485,12 @@ export function EmailBody({
         doc.body.getElementsByTagName('*').length <= darkElementLimit
       reportSwitchable.current?.(switchable.current)
       syncColors(doc)
-      resizeFrame()
-      observer.current = new ResizeObserver(resizeFrame)
-      observer.current.observe(doc.body)
+      if (frame.current) stopSizing.current = observeEmailFrameSize(frame.current, doc, 80)
       if (linkedDocument.current !== doc) {
         linkedDocument.current = doc
+        doc.addEventListener('contextmenu', (event) => {
+          if (frame.current) showContextMenu(event, doc, { frame: frame.current })
+        })
         doc.addEventListener('click', (event) => {
           const link = (event.target as Element).closest('a')
           if (link) {
@@ -516,6 +518,14 @@ export function EmailBody({
         })
         // Keep app shortcuts working after clicking into the message body.
         doc.addEventListener('keydown', (event) => {
+          if ((event.shiftKey && event.key === 'F10') || event.key === 'ContextMenu') {
+            const menuEvent = new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
+            ;(doc.activeElement ?? doc.body).dispatchEvent(menuEvent)
+            if (menuEvent.defaultPrevented) {
+              event.preventDefault()
+              return
+            }
+          }
           const forwarded = new KeyboardEvent('keydown', {
             key: event.key,
             code: event.code,
@@ -540,7 +550,7 @@ export function EmailBody({
   }
   useLayoutEffect(() => {
     if (!source) {
-      observer.current?.disconnect()
+      stopSizing.current?.()
       return
     }
     // A refreshed body can produce identical HTML after preparation reset the frame.
@@ -553,7 +563,7 @@ export function EmailBody({
         )
         return
       }
-      observer.current?.disconnect()
+      stopSizing.current?.()
       setFrameReady(false)
       setRenderIssue(null)
       writtenSource.current = null
@@ -574,9 +584,7 @@ export function EmailBody({
       setRenderIssue(describeIssue('Writing HTML frame', error, source))
     }
   }, [source, frameReady])
-  useLayoutEffect(() => {
-    if (frameReady) resizeFrame()
-  }, [frameReady, source])
+  useLayoutEffect(() => () => stopSizing.current?.(), [])
   // Switching colours changes the email in place, so its height and scroll position stay put.
   useLayoutEffect(() => {
     const doc = frame.current?.contentDocument
@@ -584,7 +592,6 @@ export function EmailBody({
   }, [darkColors])
   useEffect(
     () => () => {
-      observer.current?.disconnect()
       // Stops image work queued for dark colours once the email is no longer shown.
       restoreColors.current?.()
       restoreColors.current = null
@@ -647,25 +654,8 @@ export function EmailBody({
           style={{ display: frameReady ? 'block' : 'none' }}
         />
       )}
-      {loading && (
-        <div
-          className={cn(
-            'body-skeleton [&_span]:block [&_span]:h-2.5 [&_span]:rounded-sm',
-            '[&_span]:bg-[linear-gradient(_90deg,_var(--skeleton)_0%,_color-mix(in_srgb,_var(--skeleton)_45%,_transparent)_50%,_var(--skeleton)_100%_)]',
-            '[&_span]:[background-size:200%_100%] [&_span]:animate-[shimmer_1.4s_ease-in-out_infinite]',
-            '[&_span:nth-child(1)]:w-[32%] [&_span:nth-child(2)]:w-[92%] [&_span:nth-child(3)]:w-[84%]',
-            '[&_span:nth-child(4)]:w-[58%] grid gap-3 pt-1.5 pb-2.5 px-0',
-          )}
-          aria-label="Loading message"
-          role="status"
-        >
-          <span />
-          <span />
-          <span />
-          <span />
-        </div>
-      )}
-      {!frameReady && !loading && (
+      {(loading || (!frameReady && !renderIssue)) && <MessageBodyLoading />}
+      {!frameReady && !loading && renderIssue && (
         <>
           <div className="email-fallback font-sans text-[15px] leading-[1.7] [overflow-wrap:anywhere] pt-[2px] pb-1 px-0 text-foreground whitespace-pre-wrap">
             {(message.text?.trim() ? message.text : message.preview?.trim()) ||
@@ -900,6 +890,47 @@ export function Reader({
   }, [offersSwitch, showingDark])
   useEffect(() => () => publishColorSwitch(null), [])
   const newest = last || drafts.at(-1)
+  const contextMenu = useContextMenuTrigger(
+    newest
+      ? [
+          ...(last
+            ? [
+                {
+                  label: 'Reply',
+                  icon: <Reply size={14} />,
+                  disabled: busy || loading,
+                  onSelect: () => onReply(last, 'reply'),
+                },
+                {
+                  label: 'Reply all',
+                  icon: <ReplyAll size={14} />,
+                  disabled: busy || loading,
+                  onSelect: () => onReply(last, 'replyAll'),
+                },
+                {
+                  label: 'Forward',
+                  icon: <Forward size={14} />,
+                  disabled: busy || loading,
+                  onSelect: () => onReply(last, 'forward'),
+                },
+                { separator: true as const },
+              ]
+            : []),
+          ...conversationMenu({
+            account,
+            view,
+            unread: messages.some((item) => !item.keywords.$seen),
+            starred,
+            busy: busy || loading,
+            subject: newest.subject,
+            sender: newest.from[0]?.email,
+            onAction,
+            onMove,
+          }),
+        ]
+      : [],
+    'Conversation actions',
+  )
   if (!newest) return null
   // Long threads show their first message and the latest few; the middle folds into one row.
   const folded =
@@ -911,7 +942,7 @@ export function Reader({
     ...new Set(history.flatMap((m) => m.from.map((a) => a.name || a.email.split('@')[0]))),
   ]
   return (
-    <div className="reader-page flex-1 flex flex-col min-h-0 relative">
+    <div {...contextMenu} className="reader-page flex-1 flex flex-col min-h-0 relative">
       <div
         className={cn(
           'reader-toolbar h-14.25 border-b border-solid border-b-border flex items-center py-0 px-5 gap-1.25 shrink-0',
@@ -1286,48 +1317,77 @@ export function Reader({
                           {attachments.map((attachment) => {
                             const Icon = attachmentIcon(attachment.type, attachment.name)
                             return (
-                              <div
-                                className={cn(
-                                  'attachment-card flex items-center border border-solid border-border-strong rounded-lg p-2.75 max-w-full',
-                                  'bg-surface [&>button:not(.button)]:border-0 [&>button:not(.button)]:bg-none',
-                                  '[&>button:not(.button)]:bg-transparent [&>button:not(.button)]:text-left [&>button:not(.button)]:p-0',
-                                  '[&>button:not(.button)]:min-w-0 [&_strong]:block [&_strong]:overflow-hidden [&_strong]:text-ellipsis',
-                                  '[&_strong]:whitespace-nowrap [&_strong]:text-[11px] [&_strong]:font-medium [&_span]:text-muted',
-                                  '[&_span]:text-[11px] py-1.5 pr-1.5 pl-2 gap-1 transition-[border-color] duration-120 ease-[ease]',
-                                  'hover:border-foreground/22',
-                                )}
+                              <ContextMenuTarget
                                 key={attachment.blobId}
+                                label="Attachment actions"
+                                items={[
+                                  {
+                                    label: 'Open attachment',
+                                    icon: <ExternalLink size={14} />,
+                                    onSelect: () =>
+                                      api
+                                        .attachment(account.id, attachment, true)
+                                        .catch((e) => notify(friendlyError(e), 'error')),
+                                  },
+                                  {
+                                    label: 'Save attachment…',
+                                    icon: <Download size={14} />,
+                                    onSelect: () =>
+                                      api
+                                        .attachment(account.id, attachment, false)
+                                        .catch((e) => notify(friendlyError(e), 'error')),
+                                  },
+                                  {
+                                    label: 'Copy filename',
+                                    icon: <Copy size={14} />,
+                                    onSelect: () => copyContextText(attachment.name),
+                                  },
+                                ]}
                               >
-                                <button
-                                  className="attachment-open flex items-center gap-2.5 min-w-0 max-w-65 py-[3px] pr-1 pl-0 border-0 bg-none bg-transparent text-left"
-                                  title={'Open ' + attachment.name}
-                                  onClick={() =>
-                                    void api
-                                      .attachment(account.id, attachment, true)
-                                      .catch((e) => notify(friendlyError(e), 'error'))
-                                  }
+                                <div
+                                  className={cn(
+                                    'attachment-card flex items-center border border-solid border-border-strong rounded-lg p-2.75 max-w-full',
+                                    'bg-surface [&>button:not(.button)]:border-0 [&>button:not(.button)]:bg-none',
+                                    '[&>button:not(.button)]:bg-transparent [&>button:not(.button)]:text-left [&>button:not(.button)]:p-0',
+                                    '[&>button:not(.button)]:min-w-0 [&_strong]:block [&_strong]:overflow-hidden [&_strong]:text-ellipsis',
+                                    '[&_strong]:whitespace-nowrap [&_strong]:text-[11px] [&_strong]:font-medium [&_span]:text-muted',
+                                    '[&_span]:text-[11px] py-1.5 pr-1.5 pl-2 gap-1 transition-[border-color] duration-120 ease-[ease]',
+                                    'hover:border-foreground/22',
+                                  )}
+                                  key={attachment.blobId}
                                 >
-                                  <span className="attachment-icon grid place-items-center w-8.5 h-8.5 shrink-0 p-0 rounded-[7px] text-primary bg-primary-tint">
-                                    <Icon size={18} strokeWidth={1.6} />
-                                  </span>
-                                  <span className="attachment-label [&>span]:block [&>span]:mt-[1px] min-w-0">
-                                    <strong>{attachment.name}</strong>
-                                    <span>
-                                      {extension(attachment.name)} · {formatBytes(attachment.size)}
+                                  <button
+                                    className="attachment-open flex items-center gap-2.5 min-w-0 max-w-65 py-[3px] pr-1 pl-0 border-0 bg-none bg-transparent text-left"
+                                    title={'Open ' + attachment.name}
+                                    onClick={() =>
+                                      void api
+                                        .attachment(account.id, attachment, true)
+                                        .catch((e) => notify(friendlyError(e), 'error'))
+                                    }
+                                  >
+                                    <span className="attachment-icon grid place-items-center w-8.5 h-8.5 shrink-0 p-0 rounded-[7px] text-primary bg-primary-tint">
+                                      <Icon size={18} strokeWidth={1.6} />
                                     </span>
-                                  </span>
-                                </button>
-                                <IconButton
-                                  label={'Save ' + attachment.name}
-                                  onClick={() =>
-                                    void api
-                                      .attachment(account.id, attachment, false)
-                                      .catch((e) => notify(friendlyError(e), 'error'))
-                                  }
-                                >
-                                  <Download size={14} />
-                                </IconButton>
-                              </div>
+                                    <span className="attachment-label [&>span]:block [&>span]:mt-[1px] min-w-0">
+                                      <strong>{attachment.name}</strong>
+                                      <span>
+                                        {extension(attachment.name)} ·{' '}
+                                        {formatBytes(attachment.size)}
+                                      </span>
+                                    </span>
+                                  </button>
+                                  <IconButton
+                                    label={'Save ' + attachment.name}
+                                    onClick={() =>
+                                      void api
+                                        .attachment(account.id, attachment, false)
+                                        .catch((e) => notify(friendlyError(e), 'error'))
+                                    }
+                                  >
+                                    <Download size={14} />
+                                  </IconButton>
+                                </div>
+                              </ContextMenuTarget>
                             )
                           })}
                         </div>

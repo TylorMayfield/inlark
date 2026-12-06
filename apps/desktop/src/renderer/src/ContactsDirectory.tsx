@@ -2,6 +2,8 @@ import { ActiveSubscriptions } from './ActiveSubscriptions'
 import { invoke } from '@tauri-apps/api/core'
 import { Download, Mail, Search, Trash2, UserRound, X } from '@inlark/ui/icons'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { ContextMenuTarget, useContextMenuTrigger } from '@inlark/ui'
+import { copyContextText } from './ContextMenus'
 import { contactsCSV, contactsVCard, importContacts, type ImportContacts } from './contact-files'
 import {
   addressFields,
@@ -310,6 +312,32 @@ function ContactCard({
   compose?: (email: string) => void
 }) {
   const display = contactName(contact)
+  const contextMenu = useContextMenuTrigger(
+    [
+      ...(compose && contact.emails[0]?.value && validRecipient(contact.emails[0].value)
+        ? [
+            {
+              label: 'Write email',
+              icon: <Mail size={14} />,
+              onSelect: () => compose(contact.emails[0].value),
+            },
+          ]
+        : []),
+      { label: 'Edit contact', onSelect: edit },
+      { label: 'Copy name', onSelect: () => copyContextText(display) },
+      ...(contact.emails[0]?.value
+        ? [
+            {
+              label: 'Copy email address',
+              onSelect: () => copyContextText(contact.emails[0].value),
+            },
+          ]
+        : []),
+      { separator: true },
+      { label: 'Delete contact…', icon: <Trash2 size={14} />, danger: true, onSelect: remove },
+    ],
+    'Contact actions',
+  )
   const structured = [
     contact.prefix,
     contact.givenName,
@@ -321,7 +349,7 @@ function ContactCard({
     .join(' ')
   const role = [contact.jobTitle, contact.organization].filter(Boolean).join(' · ')
   return (
-    <article className="p-4 sm:p-6" aria-label="Contact card">
+    <article {...contextMenu} className="p-4 sm:p-6" aria-label="Contact card">
       <header className="flex flex-wrap items-start gap-3 border-b border-border pb-5">
         <div
           aria-hidden
@@ -704,37 +732,77 @@ function ContactsBook({
               )}
               <ul aria-label="Contact list">
                 {filtered.slice(0, limit).map((c) => (
-                  <li key={c.id}>
-                    <button
-                      className={
-                        'flex w-full min-w-0 items-center gap-2.5 rounded-md px-2 py-2 text-left hover:bg-hover focus-visible:outline-2 disabled:opacity-50 ' +
-                        (c.id === selected ? 'bg-selected text-strong' : 'text-foreground')
-                      }
-                      type="button"
-                      aria-pressed={c.id === selected}
-                      disabled={busy || !!draft}
-                      onClick={() => {
-                        setSelected(c.id)
-                        setIncoming(null)
-                        setPendingDelete(false)
-                        setError('')
-                        setStatus('')
-                      }}
-                    >
-                      <span
-                        aria-hidden
-                        className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-[11px] font-semibold text-primary"
+                  <ContextMenuTarget
+                    key={c.id}
+                    label="Contact actions"
+                    items={[
+                      {
+                        label: 'Open contact',
+                        icon: <UserRound size={14} />,
+                        disabled: busy || !!draft,
+                        onSelect: () => {
+                          setSelected(c.id)
+                          setIncoming(null)
+                          setPendingDelete(false)
+                          setError('')
+                          setStatus('')
+                        },
+                      },
+                      {
+                        label: 'Edit contact',
+                        disabled: busy || !!draft,
+                        onSelect: () => {
+                          setSelected(c.id)
+                          setIncoming(null)
+                          setPendingDelete(false)
+                          setDraft(c)
+                        },
+                      },
+                      { label: 'Copy name', onSelect: () => copyContextText(contactName(c)) },
+                      ...(c.emails[0]?.value
+                        ? [
+                            {
+                              label: 'Copy email address',
+                              onSelect: () => copyContextText(c.emails[0].value),
+                            },
+                          ]
+                        : []),
+                    ]}
+                  >
+                    <li>
+                      <button
+                        className={
+                          'flex w-full min-w-0 items-center gap-2.5 rounded-md px-2 py-2 text-left hover:bg-hover focus-visible:outline-2 disabled:opacity-50 ' +
+                          (c.id === selected ? 'bg-selected text-strong' : 'text-foreground')
+                        }
+                        type="button"
+                        aria-pressed={c.id === selected}
+                        disabled={busy || !!draft}
+                        onClick={() => {
+                          setSelected(c.id)
+                          setIncoming(null)
+                          setPendingDelete(false)
+                          setError('')
+                          setStatus('')
+                        }}
                       >
-                        {initials(contactName(c))}
-                      </span>
-                      <span className="min-w-0">
-                        <span className="block truncate text-sm font-medium">{contactName(c)}</span>
-                        <span className="block truncate text-[11px] text-muted">
-                          {c.organization || c.emails[0]?.value || c.phones[0]?.value}
+                        <span
+                          aria-hidden
+                          className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-[11px] font-semibold text-primary"
+                        >
+                          {initials(contactName(c))}
                         </span>
-                      </span>
-                    </button>
-                  </li>
+                        <span className="min-w-0">
+                          <span className="block truncate text-sm font-medium">
+                            {contactName(c)}
+                          </span>
+                          <span className="block truncate text-[11px] text-muted">
+                            {c.organization || c.emails[0]?.value || c.phones[0]?.value}
+                          </span>
+                        </span>
+                      </button>
+                    </li>
+                  </ContextMenuTarget>
                 ))}
               </ul>
               {filtered.length > limit && (

@@ -9,6 +9,7 @@ import {
   signatureContent,
 } from '../apps/desktop/src/renderer/src/composer-document'
 import { SignatureNode } from '../apps/desktop/src/renderer/src/signature'
+import { QuotedMessage } from '../apps/desktop/src/renderer/src/quoted-message'
 
 vi.mock('../apps/desktop/src/renderer/src/api', () => ({ api: {} }))
 
@@ -39,7 +40,7 @@ const draft: Draft = {
 function replace(content: JSONContent, signature: Signature): JSONContent {
   const editor = new Editor({
     element: null,
-    extensions: [StarterKit, SignatureNode, SignatureParagraph],
+    extensions: [StarterKit, SignatureNode, SignatureParagraph, QuotedMessage],
     content,
   })
   try {
@@ -84,6 +85,21 @@ describe('composer signature switching', () => {
     expect(result.content).toHaveLength(1)
     expect(result.content?.[0].content).toEqual(paragraph('Body').content)
   })
+
+  it('places a newly added signature above graphical quoted mail without altering its content', () => {
+    const quote: JSONContent = {
+      type: 'quotedMessage',
+      attrs: {
+        mode: 'reply',
+        header: 'Maya wrote:',
+        text: 'Original',
+        html: '<table><tr><td>Original</td></tr></table>',
+      },
+    }
+    const result = replace(document(paragraph('My reply'), quote), rich)
+    expect(result.content?.[1]).toEqual(signatureContent(rich))
+    expect(result.content?.[2]).toEqual(quote)
+  })
 })
 
 describe('empty composer drafts', () => {
@@ -97,6 +113,15 @@ describe('empty composer drafts', () => {
   })
 
   it('saves written body text, quoted mail, and edits to an automatic plain signature', () => {
+    expect(
+      hasDraftContent(
+        draft,
+        document({
+          type: 'quotedMessage',
+          attrs: { text: 'Original message', html: '<p>Original message</p>' },
+        }),
+      ),
+    ).toBe(true)
     expect(
       hasDraftContent(draft, document(paragraph('Hello'), signatureContent(plain)!), plain),
     ).toBe(true)

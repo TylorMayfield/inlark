@@ -1,4 +1,4 @@
-import { isTauri } from '@tauri-apps/api/core'
+import { invoke, isTauri } from '@tauri-apps/api/core'
 import { cn } from '@inlark/ui'
 import React from 'react'
 import { createRoot } from 'react-dom/client'
@@ -15,7 +15,15 @@ import { queryClient, restoreCache } from './cache'
 import { App } from './App'
 import { isTauriPreview } from './api'
 import { CodexControls } from './CodexControls'
+import { createLocalToolServices } from './local-tools/services'
+import { LocalToolsProvider } from './local-tools/runtime'
+import { createStorageServices } from './storage/services'
+import { StorageProvider } from './storage/runtime'
+import { createDockerServices } from './docker/services'
+import { DockerProvider } from './docker/runtime'
 import { ShortcutsProvider } from './ShortcutsProvider'
+import { AppContextMenus } from './ContextMenus'
+import { WorkspaceLoading } from './LoadingStates'
 import '@inlark/ui/styles.css'
 import './styles.css'
 
@@ -100,17 +108,26 @@ class ErrorBoundary extends React.Component<
 const JmapWorkspace = React.lazy(() =>
   import('./JmapWorkspace').then(({ JmapWorkspace }) => ({ default: JmapWorkspace })),
 )
+const localToolServices = createLocalToolServices(invoke, isTauri())
+const storageServices = createStorageServices(invoke, isTauri())
+const dockerServices = createDockerServices(invoke, isTauri())
 
 function DesktopRoot() {
   const native = isTauriPreview && isTauri()
-  const [live, setLive] = React.useState(native)
+  const [live, setLive] = React.useState(
+    native || (isTauriPreview && new URLSearchParams(location.search).has('onboarding')),
+  )
   if (live)
     return (
       <ErrorBoundary liveRust>
-        <React.Suspense fallback={<p className="p-5 text-sm text-muted">Opening Rust mail…</p>}>
-          <CodexControls>
-            <JmapWorkspace back={() => setLive(false)} />
-          </CodexControls>
+        <React.Suspense fallback={<WorkspaceLoading />}>
+          <DockerProvider services={dockerServices}>
+            <LocalToolsProvider services={localToolServices}>
+              <CodexControls>
+                <JmapWorkspace back={() => setLive(false)} />
+              </CodexControls>
+            </LocalToolsProvider>
+          </DockerProvider>
         </React.Suspense>
       </ErrorBoundary>
     )
@@ -128,14 +145,12 @@ function DesktopRoot() {
           className="flex flex-none items-center justify-center gap-3 border-b border-border-strong bg-sidebar px-3 py-1.5 text-center text-xs text-foreground"
         >
           Tauri preview · Sample mail only.
-          {native && (
-            <button
-              className="rounded px-2 py-1 underline hover:bg-hover"
-              onClick={() => setLive(true)}
-            >
-              Open Rust mail
-            </button>
-          )}
+          <button
+            className="rounded px-2 py-1 underline hover:bg-hover"
+            onClick={() => setLive(true)}
+          >
+            {native ? 'Connect an account' : 'Preview onboarding'}
+          </button>
         </aside>
       )}
       <div className={isTauriPreview ? 'min-h-0 flex-1' : 'contents'}>
@@ -159,7 +174,11 @@ if (isTauriPreview) root.classList.add('flex', 'flex-col')
 function render() {
   createRoot(root).render(
     <React.StrictMode>
-      <DesktopRoot />
+      <AppContextMenus>
+        <StorageProvider services={storageServices}>
+          <DesktopRoot />
+        </StorageProvider>
+      </AppContextMenus>
     </React.StrictMode>,
   )
 }

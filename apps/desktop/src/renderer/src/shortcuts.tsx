@@ -43,7 +43,7 @@ export const shortcutDefinitions = [
     description: 'Also clears the selection or search.',
     defaults: [['Escape']],
   },
-  { id: 'search', section: 'Navigate', label: 'Search mail', defaults: [['/']] },
+  { id: 'search', section: 'Navigate', label: 'Search mail', defaults: [['Mod+F'], ['/']] },
   { id: 'filter', section: 'Navigate', label: 'Filter conversations', defaults: [['Shift+F']] },
   {
     id: 'toggleUnread',

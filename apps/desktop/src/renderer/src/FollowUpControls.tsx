@@ -1,4 +1,5 @@
 import { Calendar, ChevronRight, X } from '@inlark/ui/icons'
+import { Select } from '@inlark/ui'
 import { useState, type FormEvent } from 'react'
 import type { FollowUp, FollowUpMode } from './jmap-native'
 import { followUpDays } from './follow-up'
@@ -39,17 +40,16 @@ export function FollowUpEditor({
       <div className="flex flex-wrap gap-2">
         <label className="grid flex-1 gap-1 text-xs font-medium">
           Reminder type
-          <select
-            className={control}
+          <Select
+            aria-label="Reminder type"
             value={mode}
-            onChange={(e) =>
-              setMode(e.target.value === 'waiting_reply' ? 'waiting_reply' : 'follow_up')
-            }
+            onValueChange={setMode}
             disabled={busy}
-          >
-            <option value="follow_up">Follow up</option>
-            {sentFolder && <option value="waiting_reply">If no reply</option>}
-          </select>
+            options={[
+              { value: 'follow_up', label: 'Follow up' },
+              ...(sentFolder ? [{ value: 'waiting_reply' as const, label: 'If no reply' }] : []),
+            ]}
+          />
         </label>
         <label className="grid w-24 gap-1 text-xs font-medium">
           In days

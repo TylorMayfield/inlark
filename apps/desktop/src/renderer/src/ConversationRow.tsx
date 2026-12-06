@@ -11,9 +11,17 @@ import {
   Star,
   Trash2,
 } from '@inlark/ui/icons'
-import { Checkbox, IconButton } from '@inlark/ui'
+import { Checkbox, IconButton, useContextMenuTrigger } from '@inlark/ui'
 import { Tooltip } from '@base-ui/react/tooltip'
-import { isDraft, type Account, type AuthValue, type Conversation } from '@inlark/core'
+import {
+  isDraft,
+  type Account,
+  type AuthValue,
+  type Conversation,
+  type MailAction,
+  type View,
+} from '@inlark/core'
+import { conversationMenu } from './conversation-menu'
 import { authKey, authLabel, linkHost, SwapLabel, useAuthCopied } from './auth-action'
 import { shortDate } from './mail-date'
 import { SenderAvatar } from './SenderAvatar'
@@ -125,6 +133,11 @@ export function ConversationRow({
   onTrash,
   onToggleRead,
   onAuth,
+  view = 'inbox',
+  onContextAction,
+  onContextMove,
+  contextUnread,
+  contextStarred,
 }: {
   conversation: Conversation
   account?: Account
@@ -141,10 +154,32 @@ export function ConversationRow({
   onToggleRead: () => void
   /** Copies the code or opens the link found in the shown message. */
   onAuth?: () => void
+  view?: View
+  onContextAction?: (action: MailAction) => void
+  onContextMove?: () => void
+  contextUnread?: boolean
+  contextStarred?: boolean
 }) {
   const keys = useShortcutText()
   const moveLimit = actionLimit(a, 'move')
   const subject = c.subject || '(No subject)'
+  const contextMenu = useContextMenuTrigger(
+    onContextAction
+      ? conversationMenu({
+          account: a,
+          view,
+          unread: contextUnread ?? c.unread,
+          starred: contextStarred ?? c.starred,
+          busy,
+          subject,
+          sender: c.from[0]?.email,
+          onAction: onContextAction,
+          onMove: onContextMove,
+          onOpen,
+        })
+      : [],
+    selected ? 'Selected conversation actions' : 'Conversation actions',
+  )
   // An unsent reply is flagged rather than counted, so it never reads as sent.
   const drafts = c.messages.filter(isDraft).length
   const count = c.count - drafts
@@ -152,6 +187,8 @@ export function ConversationRow({
     onAuth && { candidate: c.auth.candidate, messageId: c.auth.messageId }
   return (
     <div
+      {...contextMenu}
+      data-mail-motion={c.key}
       className={cn(
         'mail-row flex items-center h-[var(--row-height)] py-0 pr-5 pl-7 gap-4 cursor-pointer border-b border-solid',
         'border-b-border text-[13px] relative hover:bg-hover',
@@ -172,6 +209,7 @@ export function ConversationRow({
         focused && 'focused shadow-[inset_2px_0_var(--accent)]',
       )}
       role="row"
+      tabIndex={-1}
       id={'mail-' + encodeURIComponent(c.key)}
       aria-selected={selected}
       onClick={onOpen}

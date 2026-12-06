@@ -1,0 +1,55 @@
+.native-mail-actions {
+  opacity: 0;
+  pointer-events: none;
+  visibility: hidden;
+}
+
+.native-mail-row:is(:hover, :focus-within) .native-mail-actions {
+  opacity: 1;
+  pointer-events: auto;
+  visibility: visible;
+}
+
+.native-mail-row:has(.native-mail-actions):is(:hover, :focus-within) .native-mail-open {
+  padding-right: var(--native-mail-actions-space, 150px);
+}
+
+.native-mail-row:has([data-mail-action='unsubscribe']) {
+  --native-mail-actions-space: 272px;
+}
+
+@container (max-width: 620px) {
+  .native-mail-row:has([data-mail-action='unsubscribe']) {
+    --native-mail-actions-space: 180px;
+  }
+
+  .native-mail-unsubscribe {
+    width: 28px;
+    padding-inline: 0;
+  }
+
+  .native-mail-unsubscribe-label {
+    display: none;
+  }
+}
+
+.native-mail-row:has(.native-mail-actions):is(:hover, :focus-within) .native-mail-meta {
+  display: none;
+}
+
+/* Keep every action reachable when the device has no hover affordance. */
+@media (hover: none) {
+  .native-mail-actions {
+    opacity: 1;
+    pointer-events: auto;
+    visibility: visible;
+  }
+
+  .native-mail-row:has(.native-mail-actions) .native-mail-open {
+    padding-right: var(--native-mail-actions-space, 150px);
+  }
+
+  .native-mail-row:has(.native-mail-actions) .native-mail-meta {
+    display: none;
+  }
+}

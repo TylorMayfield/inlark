@@ -3,8 +3,9 @@ import { Dialog } from '@base-ui/react/dialog'
 import { Tooltip } from '@base-ui/react/tooltip'
 import { Menu } from '@base-ui/react/menu'
 import { cn } from './lib/utils'
+import { menuItemClassName, menuPopupClassName } from './lib/menu-styles'
 export { cn } from './lib/utils'
-import { X, LoaderCircle } from './icons'
+import { Check, X, LoaderCircle } from './icons'
 const buttonVariants = {
   default: '',
   primary:
@@ -25,6 +26,7 @@ export function Button({
   size = 'default',
   ...props
 }: React.ButtonHTMLAttributes<HTMLButtonElement> & {
+  ref?: React.Ref<HTMLButtonElement>
   variant?: 'default' | 'primary' | 'ghost' | 'danger'
   size?: 'default' | 'icon' | 'small'
 }) {
@@ -47,12 +49,19 @@ export function Button({
 export function IconButton({
   label,
   shortcut,
+  tooltipDelay,
   children,
   ...props
-}: React.ButtonHTMLAttributes<HTMLButtonElement> & { label: string; shortcut?: string }) {
+}: React.ButtonHTMLAttributes<HTMLButtonElement> & {
+  ref?: React.Ref<HTMLButtonElement>
+  label: string
+  shortcut?: string
+  tooltipDelay?: number
+}) {
   return (
     <Tooltip.Root>
       <Tooltip.Trigger
+        delay={tooltipDelay}
         render={<Button size="icon" variant="ghost" aria-label={label} {...props} />}
       >
         {children}
@@ -76,6 +85,8 @@ export function Modal({
   children,
   className,
   popupRef,
+  initialFocus,
+  finalFocus,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -84,6 +95,8 @@ export function Modal({
   children: React.ReactNode
   className?: string
   popupRef?: React.Ref<HTMLDivElement>
+  initialFocus?: React.RefObject<HTMLElement | null>
+  finalFocus?: React.ComponentProps<typeof Dialog.Popup>['finalFocus']
 }) {
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
@@ -92,6 +105,8 @@ export function Modal({
         <Dialog.Backdrop className="modal-backdrop fixed inset-x-0 bottom-0 top-[var(--titlebar-height,0px)] bg-[#0505079c] backdrop-blur-[5px] transition-[opacity] duration-160 ease-[ease] z-100 data-starting-style:opacity-0 data-ending-style:opacity-0" />
         <Dialog.Popup
           ref={popupRef}
+          initialFocus={initialFocus}
+          finalFocus={finalFocus}
           className={cn(
             'modal fixed top-[calc(50%_+_var(--titlebar-height,0px)_/_2)] left-[50%] transform-[translate(-50%,_-50%)]',
             'w-[min(560px,_calc(100vw_-_40px))] max-h-[calc(100vh_-_70px_-_var(--titlebar-height,0px))] overflow-y-auto',
@@ -144,10 +159,8 @@ export function Dropdown({
         <Menu.Positioner className="dropdown-positioner z-120" sideOffset={6} align="end">
           <Menu.Popup
             className={cn(
-              'dropdown min-w-45 bg-raised border border-solid border-border-strong rounded-lg shadow-popup p-1.25 z-120',
-              'origin-[var(--transform-origin)] transition-[opacity,transform] duration-100 ease-[ease]',
-              'data-starting-style:opacity-0 data-starting-style:transform-[scale(0.98)] data-ending-style:opacity-0',
-              'data-ending-style:transform-[scale(0.98)]',
+              menuPopupClassName,
+              'min-w-45 max-w-[calc(100vw-16px)] max-h-[var(--available-height)] overflow-y-auto z-120',
               className,
             )}
           >
@@ -171,17 +184,30 @@ export function MenuItem({
 }) {
   return (
     <Menu.Item
-      className={cn(
-        'menu-item flex items-center gap-2.25 text-[12px] py-1.75 px-2.5 rounded-xs outline-none cursor-pointer',
-        'data-highlighted:bg-hover data-highlighted:text-strong data-disabled:opacity-40',
-        '[&_kbd]:ml-auto',
-        danger && 'danger text-danger data-highlighted:text-danger',
-      )}
+      className={cn(menuItemClassName, danger && 'danger text-danger data-highlighted:text-danger')}
       onClick={onClick}
       disabled={disabled}
     >
       {children}
     </Menu.Item>
+  )
+}
+export const MenuRadioGroup = Menu.RadioGroup
+export function MenuRadioItem({
+  children,
+  ...props
+}: {
+  children: React.ReactNode
+  value: string
+  disabled?: boolean
+}) {
+  return (
+    <Menu.RadioItem closeOnClick className={menuItemClassName} {...props}>
+      {children}
+      <Menu.RadioItemIndicator className="ml-auto flex shrink-0 text-primary">
+        <Check size={14} />
+      </Menu.RadioItemIndicator>
+    </Menu.RadioItem>
   )
 }
 export const TooltipProvider = Tooltip.Provider
@@ -275,3 +301,10 @@ export { Select, type SelectOption } from './components/select'
 export { Checkbox } from './components/checkbox'
 export { Switch } from './components/switch'
 export { DatePicker } from './components/date-picker'
+export {
+  ContextMenuProvider,
+  ContextMenuTarget,
+  useContextMenu,
+  useContextMenuTrigger,
+  type ContextMenuEntry,
+} from './components/context-menu'

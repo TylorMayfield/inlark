@@ -1,7 +1,8 @@
-import { invoke } from '@tauri-apps/api/core'
+import { invoke, isTauri } from '@tauri-apps/api/core'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { decodeCalendar, type CalendarEvent } from './calendar'
 import type { ParsedFeed } from './calendar-feed-parser'
+import { googleCalendarSettingsUrl } from './calendar-connection'
 
 type Feed = { id: string; name: string; provider: string }
 type Snapshot = ParsedFeed & { time: number }
@@ -47,12 +48,13 @@ function parseInWorker(data: string): Promise<ParsedFeed> {
 }
 
 export function useCalendarSubscriptions() {
+  const available = isTauri()
   const [feeds, setFeeds] = useState<Feed[]>([])
   const [cache, setCache] = useState<Cache>(readCache)
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState('')
-  const [ready, setReady] = useState(false)
+  const [ready, setReady] = useState(!available)
   const busyRef = useRef(false)
   const live = useRef(false)
   const cacheRef = useRef(cache)
@@ -155,6 +157,7 @@ export function useCalendarSubscriptions() {
   }
 
   useEffect(() => {
+    if (!available) return
     // Defer the initial read until after StrictMode's development setup/cleanup cycle.
     live.current = true
     const start = window.setTimeout(() => void load(), 0)
@@ -166,7 +169,7 @@ export function useCalendarSubscriptions() {
     }
     // The interval uses only mutable cache and native state, not a rendered snapshot.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [available])
   const events: SubscribedEvent[] = feeds.flatMap((feed) =>
     (cache[feed.id]?.events ?? []).map((event) => ({
       ...event,
@@ -174,24 +177,74 @@ export function useCalendarSubscriptions() {
       source: feed.name,
     })),
   )
-  return { feeds, cache, errors, busy, problem, ready, events, add, remove, refresh, load }
+  return {
+    available,
+    feeds,
+    cache,
+    errors,
+    busy,
+    problem,
+    ready,
+    events,
+    add,
+    remove,
+    refresh,
+    load,
+  }
 }
 
 export function CalendarSubscriptions({
   sync,
+  googleAccount,
+  startGoogle = false,
 }: {
   sync: ReturnType<typeof useCalendarSubscriptions>
+  googleAccount?: string
+  startGoogle?: boolean
 }) {
-  const [name, setName] = useState('')
+  const [name, setName] = useState(startGoogle ? 'Google Calendar' : '')
   const [link, setLink] = useState('')
   const [confirm, setConfirm] = useState('')
-  const [form, setForm] = useState(false)
+  const [form, setForm] = useState<'google' | 'other' | null>(startGoogle ? 'google' : null)
+  const [error, setError] = useState('')
+  const nameInput = useRef<HTMLInputElement>(null)
+  const googleButton = useRef<HTMLButtonElement>(null)
+  const otherButton = useRef<HTMLButtonElement>(null)
+  const refreshButton = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (form) nameInput.current?.focus()
+  }, [form])
+  function begin(kind: 'google' | 'other') {
+    setName(kind === 'google' ? 'Google Calendar' : '')
+    setLink('')
+    setError('')
+    setForm(kind)
+  }
+  function closeForm() {
+    setForm(null)
+    setLink('')
+    setName('')
+    setError('')
+    requestAnimationFrame(() => {
+      const opener = form === 'google' ? googleButton.current : otherButton.current
+      ;(opener && !opener.disabled ? opener : refreshButton.current)?.focus()
+    })
+  }
   async function submit(event: FormEvent) {
     event.preventDefault()
+    if (!sync.available || sync.busy) return
+    if (form === 'google') {
+      try {
+        const url = new URL(link.trim())
+        if (url.protocol !== 'https:' || url.hostname !== 'calendar.google.com') throw new Error()
+      } catch {
+        setError('Paste the secret iCal address from Google Calendar.')
+        return
+      }
+    }
+    setError('')
     if (await sync.add(name, link)) {
-      setLink('')
-      setName('')
-      setForm(false)
+      closeForm()
     }
   }
   return (
@@ -199,20 +252,43 @@ export function CalendarSubscriptions({
       <header className="cal-form-top">
         <h3>Subscribed calendars</h3>
         <button
+          ref={refreshButton}
           className="cal-button"
-          disabled={sync.busy}
+          disabled={!sync.available || sync.busy}
           onClick={() => void (sync.ready ? sync.refresh() : sync.load())}
         >
           {sync.busy ? 'Syncing…' : sync.ready ? 'Refresh now' : 'Retry'}
         </button>
       </header>
-      <p className="cal-sub-help">Read-only. Refreshes every 15 minutes while Calendar is open.</p>
+      <p className="cal-sub-help">Read-only. Refreshes every 15 minutes while inlark is open.</p>
+      {!sync.available && (
+        <p className="cal-sub-help">Open the desktop app to connect calendar subscriptions.</p>
+      )}
       {sync.problem && (
         <p className="cal-error" role="alert">
           {sync.problem}
         </p>
       )}
-      {!sync.feeds.length && sync.ready && <p className="cal-sub-help">No calendars subscribed.</p>}
+      {!form && (
+        <div className="cal-google-connect">
+          <strong>Bring your Google Calendar along</strong>
+          <p className="cal-sub-help">
+            Your Gmail app password connects mail only. Subscribe separately to see your calendar
+            events here.
+          </p>
+          {googleAccount && <p className="cal-sub-help cal-account">Gmail: {googleAccount}</p>}
+          <button
+            ref={googleButton}
+            className="cal-button cal-add"
+            disabled={!sync.ready || sync.busy || sync.feeds.length >= 8}
+            onClick={() => begin('google')}
+          >
+            {sync.feeds.some((feed) => feed.provider === 'Google Calendar')
+              ? 'Add another Google calendar'
+              : 'Connect Google Calendar'}
+          </button>
+        </div>
+      )}
       <ul className="cal-feed-list">
         {sync.feeds.map((feed) => {
           const snapshot = sync.cache[feed.id]
@@ -265,50 +341,103 @@ export function CalendarSubscriptions({
           onSubmit={(event) => void submit(event)}
           autoComplete="off"
         >
+          {form === 'google' && (
+            <div className="cal-google-setup">
+              <h3>Connect Google Calendar</h3>
+              <p className="cal-sub-help">
+                View your Google events here. Changes made in Google refresh automatically.
+              </p>
+              <a
+                className="cal-button cal-settings-link"
+                href={googleCalendarSettingsUrl(googleAccount)}
+                target="_blank"
+                rel="noreferrer"
+                onClick={(event) => {
+                  if (!sync.available) return
+                  event.preventDefault()
+                  void invoke('open_mail_link', {
+                    url: googleCalendarSettingsUrl(googleAccount),
+                  }).catch(() =>
+                    setError(
+                      'Could not open your browser. Open Google Calendar settings manually.',
+                    ),
+                  )
+                }}
+              >
+                Open Google Calendar settings ↗
+              </a>
+              {googleAccount && <p className="cal-sub-help cal-account">Use {googleAccount}.</p>}
+              <ol className="cal-setup-steps">
+                <li>Under “Settings for my calendars”, choose your calendar.</li>
+                <li>Open “Integrate calendar”.</li>
+                <li>Copy “Secret address in iCal format” and paste it below.</li>
+              </ol>
+              <p className="cal-sub-help">
+                Keep the link private; anyone with it can read your events. If it’s missing on a
+                work or school account, ask your administrator. No need to make your calendar
+                public.
+              </p>
+            </div>
+          )}
           <label>
             Calendar name
-            <input value={name} maxLength={60} required onChange={(e) => setName(e.target.value)} />
+            <input
+              ref={nameInput}
+              value={name}
+              maxLength={60}
+              required
+              disabled={sync.busy}
+              onChange={(e) => setName(e.target.value)}
+            />
           </label>
           <label>
-            iCalendar link
+            {form === 'google' ? 'Secret iCal address' : 'iCalendar link'}
             <input
               type="password"
               value={link}
               maxLength={2048}
               required
+              disabled={sync.busy}
               autoComplete="new-password"
-              onChange={(e) => setLink(e.target.value)}
+              spellCheck={false}
+              onChange={(e) => {
+                setLink(e.target.value)
+                setError('')
+              }}
             />
           </label>
-          <p className="cal-sub-help">
-            Paste a Google iCal address, iCloud shared link, or Outlook published ICS link. Anyone
-            with a private or published link may be able to read its events.
-          </p>
+          {form === 'other' && (
+            <p className="cal-sub-help">
+              Paste a Google iCal address, iCloud shared link, or Outlook published ICS link. Anyone
+              with a private or published link may be able to read its events.
+            </p>
+          )}
+          {error && (
+            <p className="cal-error" role="alert">
+              {error}
+            </p>
+          )}
           <div className="cal-form-actions">
-            <button
-              className="cal-button"
-              type="button"
-              disabled={sync.busy}
-              onClick={() => {
-                setForm(false)
-                setLink('')
-                setName('')
-              }}
-            >
+            <button className="cal-button" type="button" disabled={sync.busy} onClick={closeForm}>
               Cancel
             </button>
-            <button className="cal-button cal-add" type="submit" disabled={sync.busy}>
-              Subscribe
+            <button
+              className="cal-button cal-add"
+              type="submit"
+              disabled={!sync.available || sync.busy}
+            >
+              {sync.busy ? 'Connecting…' : form === 'google' ? 'Connect calendar' : 'Subscribe'}
             </button>
           </div>
         </form>
       ) : (
         <button
+          ref={otherButton}
           className="cal-button cal-add"
           disabled={!sync.ready || sync.busy || sync.feeds.length >= 8}
-          onClick={() => setForm(true)}
+          onClick={() => begin('other')}
         >
-          + Subscribe
+          + Other calendar
         </button>
       )}
     </section>

@@ -11,6 +11,7 @@ import {
   ArrowUpRight as ArrowUpRightGlyph,
   AtIcon as AtSignGlyph,
   Bold as BoldGlyph,
+  Box as BoxGlyph,
   CheckmarkBadge01Icon as BadgeCheckGlyph,
   Calendar as CalendarGlyph,
   CalendarAdd02Icon as CalendarAddGlyph,
@@ -31,6 +32,8 @@ import {
   FileSpreadsheetIcon as FileSpreadsheetIconGlyph,
   FileText as FileTextGlyph,
   Folder as FolderGlyph,
+  GithubIcon as GithubGlyph,
+  GitBranchIcon as GitBranchGlyph,
   FingerPrintIcon as FingerprintGlyph,
   FolderInputIcon as FolderInputIconGlyph,
   FolderPlus as FolderPlusGlyph,
@@ -38,6 +41,7 @@ import {
   ImageRemove01Icon as ImageRemoveGlyph,
   ImageUpload01Icon as ImageUploadGlyph,
   ImageOff as ImageOffGlyph,
+  Home01Icon as HomeGlyph,
   Inbox as InboxGlyph,
   Info as InfoGlyph,
   Italic as ItalicGlyph,
@@ -65,7 +69,9 @@ import {
   Paperclip as PaperclipGlyph,
   PenLine as PenLineGlyph,
   PencilEdit02Icon as PencilEditGlyph,
+  Play as PlayGlyph,
   Plus as PlusGlyph,
+  RotateCw as RotateCwGlyph,
   RefreshCw as RefreshCwGlyph,
   Reply as ReplyGlyph,
   ReplyAll as ReplyAllGlyph,
@@ -81,6 +87,7 @@ import {
   Shuffle as ShuffleGlyph,
   SignatureIcon as SignatureGlyph,
   SlidersHorizontal as SlidersHorizontalGlyph,
+  Square as SquareGlyph,
   SquarePenIcon as SquarePenGlyph,
   Star as StarGlyph,
   Sun as SunGlyph,
@@ -108,6 +115,7 @@ export const ArrowUp = icon(ArrowUpGlyph)
 export const ArrowUpRight = icon(ArrowUpRightGlyph)
 export const AtSign = icon(AtSignGlyph)
 export const Bold = icon(BoldGlyph)
+export const Box = icon(BoxGlyph)
 export const BadgeCheck = icon(BadgeCheckGlyph)
 export const Calendar = icon(CalendarGlyph)
 export const CalendarAdd = icon(CalendarAddGlyph)
@@ -128,6 +136,8 @@ export const FileImport = icon(FileImportGlyph)
 export const FileSpreadsheet = icon(FileSpreadsheetIconGlyph)
 export const FileText = icon(FileTextGlyph)
 export const Folder = icon(FolderGlyph)
+export const Github = icon(GithubGlyph)
+export const GitBranch = icon(GitBranchGlyph)
 export const Fingerprint = icon(FingerprintGlyph)
 export const FolderInput = icon(FolderInputIconGlyph)
 export const FolderPlus = icon(FolderPlusGlyph)
@@ -136,6 +146,7 @@ export const ImageRemove = icon(ImageRemoveGlyph)
 export const ImageUpload = icon(ImageUploadGlyph)
 export const ImageOff = icon(ImageOffGlyph)
 export const Inbox = icon(InboxGlyph)
+export const Home = icon(HomeGlyph)
 export const Info = icon(InfoGlyph)
 export const Italic = icon(ItalicGlyph)
 export const Keyboard = icon(KeyboardGlyph)
@@ -162,7 +173,9 @@ export const BulletList = icon(BulletListGlyph)
 export const Paperclip = icon(PaperclipGlyph)
 export const PenLine = icon(PenLineGlyph)
 export const PencilEdit = icon(PencilEditGlyph)
+export const Play = icon(PlayGlyph)
 export const Plus = icon(PlusGlyph)
+export const RotateCw = icon(RotateCwGlyph)
 export const RefreshCw = icon(RefreshCwGlyph)
 export const Reply = icon(ReplyGlyph)
 export const ReplyAll = icon(ReplyAllGlyph)
@@ -179,6 +192,7 @@ export const Shuffle = icon(ShuffleGlyph)
 export const Signature = icon(SignatureGlyph)
 export const SlidersHorizontal = icon(SlidersHorizontalGlyph)
 export const Sparkles = icon(SparklesGlyph)
+export const Square = icon(SquareGlyph)
 export const SquarePen = icon(SquarePenGlyph)
 export const Star = icon(StarGlyph)
 export const Sun = icon(SunGlyph)

@@ -1,0 +1,171 @@
+.native-reader {
+  container: mail-reader / inline-size;
+  scroll-padding-top: 72px;
+}
+
+.reader-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 56px;
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.reader-toolbar-main,
+.reader-toolbar-group,
+.reader-toolbar-end {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.reader-toolbar-main {
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.reader-toolbar-group,
+.reader-toolbar-end {
+  flex-shrink: 0;
+}
+
+.reader-toolbar-group + .reader-toolbar-group {
+  margin-left: 8px;
+  padding-left: 12px;
+  border-left: 1px solid var(--border-strong);
+}
+
+.reader-toolbar .reader-icon,
+.reader-toolbar .reader-reply {
+  width: auto;
+  min-width: 32px;
+  min-height: 32px;
+  height: 32px;
+}
+
+.reader-toolbar .reader-icon {
+  width: 32px;
+  padding: 0;
+}
+
+.reader-toolbar .reader-reply {
+  gap: 6px;
+  padding: 0 8px;
+  color: var(--text);
+}
+
+.reader-toolbar .reader-trash:hover:not(:disabled) {
+  color: var(--red);
+}
+
+.reader-toolbar .reader-close {
+  margin-left: 4px;
+}
+
+.reader-content {
+  padding: 24px 28px;
+}
+
+.reader-subject {
+  margin: 0 0 24px;
+  overflow-wrap: anywhere;
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.025em;
+}
+
+.reader-conversation-status {
+  margin-top: -12px;
+  margin-bottom: 12px;
+  min-height: 16px;
+}
+
+.thread-message-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 16px;
+}
+
+.thread-message-sender {
+  min-width: 0;
+  flex: 1 1 180px;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+
+.thread-message-details {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+@container mail-reader (max-width: 420px) {
+  .reader-toolbar {
+    gap: 4px;
+    padding-inline: 12px;
+  }
+
+  .reader-toolbar-group + .reader-toolbar-group {
+    margin-left: 4px;
+    padding-left: 8px;
+  }
+
+  .reader-reply span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .reader-toolbar .reader-reply {
+    width: 32px;
+    padding: 0;
+  }
+
+  .reader-content {
+    padding: 20px;
+  }
+}
+
+@container mail-reader (max-width: 360px) {
+  .reader-toolbar {
+    padding-inline: 8px;
+  }
+
+  .reader-toolbar-main,
+  .reader-toolbar-group,
+  .reader-toolbar-end {
+    gap: 2px;
+  }
+
+  .reader-toolbar-group + .reader-toolbar-group {
+    margin-left: 2px;
+    padding-left: 4px;
+  }
+
+  .reader-toolbar .reader-icon,
+  .reader-toolbar .reader-reply {
+    width: 28px;
+    min-width: 28px;
+    height: 28px;
+    min-height: 28px;
+  }
+
+  .reader-toolbar .reader-close {
+    margin-left: 0;
+  }
+}

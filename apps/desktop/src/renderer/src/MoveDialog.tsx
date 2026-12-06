@@ -131,7 +131,7 @@ export function MoveDialog({
               '[&_button]:bg-transparent [&_button]:border-0 [&_button]:py-2.5 [&_button]:px-3 [&_button]:rounded-md',
               '[&_button]:text-[12px] [&_button]:text-left [&_button]:text-secondary [&_button>span]:flex-1',
               '[&_button>span]:min-w-0 [&_button>span]:overflow-hidden [&_button>span]:text-ellipsis',
-              '[&_button>span]:whitespace-nowrap [&_button_svg]:text-muted [&_button.active]:bg-hover',
+              '[&_button>span]:whitespace-nowrap [&_button_svg]:text-muted [&_button.active]:bg-foreground/10',
               '[&_button.active]:text-strong [&_button.active_svg]:text-strong max-h-[min(340px,_calc(100vh_-_280px))]',
               'overflow-y-auto my-0 -mx-1.5 py-0 px-1.5',
             )}

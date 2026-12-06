@@ -1,6 +1,7 @@
 import { cn } from '@inlark/ui'
 import { ArrowUpRight, FileText, Trash2, X } from '@inlark/ui/icons'
-import { Checkbox, IconButton } from '@inlark/ui'
+import { Checkbox, IconButton, ContextMenuTarget } from '@inlark/ui'
+import { copyContextText } from './ContextMenus'
 import type { Account, Draft, HeldSend, Message } from '@inlark/core'
 import { shortDate } from './mail-date'
 import { useShortcutText } from './shortcuts'
@@ -58,80 +59,101 @@ export function DraftRows({
           item.kind === 'server' ? item.message.subject : item.draft.subject || 'New message'
         const canDelete = deletable(item)
         return (
-          <div
-            className={cn(
-              'draft-row flex gap-4 items-center border-b border-solid border-b-border py-0 pr-6.5 pl-8 text-secondary',
-              'hover:bg-hover [&.selected]:bg-selected',
-              '[&:hover_.draft-selector:not(:has([data-disabled]))_.checkbox]:opacity-100',
-              '[&:hover_.draft-selector:not(:has([data-disabled]))>svg]:opacity-0 [&:hover_.draft-actions_.button]:opacity-100',
-              '[&:hover_.draft-actions:has(.button)>svg]:opacity-0',
-              selected.has(item.key) && 'selected',
-            )}
+          <ContextMenuTarget
             key={item.key}
+            label="Draft actions"
+            items={[
+              { label: 'Open draft', icon: <FileText size={14} />, onSelect: () => onOpen(item) },
+              { label: 'Copy subject', onSelect: () => copyContextText(subject) },
+              { separator: true },
+              {
+                label: 'Delete draft',
+                icon: <Trash2 size={14} />,
+                disabled: !canDelete,
+                danger: true,
+                onSelect: () => onDelete(selected.has(item.key) ? [...selected] : [item.key]),
+              },
+            ]}
           >
-            <span
+            <div
               className={cn(
-                'draft-selector [&_.checkbox]:absolute [&_.checkbox]:opacity-0 [&:focus-within_.checkbox]:opacity-100',
-                '[&:focus-within>svg]:opacity-0 relative grid place-items-center shrink-0 w-4.25 h-4.25',
+                'draft-row flex gap-4 items-center border-b border-solid border-b-border py-0 pr-6.5 pl-8 text-secondary',
+                'hover:bg-hover [&.selected]:bg-selected',
+                '[&:hover_.draft-selector:not(:has([data-disabled]))_.checkbox]:opacity-100',
+                '[&:hover_.draft-selector:not(:has([data-disabled]))>svg]:opacity-0 [&:hover_.draft-actions_.button]:opacity-100',
+                '[&:hover_.draft-actions:has(.button)>svg]:opacity-0',
+                selected.has(item.key) && 'selected',
               )}
+              key={item.key}
             >
-              <FileText size={17} />
-              <Checkbox
-                aria-label={'Select ' + subject}
-                checked={selected.has(item.key)}
-                disabled={!canDelete}
-                onCheckedChange={(_, event) => onSelect(item.key, !!(event as MouseEvent).shiftKey)}
-              />
-            </span>
-            <button
-              className={cn(
-                'draft-open [&>div]:flex-1 [&>div]:min-w-0 [&_strong]:block [&_strong]:font-medium [&_strong]:text-[13px]',
-                '[&_strong]:text-foreground [&_span]:block [&_span]:text-[11px] [&_span]:text-muted [&_span]:mt-1',
-                '[&_small]:text-[11px] [&_small]:text-muted [&_time]:text-[11px] [&_time]:text-muted flex flex-1 gap-4',
-                'items-center min-w-0 py-4.75 px-0 bg-none bg-transparent border-0 text-left',
-              )}
-              onClick={() => onOpen(item)}
-            >
-              <div>
-                <strong>{subject}</strong>
-                <span>
+              <span
+                className={cn(
+                  'draft-selector [&_.checkbox]:absolute [&_.checkbox]:opacity-0 [&:focus-within_.checkbox]:opacity-100',
+                  '[&:focus-within>svg]:opacity-0 relative grid place-items-center shrink-0 w-4.25 h-4.25',
+                )}
+              >
+                <FileText size={17} />
+                <Checkbox
+                  aria-label={'Select ' + subject}
+                  checked={selected.has(item.key)}
+                  disabled={!canDelete}
+                  onCheckedChange={(_, event) =>
+                    onSelect(item.key, !!(event as MouseEvent).shiftKey)
+                  }
+                />
+              </span>
+              <button
+                className={cn(
+                  'draft-open [&>div]:flex-1 [&>div]:min-w-0 [&_strong]:block [&_strong]:font-medium [&_strong]:text-[13px]',
+                  '[&_strong]:text-foreground [&_span]:block [&_span]:text-[11px] [&_span]:text-muted [&_span]:mt-1',
+                  '[&_small]:text-[11px] [&_small]:text-muted [&_time]:text-[11px] [&_time]:text-muted flex flex-1 gap-4',
+                  'items-center min-w-0 py-4.75 px-0 bg-none bg-transparent border-0 text-left',
+                )}
+                onClick={() => onOpen(item)}
+              >
+                <div>
+                  <strong>{subject}</strong>
+                  <span>
+                    {item.kind === 'server'
+                      ? accounts.find((a) => a.id === item.message.accountId)?.email
+                      : item.draft.to.map((a) => a.email).join(', ') || 'No recipients yet'}
+                  </span>
+                </div>
+                <small>
                   {item.kind === 'server'
-                    ? accounts.find((a) => a.id === item.message.accountId)?.email
-                    : item.draft.to.map((a) => a.email).join(', ') || 'No recipients yet'}
-                </span>
-              </div>
-              <small>
-                {item.kind === 'server'
-                  ? 'Server draft'
-                  : item.draft.status === 'uncertain'
-                    ? 'Delivery unconfirmed'
-                    : item.draft.status === 'sending'
-                      ? sendingLabel(held.find((h) => h.draftId === item.draft.id))
-                      : 'Saved draft'}
-              </small>
-              <time>
-                {shortDate(item.kind === 'server' ? item.message.receivedAt : item.draft.updatedAt)}
-              </time>
-            </button>
-            <span
-              className={cn(
-                'draft-actions [&_.button]:absolute [&_.button]:inset-0 [&_.button]:opacity-0',
-                '[&:focus-within_.button]:opacity-100 [&:focus-within>svg]:opacity-0 relative grid place-items-center shrink-0',
-                'w-7 h-7',
-              )}
-            >
-              <ArrowUpRight size={14} aria-hidden="true" />
-              {canDelete && (
-                <IconButton
-                  label="Delete draft"
-                  shortcut={keys('trash')}
-                  onClick={() => onDelete([item.key])}
-                >
-                  <Trash2 size={15} />
-                </IconButton>
-              )}
-            </span>
-          </div>
+                    ? 'Server draft'
+                    : item.draft.status === 'uncertain'
+                      ? 'Delivery unconfirmed'
+                      : item.draft.status === 'sending'
+                        ? sendingLabel(held.find((h) => h.draftId === item.draft.id))
+                        : 'Saved draft'}
+                </small>
+                <time>
+                  {shortDate(
+                    item.kind === 'server' ? item.message.receivedAt : item.draft.updatedAt,
+                  )}
+                </time>
+              </button>
+              <span
+                className={cn(
+                  'draft-actions [&_.button]:absolute [&_.button]:inset-0 [&_.button]:opacity-0',
+                  '[&:focus-within_.button]:opacity-100 [&:focus-within>svg]:opacity-0 relative grid place-items-center shrink-0',
+                  'w-7 h-7',
+                )}
+              >
+                <ArrowUpRight size={14} aria-hidden="true" />
+                {canDelete && (
+                  <IconButton
+                    label="Delete draft"
+                    shortcut={keys('trash')}
+                    onClick={() => onDelete([item.key])}
+                  >
+                    <Trash2 size={15} />
+                  </IconButton>
+                )}
+              </span>
+            </div>
+          </ContextMenuTarget>
         )
       })}
     </div>
