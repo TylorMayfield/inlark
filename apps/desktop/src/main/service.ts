@@ -1,190 +1,76 @@
-import { EncryptionService, type CryptoTransport } from './encryption'
-import { securityKind, maxMessageBytes } from '@inlark/crypto'
-import { randomUUID, X509Certificate, createHash } from 'node:crypto'
-import { mkdir, readFile, writeFile, copyFile, rm, stat, chmod, open } from 'node:fs/promises'
-import { join, basename, extname } from 'node:path'
-import { app, clipboard, dialog, shell, Notification } from 'electron'
-import { detectAuth, selectAuthCandidate, type AuthCandidate } from './auth-detection'
 import {
-  defaultSettings,
-  mergePages,
-  nextAccountColor,
-  sendDraftSchema,
-  friendlyError,
-  draftFingerprint,
-  connectionErrorCodes,
-  isProviderError,
-  isDraft,
-  isMicrosoftMailHost,
-  microsoftSendLimit,
   ProviderError,
-  scopeKey,
+  connectionErrorCodes,
+  defaultSettings,
+  draftFingerprint,
+  friendlyError,
+  isMicrosoftMailHost,
+  isProviderError,
+  mergePages,
+  microsoftSendLimit,
+  nextAccountColor,
   type Account,
-  type AccountLimits,
   type AccountAppearance,
-  type Address,
+  type AccountDetails,
   type Alias,
   type AliasInput,
-  type Settings,
+  type AppEvent,
+  type Attachment,
+  type AuthDetector,
   type ConnectInput,
   type ConnectionCheck,
   type ConnectionConfig,
   type ConnectionFix,
   type ConnectionSettings,
   type ConnectionTest,
-  type AccountDetails,
-  type MailQuery,
-  type QueryPage,
-  type MailAction,
-  type MutationInput,
-  type MutationResult,
-  type Draft,
-  type DraftErrorKind,
-  type Attachment,
-  type StagedAttachment,
-  type AppEvent,
-  type MailProvider,
-  type FolderMappings,
   type DiscoveryResult,
-  type OutgoingMessage,
-  type SendResult,
-  type HeldSend,
-  type ServerSettings,
-  type SubmissionSummary,
+  type Draft,
+  type FolderMappings,
+  type MailAction,
+  type MailProvider,
+  type MailQuery,
   type Message,
-  type AuthDetector,
-  type AuthValue,
-  type Conversation,
+  type MutationInput,
+  type QueryPage,
+  type Settings,
+  type StagedAttachment,
 } from '@inlark/core'
-import { JmapProvider } from '@inlark/jmap'
+import { maxMessageBytes, securityKind } from '@inlark/crypto'
 import { submitGraph, verifyGraph, type SubmissionFallback } from '@inlark/imap'
+import { JmapProvider } from '@inlark/jmap'
+import { app, clipboard, dialog, shell } from 'electron'
+import { createHash, randomUUID } from 'node:crypto'
+import { chmod, copyFile, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { basename, extname, join } from 'node:path'
+import { detectAuth } from './auth-detection'
+import { AuthMailService } from './auth-mail'
+import {
+  CONNECTIONS_VERSION,
+  migrateConnections,
+  remembered,
+  verifiedCertificates,
+  withSendLimit,
+  type Connection,
+} from './connection-records'
+import { EncryptionService, type CryptoTransport } from './encryption'
+import { MailMutationService } from './mail-mutation-service'
+import { MailNotifications } from './mail-notifications'
+import { MailSubmissionService } from './mail-submissions'
 import type { MicrosoftAuth, MicrosoftSession } from './microsoft-auth'
-import { currentPriority, withPriority } from './request-priority'
 import { publicFetch } from './public-fetch'
 import { remoteImageData } from './remote-image'
+import { currentPriority, withPriority } from './request-priority'
 import { SenderAvatarResolver, rasterType } from './sender-avatar'
-import { planMutation, safeUndoUpdates, undoForUpdated, type UndoEntry } from './mail-mutations'
-import { JsonStore, encryptSecret, decryptSecret, secureStorageAvailable } from './storage'
-
-export type Connection = {
-  id: string
-  name: string
-  config: ConnectionConfig
-  secret?: string
-  localSecret?: string
-  /** Only present when the outgoing server has its own password. */
-  outgoingSecret?: string
-  outgoingLocalSecret?: string
-  /**
-   * Present when the account signs in with Microsoft. Its long-lived token is kept apart from
-   * `secret`, so a build without Microsoft sign-in never presents it to a server as a password.
-   */
-  microsoft?: {
-    secret?: string
-    localSecret?: string
-    /** An Outlook.com, Hotmail, Live or MSN account, as opposed to a work or school one. */
-    personal: boolean
-    /** Microsoft refuses SMTP for this mailbox, so its mail goes out through Graph. */
-    graph?: boolean
-  }
-  folders?: FolderMappings
-  accounts: Account[]
-}
-/** The version 1 record, from before IMAP support. Every such connection was JMAP. */
-type LegacyConnection = {
-  id: string
-  serverUrl: string
-  username: string
-  name: string
-  secret?: string
-  localSecret?: string
-  accounts: Account[]
-}
-export function migrateConnections(data: unknown, version: number): Connection[] {
-  if (version !== 1 || !Array.isArray(data)) throw new Error('Unsupported connections data.')
-  return (data as LegacyConnection[]).map((legacy) => {
-    if (
-      typeof legacy?.id !== 'string' ||
-      typeof legacy.serverUrl !== 'string' ||
-      typeof legacy.username !== 'string' ||
-      !Array.isArray(legacy.accounts)
-    )
-      throw new Error('Malformed connection record.')
-    const { serverUrl, username, ...rest } = legacy
-    return {
-      ...rest,
-      config: { protocol: 'jmap', serverUrl, username },
-      accounts: legacy.accounts.map((a) => ({ ...a, protocol: 'jmap' as const })),
-    }
-  })
-}
-export const CONNECTIONS_VERSION = 2
+import { JsonStore, decryptSecret, encryptSecret, secureStorageAvailable } from './storage'
+import { draftErrorKind } from './submission-state'
+import { FileSubmissionStorage } from './submission-storage'
+import { createSubmissionTransport } from './submission-transport'
+export { CONNECTIONS_VERSION, migrateConnections } from './connection-records'
+export type { Connection } from './connection-records'
 
 type Secrets = { password?: string; outgoingPassword?: string; microsoft?: MicrosoftSession }
-const remembered = (c: Connection) =>
-  !!(c.secret || c.localSecret || c.microsoft?.secret || c.microsoft?.localSecret)
 /** Problems only the user can resolve, as opposed to a server that is unreachable for now. */
 const needsUser = (error: unknown) => isProviderError(error, 'authentication', 'imapDisabled')
-/** Adds or removes the size limit that applies while a mailbox sends through Graph. */
-function withSendLimit(limits: AccountLimits | undefined, limited: boolean) {
-  const { send: _send, ...rest } = limits || {}
-  const next: AccountLimits = limited ? { ...rest, send: microsoftSendLimit } : rest
-  return Object.keys(next).length ? next : undefined
-}
-type Journal = {
-  draftId: string
-  accountId: string
-  /** JMAP: the server email being submitted. */
-  emailId?: string
-  /** The Message-ID of this attempt, without angle brackets. */
-  messageId?: string
-  envelope?: OutgoingMessage['envelope']
-  /** The prepared MIME is stored beside the journal until its Sent copy is filed. */
-  mime?: boolean
-  subject?: string
-  /**
-   * `held` waits out the undo window; nothing has left the device. `unsent` is a held message
-   * that inlark closed on before it left, kept so the user notices it was never sent.
-   */
-  state:
-    'held' | 'unsent' | 'preparing' | 'submitting' | 'sent' | 'partial' | 'uncertain' | 'rejected'
-  /** When a held message leaves. */
-  sendAt?: string
-  accepted?: string[]
-  rejected?: { email: string; reason: string }[]
-  /**
-   * Only for providers that file their own Sent copy. `appending` is written before APPEND, so
-   * a crash in between is recovered as `uncertain` and reconciled by Message-ID before retrying.
-   */
-  sentCopy?: 'pending' | 'appending' | 'uncertain' | 'failed' | 'filed' | 'server' | 'dismissed'
-  sentCopyError?: string
-  /** The user has seen and resolved this attempt. */
-  dismissed?: boolean
-  at: string
-}
-/** Attempts that ended with nothing sent, so the same draft may be sent again. */
-const resendable: Journal['state'][] = ['rejected', 'unsent']
-/** Rows remembered for comparison while running; corrections themselves are kept for good. */
-const maxListedAuth = 5000
-const sameAuth = (a: AuthValue | null, b: AuthValue | null) =>
-  a?.type === b?.type && a?.value === b?.value && a?.action === b?.action
-/** Errors that prove nothing left for recipients during submission. */
-const definiteSubmissionCodes = [
-  'submissionRejected',
-  'authentication',
-  'imapDisabled',
-  'outgoingDisabled',
-  'outgoingAuthentication',
-  'outgoingNetwork',
-  'outgoingCertificate',
-  'tls',
-  'certificate',
-  'capability',
-  'mailboxes',
-  'submission',
-  'unsupported',
-  'identity',
-]
 /** Creates the provider for a non-JMAP connection. Replaced in tests. */
 export type ProviderFactory = (input: {
   connectionId: string
@@ -215,39 +101,6 @@ export interface ServiceOptions {
   /** For requests to Microsoft Graph. Defaults to the global `fetch`. */
   fetch?: typeof fetch
 }
-/** Fingerprints shown to the user are computed here from the certificate itself, never taken on trust. */
-function verifiedCertificates(config: ConnectionConfig): ConnectionConfig {
-  if (config.protocol !== 'imap') return config
-  const verified = (server: ServerSettings): ServerSettings => {
-    if (!server.certificate) return server
-    try {
-      const sha256 = new X509Certificate(server.certificate.pem).fingerprint256
-      return { ...server, certificate: { sha256, pem: server.certificate.pem } }
-    } catch {
-      throw new Error(
-        `The trusted certificate for ${server.host} can't be read. Remove it and check the connection again.`,
-      )
-    }
-  }
-  return { ...config, incoming: verified(config.incoming), outgoing: verified(config.outgoing) }
-}
-const errorKind = (error: unknown): DraftErrorKind | undefined =>
-  error instanceof ProviderError
-    ? error.code === 'outgoingAuthentication' || error.code === 'outgoingDisabled'
-      ? 'outgoingAuthentication'
-      : error.code === 'certificate' || error.code === 'outgoingCertificate'
-        ? 'certificate'
-        : error.code === 'submissionRejected'
-          ? 'rejected'
-          : error.code === 'conflict'
-            ? 'conflict'
-            : connectionErrorCodes.includes(error.code) || error.code === 'outgoingNetwork'
-              ? 'connection'
-              : undefined
-    : error instanceof Error && error.message.includes('another client')
-      ? 'conflict'
-      : undefined
-
 export class MailService {
   settings: Settings = defaultSettings
   accounts: Account[] = []
@@ -257,15 +110,8 @@ export class MailService {
   /** Whether Microsoft refuses SMTP for the mailbox behind each sign-in, once that is known. */
   private graphKnown = new WeakMap<MicrosoftSession, boolean>()
   private localDrafts = new Map<string, Draft>()
-  private journals = new Map<string, Journal>()
   private staging = new Map<string, StagedAttachment>()
-  private undos = new Map<string, UndoEntry[]>()
-  private writes = new Map<string, Promise<unknown>>()
   private busyDrafts = new Set<string>()
-  /** Timers of messages waiting out their undo window. Only these can still be undone. */
-  private holds = new Map<string, ReturnType<typeof setTimeout>>()
-  /** The status each held draft had, restored if its send is undone. */
-  private heldStatus = new Map<string, Draft['status']>()
   private refreshing = new Set<string>()
   /** Connections that changed again while being refreshed, so they are refreshed once more. */
   private refreshAgain = new Set<string>()
@@ -276,19 +122,10 @@ export class MailService {
   private reported = new Map<string, string>()
   /** Each account's folders and rights as last checked, so folder changes reload the window. */
   private folderShapes = new Map<string, string>()
-  private filing = new Set<string>()
-  private unreadCounts = new Map<string, number>()
-  private notificationBaseline = new Map<string, string>()
-  private authArrivals = new Map<string, { since: number; seen: Map<string, number> }>()
-  private authCopyQueue: Promise<unknown> = Promise.resolve()
-  private latestAuthCopy = 0
-  /**
-   * What the reader found where a row's opening text said otherwise, by message. Kept on disk so
-   * an opened row stays as it is; never holds values from encrypted mail.
-   */
-  private authCorrections = new Map<string, AuthValue | null>()
-  /** What each recently listed row showed, so opening it can tell whether the reader differs. */
-  private listedAuth = new Map<string, AuthValue | null>()
+  private mutations: MailMutationService
+  private submission: MailSubmissionService
+  private authentication: AuthMailService
+  private notifications: MailNotifications
   private disposed = false
   private indexingEmit?: ReturnType<typeof setTimeout>
   private timer?: ReturnType<typeof setInterval>
@@ -303,6 +140,72 @@ export class MailService {
     private emit: (event: AppEvent) => void,
     private options: ServiceOptions = {},
   ) {
+    this.mutations = new MailMutationService({
+      provider: (accountId) => this.provider(accountId),
+      guard: (accountId, task) => this.guard(accountId, task),
+      query: (query, cursor) => this.query(query, cursor),
+      changed: (accountId) => this.changed(accountId),
+      emit: (event) => this.emit(event),
+    })
+    this.submission = new MailSubmissionService(new FileSubmissionStorage(store), {
+      drafts: {
+        get: (id) => this.localDrafts.get(id),
+        set: (draft) => {
+          this.localDrafts.set(draft.id, draft)
+        },
+        save: (draft) => this.saveDraft(draft),
+        persist: () => this.persistDrafts(),
+        complete: (draft) => this.completeDraft(draft),
+        requireProtected: (draft) => this.requireProtectedDraft(draft),
+        addRecovery: (draft) => {
+          this.localDrafts.set(draft.id, draft)
+          if (draft.encryption === 'encrypt') this.protectedLoaded.add(draft.id)
+        },
+      },
+      busy: this.busyDrafts,
+      transport: createSubmissionTransport({
+        provider: (accountId) => this.provider(accountId),
+        guard: (accountId, task) => this.guard(accountId, task),
+        serverMessages: (provider, account, ids, body, encrypted) =>
+          this.serverMessages(provider, account, ids, body, encrypted),
+        protectedMime: async (draft, messageId) =>
+          (draft.encryption && draft.encryption !== 'none') ||
+          this.encryption.identity(draft.accountId, draft.identityId)?.enabled
+            ? this.protectedMime(draft, messageId)
+            : undefined,
+        uploadDraft: (draft) => this.uploadDraft(draft),
+        removePreviousDraft: (provider, account, draft) =>
+          this.removePreviousDraft(provider, account, draft),
+      }),
+      locking: () => this.protectionTransition,
+      undoSeconds: () => this.settings.undoSendSeconds,
+      accepted: (account) => this.outgoing(account.connectionId, undefined),
+      changed: (accountId) => this.changed(accountId),
+      emit: (event) => this.emit(event),
+      log: (event, state) => this.log(event, state),
+    })
+    this.notifications = new MailNotifications({
+      settings: () => this.settings,
+      emit: (event) => this.emit(event),
+      log: (event) => this.log(event),
+    })
+    this.authentication = new AuthMailService(store, {
+      settings: () => this.settings,
+      disposed: () => this.disposed,
+      isCurrent: (account, provider) =>
+        this.providers.get(account.connectionId) === provider &&
+        this.accounts.some((item) => item.id === account.id),
+      canReadEncrypted: () => this.encryption.vault.unlocked,
+      readMessage: (provider, account, message) => this.readMessage(provider, account, message),
+      changed: (accountId) => this.changed(accountId),
+      log: (event) => this.log(event),
+      clipboard: {
+        writeText: (text) => clipboard.writeText(text),
+        readText: () => clipboard.readText(),
+      },
+      notify: (account, message, title, body) =>
+        this.notifications.auth(account, message, title, body),
+    })
     this.encryption = new EncryptionService(store, options.crypto, (accountId, email) =>
       this.guard(
         accountId,
@@ -330,64 +233,11 @@ export class MailService {
       })),
     )
     this.localDrafts = new Map((await this.store.read<Draft[]>('drafts', [])).map((d) => [d.id, d]))
-    try {
-      this.authCorrections = new Map(
-        Object.entries(
-          await this.store.read<Record<string, AuthValue | null>>('auth-corrections', {}),
-        ),
-      )
-    } catch {
-      // Losing corrections only shows a row's own finding again; it must not stop startup.
-      this.log('auth-corrections-unreadable')
-    }
-    this.journals = new Map(
-      (await this.store.read<Journal[]>('submissions', [])).map((j) => [j.draftId, j]),
-    )
+    await this.authentication.init()
     this.staging = new Map(
       (await this.store.read<StagedAttachment[]>('staging', [])).map((a) => [a.id, a]),
     )
-    for (const journal of this.journals.values()) {
-      const draft = this.localDrafts.get(journal.draftId)
-      if (journal.state === 'sent' && draft && (draft.status !== 'sent' || this.hasContent(draft)))
-        await this.completeDraft(draft)
-      if (journal.state === 'preparing') {
-        // Submission only starts after `submitting` is durable, so nothing left the device.
-        this.journals.delete(journal.draftId)
-        await this.removeMime(journal.draftId)
-        if (draft)
-          this.localDrafts.set(draft.id, {
-            ...draft,
-            status: 'local',
-            error: 'Sending was interrupted before the message left. Review it and send again.',
-            errorKind: 'connection',
-          })
-      }
-      if (journal.state === 'held') {
-        // inlark closed during the undo window, so nothing left. Say so rather than sending
-        // something the user may have meant to stop, possibly long after they wrote it.
-        journal.state = 'unsent'
-        journal.sendAt = undefined
-        if (draft)
-          this.localDrafts.set(draft.id, {
-            ...draft,
-            status: 'local',
-            error: 'inlark closed before this message was sent. Nothing was delivered.',
-            errorKind: undefined,
-          })
-      }
-      if (journal.state === 'submitting') {
-        journal.state = 'uncertain'
-        if (draft)
-          this.localDrafts.set(draft.id, {
-            ...draft,
-            status: 'uncertain',
-            error: 'The app closed during sending. Check delivery before retrying.',
-          })
-      }
-      if (journal.sentCopy === 'appending') journal.sentCopy = 'uncertain'
-    }
-    await this.persistDrafts()
-    await this.persistJournal()
+    await this.submission.init()
     void Promise.allSettled(this.connections.map((c) => this.reconnect(c.id)))
     this.timer = setInterval(() => void this.refresh(), 60_000)
   }
@@ -439,7 +289,7 @@ export class MailService {
       const draft = this.encryption.vault.json<Draft>(id)!
       // Submission reconciliation is authoritative after a crash.
       const stub = this.localDrafts.get(draft.id)
-      const journal = this.journals.get(draft.id)
+      const journal = this.submission.state(draft.id)
       if (
         stub &&
         stub.encryption !== 'encrypt' &&
@@ -510,9 +360,6 @@ export class MailService {
     demo: false,
     version: app.getVersion(),
   })
-  private hasContent(draft: Draft) {
-    return !!(draft.text || draft.html || draft.attachments.length)
-  }
   private saveConnections() {
     return this.store.write('connections', this.connections, CONNECTIONS_VERSION)
   }
@@ -533,10 +380,6 @@ export class MailService {
     })
     if (records.length) await this.encryption.vault.putMany(records)
     await this.store.write('drafts', saved)
-  }
-  private async persistJournal() {
-    await this.store.write('submissions', [...this.journals.values()])
-    this.emit({ type: 'submissions', submissions: this.summaries() })
   }
   private account(id: string): Account {
     const a = this.accounts.find((a) => a.id === id)
@@ -971,7 +814,16 @@ export class MailService {
     void this.refreshConnection(id)
     this.log('connected', input.config.protocol)
     void withPriority('background', () =>
-      Promise.allSettled([this.syncPendingDrafts(), this.retrySentCopies(id)]),
+      Promise.allSettled([
+        this.syncPendingDrafts(),
+        this.submission.retrySentCopies(
+          new Set(
+            this.accounts
+              .filter((account) => account.connectionId === id)
+              .map((account) => account.id),
+          ),
+        ),
+      ]),
     )
     return accounts
   }
@@ -1135,31 +987,20 @@ export class MailService {
     this.accounts = this.accounts.filter((a) => a.connectionId !== id)
     for (const draft of this.localDrafts.values())
       if (accountIds.has(draft.accountId)) await this.deleteDraftLocal(draft.id)
-    for (const [key, journal] of this.journals)
-      if (accountIds.has(journal.accountId)) {
-        this.journals.delete(key)
-        await this.removeMime(key)
-      }
+    await this.submission.forgetAccounts(accountIds)
     for (const key of accountIds) {
       this.reported.delete(key)
       this.folderShapes.delete(key)
-      this.notificationBaseline.delete(key)
-      this.authArrivals.delete(key)
-      this.unreadCounts.delete(key)
     }
-    for (const map of [this.authCorrections, this.listedAuth])
-      for (const key of map.keys()) if (accountIds.has(JSON.parse(key)[0])) map.delete(key)
-    await this.persistAuthCorrections()
+    this.notifications.forgetAccounts(accountIds)
+    await this.authentication.forgetAccounts(accountIds)
     // The local message index belongs to this connection only.
     await rm(join(this.store.directory, 'index', id), { recursive: true, force: true })
-    this.emit({
-      type: 'unread',
-      count: [...this.unreadCounts.values()].reduce((sum, n) => sum + n, 0),
-    })
-    this.undos.clear()
+    this.notifications.emitUnread()
+    this.mutations.clearUndo()
     await this.saveConnections()
     await this.persistDrafts()
-    await this.persistJournal()
+    await this.submission.persist()
     this.emit({ type: 'accounts', accounts: this.accounts })
     this.changed()
   }
@@ -1218,7 +1059,7 @@ export class MailService {
       const read = await Promise.all(
         messages.map(async (message) => {
           const read = await this.readMessage(p, a, message)
-          const candidate = this.messageAuthCandidate(read)
+          const candidate = this.authentication.candidate(read)
           return {
             ...read,
             authCandidate: candidate && {
@@ -1229,54 +1070,9 @@ export class MailService {
           }
         }),
       )
-      await this.correctListedAuth(a.id, read)
+      await this.authentication.correctListed(a.id, read)
       return read
     })
-  /**
-   * The reader sees the whole message, so where it disagrees with what the row showed from the
-   * opening text, the row takes the reader's finding from now on.
-   */
-  private async correctListedAuth(accountId: string, messages: Message[]) {
-    let changed = false
-    for (const message of messages) {
-      const key = scopeKey(accountId, message.id)
-      if (!this.listedAuth.has(key) || isDraft(message) || message.security?.encrypted) continue
-      const found = message.authCandidate ?? null
-      if (sameAuth(this.listedAuth.get(key)!, found)) continue
-      this.authCorrections.set(key, found)
-      this.listedAuth.set(key, found)
-      changed = true
-    }
-    if (!changed) return
-    // Never evicted: a row must keep what the reader found. Only rows the opening text got
-    // wrong are kept, and a disconnected account's rows are removed with it.
-    await this.persistAuthCorrections()
-    this.changed(accountId)
-  }
-  private async persistAuthCorrections() {
-    try {
-      await this.store.write('auth-corrections', Object.fromEntries(this.authCorrections))
-    } catch {
-      this.log('auth-corrections-write-failed')
-    }
-  }
-  /** Applies the reader's corrections and remembers what each row shows. */
-  private listAuth(items: Conversation[]) {
-    for (const c of items) {
-      if (!c.auth) continue
-      const key = scopeKey(c.accountId, c.auth.messageId)
-      if (this.authCorrections.has(key)) {
-        const corrected = this.authCorrections.get(key)
-        c.auth = { messageId: c.auth.messageId, ...(corrected ? { candidate: corrected } : {}) }
-      }
-      this.listedAuth.delete(key)
-      this.listedAuth.set(key, c.auth.candidate ?? null)
-    }
-    for (const key of this.listedAuth.keys()) {
-      if (this.listedAuth.size <= maxListedAuth) break
-      this.listedAuth.delete(key)
-    }
-  }
   query = async (query: MailQuery, cursor?: Record<string, number>): Promise<QueryPage> => {
     const accounts = this.accounts.filter(
       (a) => (!query.accountId || query.accountId === a.id) && (!cursor || a.id in cursor),
@@ -1297,142 +1093,15 @@ export class MailService {
         'Mail is unavailable. Reconnect an account or try again shortly. Previously opened messages remain in your cache.',
       )
     const result = mergePages(pages, 50)
-    this.listAuth(result.items)
+    this.authentication.list(result.items)
     result.failedAccounts = accounts
       .filter((_, i) => settled[i].status === 'rejected')
       .map((a) => a.id)
     return result
   }
-  /**
-   * Runs one read-plan-write cycle at a time per account. Each cycle checks the server state it
-   * read, so two overlapping cycles (archive while the next conversation is marked read) would
-   * otherwise make the later one fail with a state mismatch.
-   */
-  private exclusive<T>(accountId: string, task: () => Promise<T>): Promise<T> {
-    const run = (this.writes.get(accountId) || Promise.resolve()).then(task, task)
-    const settled = run.catch(() => {})
-    this.writes.set(accountId, settled)
-    void settled.then(() => {
-      if (this.writes.get(accountId) === settled) this.writes.delete(accountId)
-    })
-    return run
-  }
-  mutate = (input: MutationInput): Promise<MutationResult> =>
-    withPriority('interactive', () => this.applyMutation(input))
-  private applyMutation = async (input: MutationInput): Promise<MutationResult> => {
-    const result: MutationResult = { changed: 0, failures: [] },
-      undo: UndoEntry[] = []
-    for (const accountId of [...new Set(input.targets.map((t) => t.accountId))]) {
-      try {
-        await this.exclusive(accountId, async () => {
-          const { provider, account } = this.provider(accountId)
-          const boxes = await provider.mailboxes(account)
-          const messages = await provider.conversationMetadata(
-            account,
-            input.targets.filter((t) => t.accountId === accountId).map((t) => t.threadId),
-          )
-          const expectedState = provider.getStateToken(account)
-          const plan = planMutation(messages, boxes, input.action, input.mailboxId, {
-            exclusiveMailboxes: provider.capabilities.exclusiveMailboxes,
-          })
-          const changed = await provider.update(
-            account,
-            input.action === 'destroy' ? {} : plan.changes,
-            plan.destroy,
-            expectedState,
-          )
-          result.changed += changed.updated.length
-          result.failures.push(...changed.failures)
-          if (input.action !== 'destroy')
-            undo.push(undoForUpdated(accountId, plan, changed.updated))
-        })
-        this.changed(accountId)
-      } catch (error) {
-        result.failures.push(friendlyError(error))
-      }
-    }
-    if (undo.length) {
-      result.undoId = randomUUID()
-      this.undos.set(result.undoId, undo)
-      if (this.undos.size > 20) this.undos.delete(this.undos.keys().next().value!)
-    }
-    return result
-  }
-  mutateAll = async (query: MailQuery, action: MailAction): Promise<MutationResult> => {
-    if (!['archive', 'trash', 'spam', 'read', 'unread', 'star', 'unstar'].includes(action))
-      throw new Error('This action is not supported for all matching conversations.')
-    // Snapshot IDs before changing membership so pagination cannot skip shifted rows.
-    const targets: MutationInput['targets'] = []
-    let matchingTotal = 0
-    let cursor: Record<string, number> | undefined
-    do {
-      const page = await this.query(query, cursor)
-      matchingTotal = Math.max(matchingTotal, page.total)
-      if (page.failedAccounts.length)
-        throw new Error('All accounts must be reachable before applying an action to all results.')
-      if (page.incompleteAccounts?.length)
-        throw new Error(
-          'Some accounts are still indexing, so not every match is known yet. Try again when indexing finishes.',
-        )
-      targets.push(...page.items.map((c) => ({ accountId: c.accountId, threadId: c.id })))
-      cursor = page.next
-      if (targets.length > 250_000)
-        throw new Error('Narrow your search to fewer than 250,000 conversations.')
-      this.emit({
-        type: 'progress',
-        completed: targets.length,
-        total: Math.max(matchingTotal, targets.length),
-      })
-    } while (cursor)
-    const result: MutationResult = { changed: 0, failures: [] },
-      combined: UndoEntry[] = []
-    for (let i = 0; i < targets.length; i += 50) {
-      const part = await this.mutate({ targets: targets.slice(i, i + 50), action })
-      result.changed += part.changed
-      result.failures.push(...part.failures)
-      if (part.undoId) {
-        combined.push(...(this.undos.get(part.undoId) || []))
-        this.undos.delete(part.undoId)
-      }
-      this.emit({
-        type: 'progress',
-        completed: Math.min(i + 50, targets.length),
-        total: targets.length,
-      })
-    }
-    if (combined.length) {
-      result.undoId = randomUUID()
-      this.undos.set(result.undoId, combined)
-      if (this.undos.size > 20) this.undos.delete(this.undos.keys().next().value!)
-    }
-    return result
-  }
-  undo = async (id: string): Promise<MutationResult> => {
-    const entries = this.undos.get(id)
-    if (!entries) throw new Error('This undo action has expired.')
-    const result: MutationResult = { changed: 0, failures: [] }
-    for (const entry of entries) {
-      try {
-        await this.exclusive(entry.accountId, async () => {
-          const { current, state } = await this.guard(entry.accountId, async (p, a) => ({
-            current: await p.messages(a, Object.keys(entry.changes)),
-            state: p.getStateToken(a),
-          }))
-          const safe = safeUndoUpdates(entry, current)
-          if (Object.keys(safe).length !== Object.keys(entry.changes).length)
-            result.failures.push('Some messages changed since this action and were not undone.')
-          const changed = await this.guard(entry.accountId, (p, a) => p.update(a, safe, [], state))
-          result.changed += changed.updated.length
-          result.failures.push(...changed.failures)
-        })
-        this.changed(entry.accountId)
-      } catch (error) {
-        result.failures.push(friendlyError(error))
-      }
-    }
-    this.undos.delete(id)
-    return result
-  }
+  mutate = (input: MutationInput) => this.mutations.mutate(input)
+  mutateAll = (query: MailQuery, action: MailAction) => this.mutations.mutateAll(query, action)
+  undo = (id: string) => this.mutations.undo(id)
   folder = async (input: {
     accountId: string
     operation: 'create' | 'rename' | 'delete'
@@ -1702,7 +1371,7 @@ export class MailService {
         ...(committed || input),
         status: 'error',
         error: friendlyError(error),
-        errorKind: errorKind(error),
+        errorKind: draftErrorKind(error),
       }
       this.localDrafts.set(saved.id, saved)
       await this.persistDrafts()
@@ -1816,10 +1485,7 @@ export class MailService {
     }
     await this.deleteDraftLocal(id)
     await this.persistDrafts()
-    if (this.journals.get(id)?.state === 'unsent') {
-      this.journals.delete(id)
-      await this.persistJournal()
-    }
+    await this.submission.forgetUnsent(id)
     this.changed()
   }
   deleteServerDraft = async (accountId: string, messageId: string) => {
@@ -1827,7 +1493,7 @@ export class MailService {
       (d) => d.accountId === accountId && d.serverId === messageId,
     )
     if (linked) return this.deleteDraft(linked.id)
-    const result = await this.exclusive(accountId, () =>
+    const result = await this.mutations.exclusive(accountId, () =>
       this.guard(accountId, async (p, a) => {
         const [message] = await p.messages(a, [messageId])
         const state = p.getStateToken(a)
@@ -1840,488 +1506,19 @@ export class MailService {
     if (result.failures.length) throw new Error('The server draft could not be deleted.')
     this.changed(accountId)
   }
-  private mimePath(draftId: string) {
-    return join(this.store.directory, 'outgoing', draftId + '.eml')
-  }
-  private async writeMime(draftId: string, mime: Uint8Array) {
-    const directory = join(this.store.directory, 'outgoing')
-    await mkdir(directory, { recursive: true, mode: 0o700 })
-    const file = await open(this.mimePath(draftId), 'w', 0o600)
-    try {
-      await file.writeFile(mime)
-      await file.sync()
-    } finally {
-      await file.close()
-    }
-  }
-  private removeMime(draftId: string) {
-    return rm(this.mimePath(draftId), { force: true })
-  }
-  private async outgoingMessage(journal: Journal): Promise<OutgoingMessage> {
-    return {
-      messageId: journal.messageId || journal.draftId + '@inlark.local',
-      emailId: journal.emailId,
-      envelope: journal.envelope || { from: '', to: [] },
-      mime: journal.mime ? await readFile(this.mimePath(journal.draftId)) : undefined,
-    }
-  }
-  /** A unique Message-ID per attempt, on the domain of the address the message is from. */
-  private messageIdFor(account: Account, identityId: string) {
-    const email = account.aliases?.find((a) => a.id === identityId)?.email || account.email
-    const domain = email
-      .split('@')[1]
-      ?.toLowerCase()
-      .replace(/[^a-z0-9.-]/g, '')
-    return randomUUID() + '@' + (domain || 'inlark.invalid')
-  }
-  private rejectedAddresses(draft: Draft, journal: Journal): Address[] {
-    const refused = new Set((journal.rejected || []).map((r) => r.email.toLowerCase()))
-    return [...draft.to, ...draft.cc, ...draft.bcc].filter((a) =>
-      refused.has(a.email.toLowerCase()),
-    )
-  }
-  private sendResult(journal: Journal, draft?: Draft): SendResult {
-    const pending = ['pending', 'appending', 'uncertain', 'failed'].includes(journal.sentCopy || '')
-    if (journal.state === 'partial') {
-      const rejected = draft ? this.rejectedAddresses(draft, journal) : []
-      return {
-        status: 'partial',
-        message:
-          'Sent to some recipients. ' +
-          (journal.rejected?.length || rejected.length) +
-          ' refused the message.' +
-          (pending ? ' Sent copy pending.' : ''),
-        rejected,
-        sentCopy: pending ? 'pending' : 'filed',
-      }
-    }
-    return {
-      status: 'sent',
-      message: pending ? 'Message sent. Sent copy pending.' : 'Message sent.',
-      sentCopy: pending ? 'pending' : 'filed',
-    }
-  }
-  send = (input: Draft): Promise<SendResult> => this.deliver(input)
-  /** Sends a draft once. `held` continues a send whose undo window has just ended. */
-  private async deliver(input: Draft, held = false): Promise<SendResult> {
-    if (this.protectionTransition) throw new Error('The vault is locking.')
-    let draft = sendDraftSchema.parse(input)
-    if (!draft.to.length && !draft.cc.length && !draft.bcc.length)
-      throw new Error('Add at least one recipient.')
-    if (this.busyDrafts.has(draft.id))
-      throw new Error('This draft is still saving. Try again in a moment.')
-    const existing = this.journals.get(draft.id)
-    if (existing && !resendable.includes(existing.state) && !(held && existing.state === 'held'))
-      return this.reconcile(draft.id)
-    draft = sendDraftSchema.parse(await this.saveDraft(draft))
-    const { provider, account } = this.provider(draft.accountId)
-    this.busyDrafts.add(draft.id)
-    const journal: Journal = {
-      draftId: draft.id,
-      accountId: draft.accountId,
-      subject: draft.subject,
-      messageId:
-        provider.capabilities.sentCopy === 'client'
-          ? this.messageIdFor(account, draft.identityId)
-          : draft.id + '@inlark.local',
-      state: 'preparing',
-      at: new Date().toISOString(),
-    }
-    this.journals.set(draft.id, journal)
-    let accepted = false
-    // Only set once the durable journal says `submitting` and the network call begins.
-    let attempted = false
-    let uploaded = draft
-    try {
-      await this.persistJournal()
-      if (draft.serverId) {
-        const [remote] = await this.serverMessages(
-          provider,
-          account,
-          [draft.serverId],
-          true,
-          draft.encryption === 'encrypt',
-        )
-        if (!remote || !remote.keywords.$draft)
-          throw new ProviderError(
-            'conflict',
-            'This draft was sent or removed in another client. Review it before creating a separate draft.',
-          )
-        if (remote && draftFingerprint(remote) !== draft.serverFingerprint)
-          throw new ProviderError(
-            'conflict',
-            'This draft changed in another client. Save a separate copy before sending.',
-          )
-      }
-      const protectedMime =
-        (draft.encryption && draft.encryption !== 'none') ||
-        this.encryption.identity(draft.accountId, draft.identityId)?.enabled
-          ? await this.protectedMime(draft, journal.messageId!)
-          : undefined
-      uploaded = protectedMime ? draft : await this.uploadDraft(draft)
-      const outgoing = await provider.prepareSubmission(
-        account,
-        uploaded,
-        journal.messageId!,
-        protectedMime,
-      )
-      journal.emailId = outgoing.emailId
-      journal.envelope = outgoing.envelope
-      if (outgoing.mime) {
-        await this.writeMime(draft.id, outgoing.mime)
-        journal.mime = true
-      }
-      if (provider.capabilities.sentCopy === 'client') journal.sentCopy = 'pending'
-      // Everything needed to recover must be durable before anything leaves the device.
-      journal.state = 'submitting'
-      await this.persistJournal()
-      this.localDrafts.set(draft.id, { ...uploaded, status: 'sending' })
-      await this.persistDrafts()
-      attempted = true
-      const outcome = await this.guard(account.id, (p, a) =>
-        p.submit(a, outgoing, draft.identityId),
-      )
-      accepted = true
-      this.outgoing(account.connectionId, undefined)
-      journal.accepted = outcome.accepted
-      journal.rejected = outcome.rejected
-      journal.state = outcome.rejected.length ? 'partial' : 'sent'
-      // Acceptance is recorded before filing or cleanup, which may fail independently.
-      await this.persistJournal()
-      if (journal.sentCopy) await this.fileSentCopy(journal, outgoing)
-      // A partial send keeps its content so the refused recipients can be recovered.
-      if (journal.state === 'sent') await this.completeDraft(uploaded)
-      else this.localDrafts.set(draft.id, { ...uploaded, status: 'sent' })
-      await this.persistDrafts()
-      if (draft.serverId && draft.serverId !== journal.emailId)
-        await this.removePreviousDraft(provider, account, draft).catch(() =>
-          this.log('old-draft-cleanup-failed'),
-        )
-      this.changed(draft.accountId)
-      return this.sendResult(journal, uploaded)
-    } catch (error) {
-      if (accepted) {
-        this.localDrafts.set(draft.id, { ...uploaded, status: 'sent' })
-        this.log('sent-local-save-failed')
-        return {
-          ...this.sendResult(journal, uploaded),
-          message:
-            'Message sent. Local status could not be saved; delivery will be reconciled after restart.',
-        }
-      }
-      const ambiguous =
-        attempted &&
-        !(error instanceof ProviderError && definiteSubmissionCodes.includes(error.code))
-      journal.state = ambiguous ? 'uncertain' : 'rejected'
-      if (!ambiguous) {
-        journal.sentCopy = undefined
-        await this.removeMime(draft.id)
-        journal.mime = undefined
-      }
-      await this.persistJournal()
-      this.localDrafts.set(draft.id, {
-        ...draft,
-        status: ambiguous ? 'uncertain' : 'error',
-        error: friendlyError(error),
-        errorKind: ambiguous ? undefined : errorKind(error),
-      })
-      await this.persistDrafts()
-      if (ambiguous)
-        return {
-          status: 'uncertain',
-          message:
-            'Delivery is not confirmed. Your draft is safe. Check status before trying again.',
-        }
-      throw error
-    } finally {
-      this.busyDrafts.delete(draft.id)
-    }
-  }
-  private heldList(): HeldSend[] {
-    return [...this.journals.values()]
-      .filter((j) => j.state === 'held' && this.holds.has(j.draftId))
-      .map((j) => ({
-        draftId: j.draftId,
-        accountId: j.accountId,
-        subject: j.subject ?? '',
-        sendAt: j.sendAt!,
-      }))
-  }
-  private emitHeld() {
-    this.emit({ type: 'held', held: this.heldList() })
-  }
-  heldSends = async () => this.heldList()
-  /**
-   * Holds a message for the undo window. Nothing is uploaded or prepared until the window ends,
-   * so undoing leaves nothing to clean up on the server.
-   */
-  holdSend = async (input: Draft): Promise<HeldSend> => {
-    if (this.protectionTransition) throw new Error('The vault is locking.')
-    let draft = sendDraftSchema.parse(input)
-    if (!draft.to.length && !draft.cc.length && !draft.bcc.length)
-      throw new Error('Add at least one recipient.')
-    if (this.busyDrafts.has(draft.id))
-      throw new Error('This draft is still saving. Try again in a moment.')
-    const existing = this.journals.get(draft.id)
-    if (existing && !resendable.includes(existing.state))
-      throw new Error('This message was already sent. Check its status in Drafts.')
-    draft = sendDraftSchema.parse(await this.saveDraft(draft))
-    this.provider(draft.accountId)
-    if (this.busyDrafts.has(draft.id))
-      throw new Error('This draft is still saving. Try again in a moment.')
-    const seconds = this.settings.undoSendSeconds ?? defaultSettings.undoSendSeconds ?? 0
-    const now = Date.now()
-    const journal: Journal = {
-      draftId: draft.id,
-      accountId: draft.accountId,
-      subject: draft.subject,
-      state: 'held',
-      sendAt: new Date(now + seconds * 1000).toISOString(),
-      at: new Date(now).toISOString(),
-    }
-    // A held draft counts as busy: autosave can't change it, it can't be deleted, and the
-    // vault waits before locking, so the message that leaves is the one the user approved.
-    this.busyDrafts.add(draft.id)
-    this.heldStatus.set(draft.id, draft.status)
-    this.journals.set(draft.id, journal)
-    this.localDrafts.set(draft.id, {
-      ...draft,
-      status: 'sending',
-      error: undefined,
-      errorKind: undefined,
-    })
-    try {
-      await this.persistJournal()
-      await this.persistDrafts()
-    } catch (error) {
-      this.busyDrafts.delete(draft.id)
-      this.heldStatus.delete(draft.id)
-      if (existing) this.journals.set(draft.id, existing)
-      else this.journals.delete(draft.id)
-      this.localDrafts.set(draft.id, draft)
-      throw error
-    }
-    this.holds.set(
-      draft.id,
-      setTimeout(() => void this.release(draft.id), seconds * 1000),
-    )
-    this.emitHeld()
-    this.changed(draft.accountId)
-    return this.heldList().find((h) => h.draftId === draft.id)!
-  }
-  /** Ends a message's undo window and sends it. Reports the outcome as an event. */
-  private async release(id: string): Promise<void> {
-    const timer = this.holds.get(id)
-    if (!timer) return
-    // From here on the send can't be undone. This part runs before any other call can interleave.
-    clearTimeout(timer)
-    this.holds.delete(id)
-    this.heldStatus.delete(id)
-    this.busyDrafts.delete(id)
-    this.emitHeld()
-    const draft = this.localDrafts.get(id)
-    if (!draft || this.journals.get(id)?.state !== 'held') return
-    let result: SendResult | undefined
-    let error: unknown
-    try {
-      result = await this.deliver(draft, true)
-    } catch (e) {
-      error = e
-      // Sending stopped before its own record replaced the hold, e.g. the account went offline.
-      if (this.journals.get(id)?.state === 'held') {
-        this.journals.delete(id)
-        this.localDrafts.set(id, {
-          ...draft,
-          status: 'error',
-          error: friendlyError(e),
-          errorKind: errorKind(e),
-        })
-        await this.persistJournal().catch(() => this.log('held-journal-save-failed'))
-        await this.persistDrafts().catch(() => this.log('held-draft-save-failed'))
-      }
-    }
-    this.emit({
-      type: 'sendFinished',
-      draftId: id,
-      accountId: draft.accountId,
-      subject: draft.subject,
-      ...(result ? { result } : { error: friendlyError(error) }),
-    })
-  }
-  /** Stops a held message before it leaves and hands its draft back for editing. */
-  cancelSend = async (id: string): Promise<Draft> => {
-    const timer = this.holds.get(id)
-    if (!timer) throw new Error('This message has already been sent, so it can’t be undone.')
-    clearTimeout(timer)
-    this.holds.delete(id)
-    this.busyDrafts.delete(id)
-    if (this.journals.get(id)?.state === 'held') this.journals.delete(id)
-    // A draft that was on the server stays linked; anything else is a plain local draft again.
-    const draft: Draft = {
-      ...this.localDrafts.get(id)!,
-      status: this.heldStatus.get(id) === 'synced' ? 'synced' : 'local',
-    }
-    this.heldStatus.delete(id)
-    this.localDrafts.set(id, draft)
-    this.emitHeld()
-    await this.persistJournal()
-    await this.persistDrafts()
-    this.changed(draft.accountId)
-    return draft
-  }
-  /** Sends a held message without waiting for the rest of its undo window. */
-  sendNow = (id: string) => this.release(id)
-  hasHeldSends = () => this.holds.size > 0
-  /**
-   * Sends every held message now, for quitting: the user meant to send them. Waits at most
-   * `timeout`; a send still in flight by then is recovered as unconfirmed on the next start.
-   */
-  async flushHeldSends(timeout = 10_000) {
-    const sends = [...this.holds.keys()].map((id) => this.release(id))
-    if (!sends.length) return
-    let timer: ReturnType<typeof setTimeout> | undefined
-    await Promise.race([
-      Promise.allSettled(sends),
-      new Promise((resolve) => (timer = setTimeout(resolve, timeout))),
-    ])
-    clearTimeout(timer)
-  }
-  /**
-   * Files the Sent copy of an accepted message. Only filing is ever retried: the provider
-   * looks for this attempt's Message-ID first, so an earlier unconfirmed append is never
-   * duplicated and the message itself is never sent again.
-   */
-  private async fileSentCopy(journal: Journal, outgoing?: OutgoingMessage) {
-    if (!['pending', 'uncertain', 'failed'].includes(journal.sentCopy || '')) return
-    if (this.filing.has(journal.draftId)) return
-    this.filing.add(journal.draftId)
-    try {
-      const { provider, account } = this.provider(journal.accountId)
-      if (!provider.fileSentCopy) return
-      const message = outgoing?.mime ? outgoing : await this.outgoingMessage(journal)
-      journal.sentCopy = 'appending'
-      await this.persistJournal()
-      try {
-        journal.sentCopy = await provider.fileSentCopy(account, message)
-        journal.sentCopyError = undefined
-        await this.persistJournal()
-        await this.removeMime(journal.draftId)
-      } catch (error) {
-        journal.sentCopy =
-          error instanceof ProviderError && error.code === 'filingUncertain'
-            ? 'uncertain'
-            : 'failed'
-        journal.sentCopyError = friendlyError(error)
-        this.log('sent-copy-failed', journal.sentCopy)
-        await this.persistJournal()
-      }
-    } catch {
-      this.log('sent-copy-deferred')
-    } finally {
-      this.filing.delete(journal.draftId)
-    }
-  }
-  private async retrySentCopies(connectionId: string) {
-    const accountIds = new Set(
-      this.accounts.filter((a) => a.connectionId === connectionId).map((a) => a.id),
-    )
-    for (const journal of this.journals.values())
-      if (
-        accountIds.has(journal.accountId) &&
-        ['sent', 'partial'].includes(journal.state) &&
-        !journal.dismissed
-      )
-        await this.fileSentCopy(journal)
-  }
-  reconcile = async (id: string): Promise<SendResult> => {
-    const journal = this.journals.get(id)
-    if (!journal) throw new Error('No send attempt found.')
-    const draft = this.localDrafts.get(id)
-    if (journal.state === 'sent' || journal.state === 'partial') {
-      if (journal.state === 'sent' && draft && (draft.status !== 'sent' || this.hasContent(draft)))
-        await this.completeDraft(draft)
-      return {
-        ...this.sendResult(journal, draft),
-        message: 'This message has already been sent.',
-      }
-    }
-    if (journal.state === 'uncertain') {
-      const message = await this.outgoingMessage(journal).catch(() => undefined)
-      // Only server submission records prove delivery. A Sent copy alone does not.
-      if (
-        message &&
-        (await this.guard(journal.accountId, (p, a) => p.submissionExists(a, message)))
-      ) {
-        journal.state = 'sent'
-        await this.persistJournal()
-        if (draft) await this.completeDraft(draft)
-        this.changed(journal.accountId)
-        return { status: 'sent', message: 'Delivery confirmed.', sentCopy: 'filed' }
-      }
-    }
-    return {
-      status: 'uncertain',
-      message:
-        'Delivery is still unconfirmed. Check Sent or the server before creating a replacement message.',
-    }
-  }
-  private summaries(): SubmissionSummary[] {
-    return [...this.journals.values()]
-      .filter((j) => !j.dismissed)
-      .flatMap((j): SubmissionSummary[] => {
-        const draft = this.localDrafts.get(j.draftId)
-        const copy: SubmissionSummary['sentCopy'] =
-          j.sentCopy === 'pending' || j.sentCopy === 'appending'
-            ? 'pending'
-            : j.sentCopy === 'uncertain' || j.sentCopy === 'failed'
-              ? j.sentCopy
-              : undefined
-        const base = {
-          draftId: j.draftId,
-          accountId: j.accountId,
-          subject: j.subject ?? draft?.subject ?? '',
-          at: j.at,
-          ...(copy ? { sentCopy: copy } : {}),
-          ...(j.sentCopyError ? { error: j.sentCopyError } : {}),
-        }
-        if (j.state === 'uncertain') return [{ ...base, state: 'uncertain' }]
-        if (j.state === 'unsent')
-          return draft && draft.status !== 'sent' ? [{ ...base, state: 'unsent' }] : []
-        if (j.state === 'partial')
-          return [
-            {
-              ...base,
-              state: 'partial',
-              rejected: draft
-                ? this.rejectedAddresses(draft, j)
-                : (j.rejected || []).map((r) => ({ name: '', email: r.email })),
-            },
-          ]
-        if (j.state === 'sent' && copy) return [{ ...base, state: 'sent' }]
-        return []
-      })
-  }
-  submissions = async () => this.summaries()
-  retrySentCopy = async (id: string): Promise<SendResult> => {
-    const journal = this.journals.get(id)
-    if (!journal || !['sent', 'partial'].includes(journal.state))
-      throw new Error('Only a sent message can have its Sent copy filed again.')
-    await this.fileSentCopy(journal)
-    return this.sendResult(journal, this.localDrafts.get(id))
-  }
-  private copyDraft(source: Draft, patch: Partial<Draft>): Draft {
-    return {
-      ...source,
-      id: randomUUID(),
-      serverId: undefined,
-      serverFingerprint: undefined,
-      status: 'local',
-      error: undefined,
-      errorKind: undefined,
-      updatedAt: new Date().toISOString(),
-      ...patch,
-    }
-  }
+  send = (draft: Draft) => this.submission.send(draft)
+  holdSend = (draft: Draft) => this.submission.holdSend(draft)
+  heldSends = () => this.submission.heldSends()
+  cancelSend = (id: string) => this.submission.cancelSend(id)
+  sendNow = (id: string) => this.submission.sendNow(id)
+  hasHeldSends = () => this.submission.hasHeldSends()
+  flushHeldSends = (timeout?: number) => this.submission.flushHeldSends(timeout)
+  reconcile = (id: string) => this.submission.reconcile(id)
+  submissions = () => this.submission.submissions()
+  retrySentCopy = (id: string) => this.submission.retrySentCopy(id)
+  recoverRejected = (id: string) => this.submission.recoverRejected(id)
+  replaceUncertain = (id: string) => this.submission.replaceUncertain(id)
+  dismissSubmission = (id: string) => this.submission.dismissSubmission(id)
   private requireProtectedDraft(draft: Draft) {
     if (
       draft.encryption === 'encrypt' &&
@@ -2330,71 +1527,6 @@ export class MailService {
         !this.protectedLoaded.has(draft.id))
     )
       throw new Error('Unlock the vault before recovering or changing this protected draft.')
-  }
-  recoverRejected = async (id: string): Promise<Draft> => {
-    const journal = this.journals.get(id)
-    const draft = this.localDrafts.get(id)
-    if (journal?.state !== 'partial' || journal.dismissed || !draft)
-      throw new Error('There are no refused recipients to recover for this message.')
-    this.requireProtectedDraft(draft)
-    if (this.busyDrafts.has(id)) throw new Error('Wait for this draft to finish saving.')
-    this.busyDrafts.add(id)
-    try {
-      const refused = new Set(
-        this.rejectedAddresses(draft, journal).map((a) => a.email.toLowerCase()),
-      )
-      const only = (list: Address[]) => list.filter((a) => refused.has(a.email.toLowerCase()))
-      const recovery = this.copyDraft(draft, {
-        to: only(draft.to),
-        cc: only(draft.cc),
-        bcc: only(draft.bcc),
-      })
-      this.localDrafts.set(recovery.id, recovery)
-      if (recovery.encryption === 'encrypt') this.protectedLoaded.add(recovery.id)
-      journal.dismissed = true
-      await this.completeDraft(draft)
-      await this.persistJournal()
-      return recovery
-    } finally {
-      this.busyDrafts.delete(id)
-    }
-  }
-  replaceUncertain = async (id: string): Promise<Draft> => {
-    const journal = this.journals.get(id)
-    const draft = this.localDrafts.get(id)
-    if (journal?.state !== 'uncertain' || !draft)
-      throw new Error('Only an unconfirmed message can be replaced.')
-    this.requireProtectedDraft(draft)
-    if (this.busyDrafts.has(id)) throw new Error('Wait for this draft to finish saving.')
-    this.busyDrafts.add(id)
-    try {
-      // The unconfirmed record stays, so its evidence remains available for later checks.
-      const replacement = this.copyDraft(draft, {})
-      this.localDrafts.set(replacement.id, replacement)
-      if (replacement.encryption === 'encrypt') this.protectedLoaded.add(replacement.id)
-      await this.persistDrafts()
-      return replacement
-    } finally {
-      this.busyDrafts.delete(id)
-    }
-  }
-  dismissSubmission = async (id: string): Promise<void> => {
-    const journal = this.journals.get(id)
-    if (!journal) return
-    // Nothing left for an unsent message, so dismissing only forgets the notice; the draft stays.
-    if (journal.state === 'unsent') {
-      this.journals.delete(id)
-      return this.persistJournal()
-    }
-    const draft = this.localDrafts.get(id)
-    if (draft && ['partial', 'uncertain'].includes(journal.state)) this.requireProtectedDraft(draft)
-    journal.dismissed = true
-    if (journal.sentCopy && journal.sentCopy !== 'filed' && journal.sentCopy !== 'server')
-      journal.sentCopy = 'dismissed'
-    if (draft && ['partial', 'uncertain'].includes(journal.state)) await this.completeDraft(draft)
-    await this.removeMime(id)
-    journal.mime = undefined
-    await this.persistJournal()
   }
   stageAttachments = async (protectedDraft = false): Promise<StagedAttachment[]> => {
     const result = await dialog.showOpenDialog({
@@ -2508,7 +1640,7 @@ export class MailService {
     if (!settings.remoteImages) this.senderAvatars.clear()
     if (this.settings.autoCopyAuth === false && settings.autoCopyAuth !== false) {
       // Re-enabling applies to future arrivals, including mail beyond the visible page.
-      for (const baseline of this.authArrivals.values()) baseline.since = Date.now()
+      this.authentication.resumeFutureArrivals()
     }
     this.settings = settings
     return settings
@@ -2529,129 +1661,12 @@ export class MailService {
             ? { indexed: a.indexing.indexed, total: a.indexing.total }
             : undefined,
         })),
-        submissions: [...this.journals.values()].map((j) => ({
-          state: j.state,
-          sentCopy: j.sentCopy,
-        })),
+        submissions: this.submission.diagnostics(),
         events: this.logs,
       },
       null,
       2,
     )
-  private messageAuthCandidate(message: Message) {
-    if (
-      message.keywords.$draft ||
-      (message.security &&
-        ['locked', 'missingKey', 'integrityFailure'].includes(message.security.state)) ||
-      message.security?.signature === 'invalid' ||
-      /-----BEGIN PGP MESSAGE-----/.test(message.text || '')
-    )
-      return undefined
-    return selectAuthCandidate(message)
-  }
-  /** Track message IDs rather than conversation timestamps (which can tie or contain old mail). */
-  private authArrivalMessages(account: Account, messages: Message[], inboxIds: Set<string>) {
-    const now = Date.now(),
-      cutoff = now - 5 * 60_000
-    let baseline = this.authArrivals.get(account.id)
-    const initial = !baseline
-    if (!baseline) {
-      baseline = { since: Math.floor(now / 1000) * 1000, seen: new Map() }
-      this.authArrivals.set(account.id, baseline)
-    }
-    for (const [id, at] of baseline.seen) if (at < cutoff) baseline.seen.delete(id)
-    const arrivals: Message[] = []
-    for (const message of messages) {
-      const at = Date.parse(message.receivedAt)
-      if (!Number.isFinite(at) || at < cutoff || at > now + 60_000) continue
-      const seen = baseline.seen.has(message.id)
-      baseline.seen.set(message.id, at)
-      if (
-        !initial &&
-        !seen &&
-        at > baseline.since &&
-        !message.keywords.$draft &&
-        Object.keys(message.mailboxIds).some((id) => inboxIds.has(id) && message.mailboxIds[id])
-      )
-        arrivals.push(message)
-    }
-    return arrivals.sort((a, b) => Date.parse(b.receivedAt) - Date.parse(a.receivedAt))
-  }
-  private authNotification(account: Account, message: Message, title: string, body: string) {
-    if (!Notification.isSupported()) return
-    try {
-      const notification = new Notification({ title, body, silent: false })
-      notification.on('click', () =>
-        this.emit({ type: 'open', accountId: account.id, threadId: message.threadId }),
-      )
-      // Notification errors must not change the account's connection status or log secrets.
-      notification.on('failed', () => this.log('auth-notification-failed'))
-      notification.show()
-    } catch {
-      this.log('auth-notification-failed')
-    }
-  }
-  private async copyIncomingAuth(provider: MailProvider, account: Account, arrivals: Message[]) {
-    if (this.settings.autoCopyAuth === false || !arrivals.length || this.disposed) return undefined
-    let selected: { message: Message; candidate: AuthCandidate } | undefined
-    // Limit body work to fresh arrivals; fetching never marks them as read or opens a URL.
-    for (const arrival of arrivals) {
-      try {
-        const [fetched] = await provider.messages(account, [arrival.id], true)
-        if (!fetched) continue
-        const message = await this.readMessage(provider, account, fetched)
-        const candidate = this.messageAuthCandidate(message)
-        if (candidate) {
-          selected = { message, candidate }
-          break
-        }
-      } catch {
-        this.log('auth-extraction-failed')
-      }
-    }
-    if (!selected) return undefined
-    const { message, candidate } = selected
-    const copy = this.authCopyQueue.then(async () => {
-      const at = Date.parse(message.receivedAt)
-      // Recheck after asynchronous body/decryption work and while waiting behind another account.
-      if (
-        this.disposed ||
-        this.settings.autoCopyAuth === false ||
-        at <= (this.authArrivals.get(account.id)?.since ?? Infinity) ||
-        at < this.latestAuthCopy ||
-        Date.now() - at > 5 * 60_000 ||
-        this.providers.get(account.connectionId) !== provider ||
-        !this.accounts.some((a) => a.id === account.id) ||
-        (message.security?.encrypted && !this.encryption.vault.unlocked)
-      )
-        return undefined
-      const label = candidate.type === 'code' ? 'code' : 'link'
-      try {
-        await clipboard.writeText(candidate.value)
-        if ((await clipboard.readText()) !== candidate.value) throw new Error('Clipboard mismatch')
-      } catch {
-        this.log('auth-copy-failed')
-        this.authNotification(
-          account,
-          message,
-          `Couldn’t copy verification ${label}`,
-          `${account.name} · Open the email to copy it manually.`,
-        )
-        return undefined
-      }
-      this.latestAuthCopy = at
-      const sender = message.from[0]?.name || message.from[0]?.email || 'New email'
-      this.authNotification(
-        account,
-        message,
-        `Verification ${label} copied`,
-        `${candidate.value}\n${sender} · ${account.name}`,
-      )
-      return message.threadId
-    })
-    this.authCopyQueue = copy.catch(() => {})
-    return copy
-  }
   /**
    * Checks a connection's accounts for new mail and changes, in the background. A request to check
    * again while a check runs leads to one more check right after it.
@@ -2677,20 +1692,16 @@ export class MailService {
       try {
         const { provider } = this.provider(account.id)
         const mailboxes = await provider.mailboxes(account)
-        this.unreadCounts.set(
-          account.id,
-          mailboxes.filter((b) => b.role === 'inbox').reduce((sum, b) => sum + b.unreadEmails, 0),
-        )
-        this.emit({
-          type: 'unread',
-          count: [...this.unreadCounts.values()].reduce((sum, n) => sum + n, 0),
-        })
+        this.notifications.unread(account.id, mailboxes)
         const page = await provider.query(account, { view: 'inbox' }, 0, 25)
         const authMessages = page.items.flatMap((conversation) => conversation.messages)
         // A burst of normal mail must not hide an authentication email behind the first page.
         let tail = page
-        if (this.authArrivals.has(account.id) && this.settings.autoCopyAuth !== false) {
-          const since = Math.max(this.authArrivals.get(account.id)!.since, Date.now() - 5 * 60_000)
+        if (
+          this.authentication.since(account.id) !== undefined &&
+          this.settings.autoCopyAuth !== false
+        ) {
+          const since = Math.max(this.authentication.since(account.id)!, Date.now() - 5 * 60_000)
           while (
             tail.next !== undefined &&
             tail.items.length &&
@@ -2702,40 +1713,13 @@ export class MailService {
             tail = next
           }
         }
-        const arrivals = this.authArrivalMessages(
+        const arrivals = this.authentication.arrivals(
           account,
           authMessages,
           new Set(mailboxes.filter((box) => box.role === 'inbox').map((box) => box.id)),
         )
-        const copiedThread = await this.copyIncomingAuth(provider, account, arrivals)
-        const current = page.items[0]?.receivedAt || new Date().toISOString(),
-          previous = this.notificationBaseline.get(account.id)
-        const newItems = previous
-          ? page.items.filter((c) => c.receivedAt > previous && c.unread && c.id !== copiedThread)
-          : []
-        this.notificationBaseline.set(
-          account.id,
-          previous && previous > current ? previous : current,
-        )
-        if (
-          previous &&
-          newItems.length &&
-          this.settings.notifications &&
-          Notification.isSupported()
-        ) {
-          const notification = new Notification({
-            title:
-              newItems.length === 1
-                ? newItems[0].from[0]?.name || 'New email'
-                : newItems.length + ' new conversations',
-            body: newItems.length === 1 ? newItems[0].subject : account.name,
-            silent: false,
-          })
-          notification.on('click', () =>
-            this.emit({ type: 'open', accountId: account.id, threadId: newItems[0].id }),
-          )
-          notification.show()
-        }
+        const copiedThread = await this.authentication.copyIncoming(provider, account, arrivals)
+        this.notifications.incoming(account, page.items, copiedThread)
         this.status(id, 'connected')
         // The window reloads only for something it doesn't show yet.
         const state = provider.getStateToken(account)
@@ -2785,7 +1769,13 @@ export class MailService {
         // Rediscover advertised endpoints after outages or session changes. Never replay writes.
         if (this.providers.has(c.id) && connected) {
           await this.refreshConnection(c.id)
-          await this.retrySentCopies(c.id)
+          await this.submission.retrySentCopies(
+            new Set(
+              this.accounts
+                .filter((account) => account.connectionId === c.id)
+                .map((account) => account.id),
+            ),
+          )
         } else if (c.secret || c.localSecret || this.sessionSecrets.has(c.id))
           await this.reconnect(c.id)
       }),
@@ -2794,9 +1784,7 @@ export class MailService {
   }
   dispose() {
     this.disposed = true
-    // Held messages stay recorded; the next start reports them as not sent.
-    for (const timer of this.holds.values()) clearTimeout(timer)
-    this.holds.clear()
+    this.submission.dispose()
     void this.encryption.lock()
     // A sign-in still waiting in the browser has nothing to come back to.
     this.options.microsoft?.dispose()
