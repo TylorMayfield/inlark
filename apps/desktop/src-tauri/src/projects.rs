@@ -1,4 +1,5 @@
 //! Account-scoped, local-only project metadata. Never persists email bodies or IMAP UIDs.
+use crate::repositories::Repository;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
@@ -15,6 +16,7 @@ type Result<T> = std::result::Result<T, &'static str>;
 const MAX_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_PROJECTS: usize = 100;
 const MAX_ITEMS: usize = 500;
+const MAX_REPOSITORIES: usize = 20;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(
@@ -33,6 +35,9 @@ pub struct Project {
     id: String,
     name: String,
     items: Vec<Item>,
+    // Additive to projects-v1: existing conversation-only files remain readable.
+    #[serde(default)]
+    repositories: Vec<Repository>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -63,6 +68,10 @@ pub enum Edit {
     Unlink {
         project_id: String,
         thread_key: String,
+    },
+    UnlinkRepository {
+        project_id: String,
+        repository_id: String,
     },
 }
 
@@ -105,9 +114,15 @@ fn validate(directory: &Directory) -> bool {
     directory.projects.len() <= MAX_PROJECTS
         && directory.projects.iter().all(|project| {
             let mut keys = HashSet::new();
+            let mut repositories = HashSet::new();
             valid_project_id(&project.id)
                 && ids.insert(&project.id)
                 && valid_name(&project.name)
+                && project.repositories.len() <= MAX_REPOSITORIES
+                && project
+                    .repositories
+                    .iter()
+                    .all(|repo| repo.valid() && repositories.insert((&repo.provider, &repo.id)))
                 && project.items.len() <= MAX_ITEMS
                 && project.items.iter().all(|item| match item {
                     Item::Conversation {
@@ -173,7 +188,7 @@ impl Store {
     pub fn edit(&self, account: &str, edit: Edit) -> Result<Directory> {
         self.change(account, |directory| {
             match edit {
-                Edit::Create { id, name } => directory.projects.push(Project { id, name: name.trim().to_owned(), items: vec![] }),
+                Edit::Create { id, name } => directory.projects.push(Project { id, name: name.trim().to_owned(), items: vec![], repositories: vec![] }),
                 Edit::Rename { project_id, name } => find_mut(directory, &project_id)?.name = name.trim().to_owned(),
                 Edit::Delete { project_id } => {
                     let index = directory.projects.iter().position(|p| p.id == project_id).ok_or("This project no longer exists.")?;
@@ -182,6 +197,9 @@ impl Store {
                 Edit::Unlink { project_id, thread_key } => {
                     let project = find_mut(directory, &project_id)?;
                     project.items.retain(|item| !matches!(item, Item::Conversation { thread_key: key, .. } if *key == thread_key));
+                }
+                Edit::UnlinkRepository { project_id, repository_id } => {
+                    find_mut(directory, &project_id)?.repositories.retain(|repo| repo.id != repository_id);
                 }
             }
             Ok(())
@@ -216,6 +234,28 @@ impl Store {
         } else {
             Err("This conversation is not linked to the project.")
         }
+    }
+
+    pub fn link_repository(
+        &self,
+        account: &str,
+        project_id: &str,
+        repository: Repository,
+    ) -> Result<Directory> {
+        self.change(account, |directory| {
+            let project = find_mut(directory, project_id)?;
+            // Stable provider IDs preserve identity after a repository is renamed or transferred.
+            if let Some(existing) = project
+                .repositories
+                .iter_mut()
+                .find(|repo| repo.provider == repository.provider && repo.id == repository.id)
+            {
+                *existing = repository;
+            } else {
+                project.repositories.push(repository);
+            }
+            Ok(())
+        })
     }
 }
 
@@ -340,6 +380,64 @@ mod tests {
             )
             .unwrap();
         assert!(reopened.list(&one).unwrap().projects.is_empty());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn upgrades_conversation_only_projects_and_preserves_links_by_stable_repository_id() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("inlark-repository-projects-{nonce}"));
+        let account = format!("gmail-{}", "a".repeat(64));
+        let other = format!("gmail-{}", "b".repeat(64));
+        let store = Store::new(root.clone());
+        fs::create_dir_all(&store.root).unwrap();
+        let target = store.target(&account).unwrap();
+        let old = serde_json::json!({"projects":[{"id":ID,"name":"Research","items":[{"kind":"conversation","threadKey":"123","subject":"A conversation"}]}]});
+        fs::write(&target, serde_json::to_vec(&old).unwrap()).unwrap();
+        assert!(store.list(&account).unwrap().projects[0]
+            .repositories
+            .is_empty());
+        let mut repository = Repository {
+            provider: crate::repositories::Provider::Github,
+            id: "1234".into(),
+            owner: "owner".into(),
+            name: "old-name".into(),
+            description: None,
+            private: true,
+            archived: false,
+            default_branch: Some("main".into()),
+        };
+        store
+            .link_repository(&account, ID, repository.clone())
+            .unwrap();
+        repository.name = "renamed".into();
+        store
+            .link_repository(&account, ID, repository.clone())
+            .unwrap();
+        let reopened = Store::new(root.clone());
+        let directory = reopened.list(&account).unwrap();
+        assert_eq!(directory.projects[0].items.len(), 1);
+        assert_eq!(directory.projects[0].repositories.len(), 1);
+        assert_eq!(directory.projects[0].repositories[0].name, "renamed");
+        assert!(reopened.list(&other).unwrap().projects.is_empty());
+        let before = fs::read(&target).unwrap();
+        repository.name = "../../unsafe".into();
+        assert!(reopened.link_repository(&account, ID, repository).is_err());
+        assert_eq!(fs::read(&target).unwrap(), before);
+        let unlinked = reopened
+            .edit(
+                &account,
+                Edit::UnlinkRepository {
+                    project_id: ID.into(),
+                    repository_id: "1234".into(),
+                },
+            )
+            .unwrap();
+        assert!(unlinked.projects[0].repositories.is_empty());
+        assert_eq!(unlinked.projects[0].items.len(), 1);
         fs::remove_dir_all(root).unwrap();
     }
 }

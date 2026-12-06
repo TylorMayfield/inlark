@@ -1,4 +1,5 @@
 use crate::codex_hook::{CodexHook, EmailContext, Status};
+use crate::codex_mail::{MailSearchPlan, MailboxContext};
 use std::sync::Arc;
 use tauri::State;
 
@@ -31,17 +32,23 @@ pub async fn codex_status(state: State<'_, Arc<CodexHook>>) -> Result<Status> {
 }
 
 #[tauri::command]
-pub async fn codex_update(state: State<'_, Arc<CodexHook>>) -> Result<Status> {
-    let state = state.inner().clone();
-    alongside(move || state.update()).await
-}
-
-#[tauri::command]
 pub async fn codex_run(
     state: State<'_, Arc<CodexHook>>,
     prompt: String,
     email_context: Option<EmailContext>,
+    mailbox_context: Option<MailboxContext>,
 ) -> Result<String> {
     let state = state.inner().clone();
-    alongside(move || state.run(prompt, email_context)).await
+    alongside(move || state.run(prompt, email_context, mailbox_context)).await
+}
+
+#[tauri::command]
+pub async fn codex_plan_mail(
+    state: State<'_, Arc<CodexHook>>,
+    prompt: String,
+    provider: String,
+    today: String,
+) -> Result<MailSearchPlan> {
+    let state = state.inner().clone();
+    alongside(move || state.plan_mail(prompt, provider, today)).await
 }

@@ -1,0 +1,647 @@
+//! Recover everyday mail changes without exposing a dropped response to the UI.
+//! Each retry opens a fresh IMAP stream and keeps the original, fixed targets.
+use super::*;
+use std::{collections::HashSet, time::Duration};
+
+const BACKOFF: [Duration; 2] = [Duration::from_millis(300), Duration::from_millis(900)];
+const RECOVERY_READ: &str = "Gmail could not check the pending message change.";
+const RECOVERY_PENDING: &str = "Gmail is still processing the message change.";
+
+// The native provider currently exposes static errors. Retry only known connection,
+// read and verification failures; account, permission and identity errors stop here.
+fn retryable(error: &str) -> bool {
+    matches!(
+        error,
+        "Could not locate Gmail IMAP."
+            | "Could not reach Gmail IMAP."
+            | "Gmail did not return an IMAP greeting."
+            | "Gmail's connection was interrupted during sign-in."
+            | "Could not verify Gmail's message action support."
+            | "Could not locate Gmail Trash."
+            | "Gmail could not open that folder for changes."
+            | "Gmail could not verify that this message is in the folder."
+            | "Could not identify this conversation's messages."
+            | "Gmail could not read conversation identifiers."
+            | "Gmail did not confirm this message change. Reload the folder to check."
+            | "Could not verify Gmail's message flags. Reload the folder to check."
+            | "Gmail did not confirm the new message flags. Reload the folder to check."
+            | "Could not verify the message move. Reload the folder to check."
+            | "Gmail still lists these messages in the folder. Reload it to check."
+    ) || error == RECOVERY_READ
+        || error == RECOVERY_PENDING
+}
+
+fn quietly_retry<T>(
+    mut attempt: impl FnMut() -> Result<T>,
+    mut pause: impl FnMut(Duration),
+) -> Result<T> {
+    for attempt_number in 0..=BACKOFF.len() {
+        match attempt() {
+            Ok(value) => return Ok(value),
+            Err(error) if retryable(error) && attempt_number < BACKOFF.len() => {
+                pause(BACKOFF[attempt_number]);
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    unreachable!()
+}
+
+fn current_session(state: &GmailState, expected: &Arc<CredentialsOnly>) -> Result<()> {
+    let current = session(state, &expected.account_id)?;
+    if !Arc::ptr_eq(&current, expected) {
+        return Err("The connected Gmail account changed. Reload the folder and try again.");
+    }
+    Ok(())
+}
+
+pub(super) fn act(
+    state: &GmailState,
+    account: &str,
+    id: &str,
+    action: Action,
+    conversation: bool,
+) -> Result<()> {
+    let (_, name, validity, uid) = email_location(id)?;
+    action.valid_in(&name)?;
+    let credentials = session(state, account)?;
+    run(
+        Request {
+            name,
+            validity,
+            uid,
+            action,
+            conversation,
+        },
+        || imap_session(&credentials),
+        || current_session(state, &credentials),
+        |imap, command| store_for_session(state, &credentials, imap, command),
+        std::thread::sleep,
+    )
+}
+
+struct Request {
+    name: String,
+    validity: u32,
+    uid: u32,
+    action: Action,
+    conversation: bool,
+}
+
+fn run<T: Read + Write>(
+    request: Request,
+    mut connect: impl FnMut() -> Result<imap::Session<T>>,
+    mut current: impl FnMut() -> Result<()>,
+    mut perform_store: impl FnMut(&mut imap::Session<T>, &str) -> Result<()>,
+    pause: impl FnMut(Duration),
+) -> Result<()> {
+    let mut prepared = None;
+    quietly_retry(
+        || {
+            current()?;
+            let mut imap = connect()?;
+            let outcome = (|| {
+                let uids = if let Some(ref change) = prepared {
+                    remaining(&mut imap, change)?
+                } else {
+                    let change = prepare(
+                        &mut imap,
+                        &request.name,
+                        request.validity,
+                        request.uid,
+                        request.action,
+                        request.conversation,
+                    )?;
+                    let uids = change.uids.clone();
+                    // Save the exact members and stable identities before sending a write.
+                    prepared = Some(change);
+                    uids
+                };
+                write_and_verify(
+                    &mut imap,
+                    prepared.as_ref().unwrap(),
+                    &uids,
+                    &mut perform_store,
+                )?;
+                current()
+            })();
+            if outcome.is_ok() {
+                let _ = imap.logout();
+            }
+            // Drop a failed stream: its response parser may no longer be synchronized.
+            outcome
+        },
+        pause,
+    )
+}
+
+fn select_source<T: Read + Write>(
+    imap: &mut imap::Session<T>,
+    prepared: &PreparedChange,
+) -> Result<()> {
+    let mailbox = imap.select(&prepared.name).map_err(|_| RECOVERY_READ)?;
+    if mailbox_epoch(&mailbox)? != prepared.validity {
+        return Err("The Gmail folder changed. Reload it before changing this message.");
+    }
+    if mailbox.is_read_only {
+        return Err("This Gmail folder is read-only. No messages were changed.");
+    }
+    Ok(())
+}
+
+fn remaining<T: Read + Write>(
+    imap: &mut imap::Session<T>,
+    prepared: &PreparedChange,
+) -> Result<Vec<u32>> {
+    select_source(imap, prepared)?;
+    let set = prepared
+        .uids
+        .iter()
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    if let Action::SetRead(expected) | Action::SetStarred(expected) = prepared.action {
+        let flag = if matches!(prepared.action, Action::SetRead(_)) {
+            Flag::Seen
+        } else {
+            Flag::Flagged
+        };
+        let fetched = imap
+            .uid_fetch(&set, "(UID FLAGS)")
+            .map_err(|_| RECOVERY_READ)?;
+        let mut pending = Vec::new();
+        for uid in &prepared.uids {
+            let row = fetched
+                .iter()
+                .find(|row| row.uid == Some(*uid))
+                .ok_or("This Gmail message is no longer in that folder.")?;
+            if row.flags().contains(&flag) != expected {
+                pending.push(*uid);
+            }
+        }
+        return Ok(pending);
+    }
+
+    let found = imap
+        .uid_search(format!("UID {set}"))
+        .map_err(|_| RECOVERY_READ)?;
+    let pending = prepared
+        .uids
+        .iter()
+        .copied()
+        .filter(|uid| found.contains(uid))
+        .collect::<Vec<_>>();
+    let missing = prepared
+        .message_ids
+        .iter()
+        .filter(|(uid, _)| !found.contains(uid))
+        .map(|(_, message_id)| *message_id)
+        .collect::<Vec<_>>();
+    if !missing.is_empty() {
+        // Disappearance alone is insufficient: another client may have moved the mail.
+        let destination = match &prepared.trash {
+            Some(trash) => trash.clone(),
+            None => archive_folder(imap)?,
+        };
+        imap.examine(&destination).map_err(|_| RECOVERY_READ)?;
+        verify_destination(imap, &missing, matches!(prepared.action, Action::Archive))?;
+        if !pending.is_empty() {
+            select_source(imap, prepared)?;
+        }
+    }
+    Ok(pending)
+}
+
+fn archive_folder<T: Read + Write>(imap: &mut imap::Session<T>) -> Result<String> {
+    let folders = imap.list(None, Some("*")).map_err(|_| RECOVERY_READ)?;
+    let mut candidates = folders.iter().filter(|folder| {
+        !folder.attributes().contains(&NameAttribute::NoSelect)
+            && folder_role(folder.name(), folder.attributes()) == Some("archive")
+            && !folder.name().is_empty()
+            && folder.name().len() <= 256
+            && !folder.name().chars().any(char::is_control)
+    });
+    let name = candidates
+        .next()
+        .map(|folder| folder.name().to_owned())
+        .ok_or("Gmail All Mail is not available over IMAP.")?;
+    if candidates.next().is_some() {
+        return Err("Gmail advertised multiple All Mail folders.");
+    }
+    Ok(name)
+}
+
+fn verify_destination<T: Read + Write>(
+    imap: &mut imap::Session<T>,
+    message_ids: &[u64],
+    archived: bool,
+) -> Result<()> {
+    // Bound both the search expression and fetch size for large conversations.
+    for batch in message_ids.chunks(50) {
+        let mut query = format!("X-GM-MSGID {}", batch[0]);
+        for message_id in &batch[1..] {
+            query = format!("OR X-GM-MSGID {message_id} {query}");
+        }
+        if archived {
+            query.push_str(" X-GM-RAW \"-in:inbox\"");
+        }
+        let uids = imap
+            .uid_search(query)
+            .map_err(|_| RECOVERY_READ)?
+            .into_iter()
+            .filter(|uid| *uid > 0)
+            .collect::<Vec<_>>();
+        if uids.is_empty() || uids.len() > batch.len() {
+            return Err(RECOVERY_PENDING);
+        }
+        let found = threads::action_message_ids(imap, &uids)?
+            .into_iter()
+            .map(|(_, message_id)| message_id)
+            .collect::<HashSet<_>>();
+        if batch.iter().any(|message_id| !found.contains(message_id)) {
+            return Err(RECOVERY_PENDING);
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{client_fixture, fixture, wire};
+    use super::*;
+
+    fn change(action: Action, grouped: bool) -> PreparedChange {
+        PreparedChange {
+            name: "INBOX".into(),
+            validity: 42,
+            action,
+            uids: if grouped { vec![501, 502] } else { vec![501] },
+            message_ids: if grouped {
+                vec![(501, 8001), (502, 8002)]
+            } else {
+                vec![(501, 8001)]
+            },
+            trash: matches!(action, Action::Trash).then(|| "[Gmail]/Trash".into()),
+        }
+    }
+
+    #[test]
+    fn transient_failure_recovers_quietly_with_bounded_backoff() {
+        let mut attempts = 0;
+        let mut pauses = Vec::new();
+        let result = quietly_retry(
+            || {
+                attempts += 1;
+                if attempts == 1 {
+                    Err(RECOVERY_READ)
+                } else {
+                    Ok(())
+                }
+            },
+            |duration| pauses.push(duration),
+        );
+        assert_eq!(result, Ok(()));
+        assert_eq!(attempts, 2);
+        assert_eq!(pauses, [BACKOFF[0]]);
+
+        attempts = 0;
+        pauses.clear();
+        assert_eq!(
+            quietly_retry(
+                || {
+                    attempts += 1;
+                    Err::<(), _>(RECOVERY_READ)
+                },
+                |duration| pauses.push(duration)
+            ),
+            Err(RECOVERY_READ)
+        );
+        assert_eq!(attempts, 3);
+        assert_eq!(pauses, BACKOFF);
+    }
+
+    #[test]
+    fn account_identity_permissions_and_authentication_do_not_retry() {
+        for error in [
+            "The Gmail folder changed. Reload it before changing this message.",
+            "This Gmail folder is read-only. No messages were changed.",
+            "Connect your Gmail account first.",
+            "Gmail rejected IMAP sign-in. Check the email, App Password and your account's IMAP policy.",
+        ] {
+            let mut attempts = 0;
+            assert_eq!(quietly_retry(|| { attempts += 1; Err::<(), _>(error) }, |_| panic!("Permanent failure retried")), Err(error));
+            assert_eq!(attempts, 1);
+        }
+    }
+
+    #[test]
+    fn explicit_permission_quota_and_policy_rejections_are_not_replayed() {
+        for rejection in [
+            "[NOPERM] Permission denied",
+            "[OVERQUOTA] Storage full",
+            "Policy rejected",
+        ] {
+            let (mut imap, commands) = fixture(&format!("a2 NO {rejection}\r\n"));
+            let mut attempts = 0;
+            let result = quietly_retry(
+                || {
+                    attempts += 1;
+                    store(&mut imap, "UID MOVE 501 \"[Gmail]/Trash\"")
+                },
+                |_| panic!("Explicit rejection must not be retried"),
+            );
+            assert!(result.is_err());
+            assert!(!retryable(result.unwrap_err()));
+            assert_eq!(attempts, 1);
+            assert_eq!(wire(&commands).matches("UID MOVE").count(), 1);
+        }
+    }
+
+    #[test]
+    fn temporary_login_failure_recovers_but_authentication_rejection_stops() {
+        let credentials = CredentialsOnly {
+            account_id: "account".into(),
+            username: "fixture@example.test".into(),
+            password: "fixture-only".into(),
+            google: None,
+        };
+        for first_response in [
+            "",
+            "a1 NO [UNAVAILABLE] Temporary backend failure\r\n",
+            "a1 NO [INUSE] Temporarily locked\r\n",
+            "a1 NO [serverbug] Temporary processing failure\r\n",
+        ] {
+            let (first, first_commands) = client_fixture(first_response);
+            let (second, second_commands) = client_fixture(
+                "a1 OK LOGIN\r\n\
+             * OK [UIDVALIDITY 42]\r\na2 OK [READ-WRITE] SELECT\r\n\
+             * SEARCH 501\r\na3 OK SEARCH\r\na4 OK STORE\r\n\
+             * 1 FETCH (UID 501 FLAGS (\\Seen))\r\na5 OK FETCH\r\n",
+            );
+            let mut connections = [first, second].into_iter();
+            let result = run(
+                Request {
+                    name: "INBOX".into(),
+                    validity: 42,
+                    uid: 501,
+                    action: Action::SetRead(true),
+                    conversation: false,
+                },
+                || {
+                    super::super::super::finish_imap_login(
+                        connections.next().expect("Unexpected extra connection"),
+                        &credentials,
+                    )
+                },
+                || Ok(()),
+                store,
+                |_| {},
+            );
+            assert_eq!(result, Ok(()));
+            assert!(connections.next().is_none());
+            assert!(!wire(&first_commands).contains("UID STORE"));
+            assert_eq!(wire(&second_commands).matches("UID STORE").count(), 1);
+        }
+
+        let (client, commands) =
+            client_fixture("a1 NO [AUTHENTICATIONFAILED] Rejected credentials\r\n");
+        let result = super::super::super::finish_imap_login(client, &credentials);
+        assert!(!retryable(result.err().unwrap()));
+        assert_eq!(wire(&commands).matches("LOGIN").count(), 1);
+    }
+
+    #[test]
+    fn whole_operation_reconnects_and_recovers_a_lost_move_without_a_second_write() {
+        let (first, first_commands) = fixture(
+            "* CAPABILITY IMAP4rev1 X-GM-EXT-1 MOVE\r\na2 OK CAPABILITY\r\n\
+             * LIST (\\Trash) \"/\" \"[Gmail]/Trash\"\r\na3 OK LIST\r\n\
+             * OK [UIDVALIDITY 42]\r\na4 OK [READ-WRITE] SELECT\r\n\
+             * SEARCH 501\r\na5 OK SEARCH\r\n\
+             * 1 FETCH (UID 501 FLAGS () X-GM-THRID 900 X-GM-MSGID 8001)\r\na6 OK FETCH\r\n",
+        );
+        let (second, second_commands) = fixture(
+            "* OK [UIDVALIDITY 42]\r\na2 OK [READ-WRITE] SELECT\r\n\
+             * SEARCH\r\na3 OK SEARCH\r\n\
+             * OK [UIDVALIDITY 77]\r\na4 OK [READ-ONLY] EXAMINE\r\n\
+             * SEARCH 901\r\na5 OK SEARCH\r\n\
+             * 1 FETCH (UID 901 FLAGS () X-GM-THRID 900 X-GM-MSGID 8001)\r\na6 OK FETCH\r\n",
+        );
+        let mut sessions = [first, second].into_iter();
+        let mut pauses = Vec::new();
+        let result = run(
+            Request {
+                name: "INBOX".into(),
+                validity: 42,
+                uid: 501,
+                action: Action::Trash,
+                conversation: false,
+            },
+            || Ok(sessions.next().expect("Unexpected extra connection")),
+            || Ok(()),
+            store,
+            |duration| pauses.push(duration),
+        );
+        assert_eq!(result, Ok(()));
+        assert_eq!(pauses, [BACKOFF[0]]);
+        assert!(sessions.next().is_none());
+        assert_eq!(wire(&first_commands).matches("UID MOVE").count(), 1);
+        assert!(!wire(&second_commands).contains("UID MOVE"));
+    }
+
+    #[test]
+    fn whole_operation_retries_a_move_that_did_not_reach_gmail() {
+        let (first, first_commands) = fixture(
+            "* CAPABILITY IMAP4rev1 X-GM-EXT-1 MOVE\r\na2 OK CAPABILITY\r\n\
+             * LIST (\\Trash) \"/\" \"[Gmail]/Trash\"\r\na3 OK LIST\r\n\
+             * OK [UIDVALIDITY 42]\r\na4 OK [READ-WRITE] SELECT\r\n\
+             * SEARCH 501\r\na5 OK SEARCH\r\n\
+             * 1 FETCH (UID 501 FLAGS () X-GM-THRID 900 X-GM-MSGID 8001)\r\na6 OK FETCH\r\n",
+        );
+        let (second, second_commands) = fixture(
+            "* OK [UIDVALIDITY 42]\r\na2 OK [READ-WRITE] SELECT\r\n\
+             * SEARCH 501\r\na3 OK SEARCH\r\na4 OK MOVE\r\n\
+             * SEARCH\r\na5 OK SEARCH\r\n",
+        );
+        let mut sessions = [first, second].into_iter();
+        assert_eq!(
+            run(
+                Request {
+                    name: "INBOX".into(),
+                    validity: 42,
+                    uid: 501,
+                    action: Action::Trash,
+                    conversation: false
+                },
+                || Ok(sessions.next().expect("Unexpected extra connection")),
+                || Ok(()),
+                store,
+                |_| {},
+            ),
+            Ok(())
+        );
+        assert!(sessions.next().is_none());
+        assert_eq!(wire(&first_commands).matches("UID MOVE").count(), 1);
+        assert_eq!(wire(&second_commands).matches("UID MOVE").count(), 1);
+        assert!(wire(&second_commands).contains("UID MOVE 501 \"[Gmail]/Trash\""));
+    }
+
+    #[test]
+    fn lost_move_response_is_confirmed_in_trash_using_the_stable_identity() {
+        let (mut imap, commands) = fixture(
+            "* OK [UIDVALIDITY 42]\r\na2 OK [READ-WRITE] SELECT\r\n\
+             * SEARCH\r\na3 OK SEARCH\r\n\
+             * OK [UIDVALIDITY 77]\r\na4 OK [READ-ONLY] EXAMINE\r\n\
+             * SEARCH 901\r\na5 OK SEARCH\r\n\
+             * 1 FETCH (UID 901 FLAGS () X-GM-THRID 900 X-GM-MSGID 8001)\r\na6 OK FETCH\r\n",
+        );
+        assert_eq!(
+            remaining(&mut imap, &change(Action::Trash, false)),
+            Ok(vec![])
+        );
+        let sent = wire(&commands);
+        assert!(sent.contains("EXAMINE \"[Gmail]/Trash\""));
+        assert!(sent.contains("UID SEARCH X-GM-MSGID 8001"));
+        assert!(!sent.contains("UID MOVE"));
+    }
+
+    #[test]
+    fn partial_conversation_move_retries_only_original_members_still_in_the_source() {
+        let (mut imap, commands) = fixture(
+            "* OK [UIDVALIDITY 42]\r\na2 OK [READ-WRITE] SELECT\r\n\
+             * SEARCH 502\r\na3 OK SEARCH\r\n\
+             * OK [UIDVALIDITY 77]\r\na4 OK [READ-ONLY] EXAMINE\r\n\
+             * SEARCH 901\r\na5 OK SEARCH\r\n\
+             * 1 FETCH (UID 901 FLAGS () X-GM-THRID 900 X-GM-MSGID 8001)\r\na6 OK FETCH\r\n\
+             * OK [UIDVALIDITY 42]\r\na7 OK [READ-WRITE] SELECT\r\n\
+             a8 OK MOVE\r\n* SEARCH\r\na9 OK SEARCH\r\n",
+        );
+        let prepared = change(Action::Trash, true);
+        let pending = remaining(&mut imap, &prepared).unwrap();
+        assert_eq!(pending, [502]);
+        assert_eq!(
+            write_and_verify(&mut imap, &prepared, &pending, store),
+            Ok(())
+        );
+        let sent = wire(&commands);
+        assert_eq!(sent.matches("UID MOVE").count(), 1);
+        assert!(sent.contains("UID MOVE 502 \"[Gmail]/Trash\""));
+        assert!(!sent.contains("UID MOVE 501"));
+        assert!(!sent.contains("UID SEARCH X-GM-THRID"));
+    }
+
+    #[test]
+    fn disappearance_or_an_unrelated_destination_message_cannot_claim_success() {
+        for destination in [
+            "* SEARCH\r\na5 OK SEARCH\r\n",
+            "* SEARCH 901\r\na5 OK SEARCH\r\n* 1 FETCH (UID 901 FLAGS () X-GM-THRID 900 X-GM-MSGID 9999)\r\na6 OK FETCH\r\n",
+        ] {
+            let (mut imap, commands) = fixture(&format!(
+                "* OK [UIDVALIDITY 42]\r\na2 OK [READ-WRITE] SELECT\r\n\
+                 * SEARCH\r\na3 OK SEARCH\r\n\
+                 * OK [UIDVALIDITY 77]\r\na4 OK [READ-ONLY] EXAMINE\r\n{destination}",
+            ));
+            assert_eq!(remaining(&mut imap, &change(Action::Trash, false)), Err(RECOVERY_PENDING));
+            assert!(!wire(&commands).contains("UID MOVE"));
+        }
+    }
+
+    #[test]
+    fn changed_uid_validity_and_read_only_folders_stop_before_recovery_writes() {
+        for select in [
+            "* OK [UIDVALIDITY 43]\r\na2 OK [READ-WRITE] SELECT\r\n",
+            "* OK [UIDVALIDITY 42]\r\na2 OK [READ-ONLY] SELECT\r\n",
+        ] {
+            let (mut imap, commands) = fixture(select);
+            let error = remaining(&mut imap, &change(Action::Trash, false)).unwrap_err();
+            assert!(!retryable(error));
+            assert!(!wire(&commands).contains("UID MOVE"));
+            assert!(!wire(&commands).contains("UID SEARCH"));
+        }
+    }
+
+    #[test]
+    fn flag_recovery_keeps_the_explicit_intended_value_and_only_writes_pending_members() {
+        let (mut imap, commands) = fixture(
+            "* OK [UIDVALIDITY 42]\r\na2 OK [READ-WRITE] SELECT\r\n\
+             * 1 FETCH (UID 501 FLAGS (\\Seen \\Flagged))\r\n\
+             * 2 FETCH (UID 502 FLAGS (\\Seen))\r\na3 OK FETCH\r\n\
+             a4 OK STORE\r\n* 2 FETCH (UID 502 FLAGS (\\Seen \\Flagged))\r\na5 OK FETCH\r\n",
+        );
+        let prepared = change(Action::SetStarred(true), true);
+        let pending = remaining(&mut imap, &prepared).unwrap();
+        assert_eq!(pending, [502]);
+        assert_eq!(
+            write_and_verify(&mut imap, &prepared, &pending, store),
+            Ok(())
+        );
+        let sent = wire(&commands);
+        assert!(sent.contains(r"UID STORE 502 +FLAGS.SILENT (\Flagged)"));
+        assert_eq!(sent.matches("UID STORE").count(), 1);
+
+        let (mut imap, commands) = fixture(
+            "* OK [UIDVALIDITY 42]\r\na2 OK [READ-WRITE] SELECT\r\n\
+             * 1 FETCH (UID 501 FLAGS (\\Seen))\r\na3 OK FETCH\r\n",
+        );
+        assert_eq!(
+            remaining(&mut imap, &change(Action::SetRead(true), false)),
+            Ok(vec![])
+        );
+        assert!(!wire(&commands).contains("UID STORE"));
+    }
+
+    #[test]
+    fn lost_archive_response_checks_all_mail_and_absence_of_the_inbox_label() {
+        let (mut imap, commands) = fixture(
+            "* OK [UIDVALIDITY 42]\r\na2 OK [READ-WRITE] SELECT\r\n\
+             * SEARCH\r\na3 OK SEARCH\r\n\
+             * LIST (\\All) \"/\" \"[Gmail]/All Mail\"\r\na4 OK LIST\r\n\
+             * OK [UIDVALIDITY 77]\r\na5 OK [READ-ONLY] EXAMINE\r\n\
+             * SEARCH 901\r\na6 OK SEARCH\r\n\
+             * 1 FETCH (UID 901 FLAGS () X-GM-THRID 900 X-GM-MSGID 8001)\r\na7 OK FETCH\r\n",
+        );
+        assert_eq!(
+            remaining(&mut imap, &change(Action::Archive, false)),
+            Ok(vec![])
+        );
+        let sent = wire(&commands);
+        assert!(sent.contains("UID SEARCH X-GM-MSGID 8001 X-GM-RAW \"-in:inbox\""));
+        assert!(!sent.contains("UID STORE"));
+    }
+
+    #[test]
+    fn a_disconnect_or_replacement_session_cancels_queued_retries() {
+        for replacement in [false, true] {
+            let credentials = Arc::new(CredentialsOnly {
+                account_id: "account".into(),
+                username: "fixture@example.test".into(),
+                password: "fixture-only".into(),
+                google: None,
+            });
+            let state = GmailState::default();
+            state.0.lock().unwrap().credentials.insert(credentials.account_id.clone(), credentials.clone());
+            let mut writes = 0;
+            let result = quietly_retry(
+                || {
+                    current_session(&state, &credentials)?;
+                    writes += 1;
+                    Err::<(), _>(RECOVERY_READ)
+                },
+                |_| {
+                    state.0.lock().unwrap().credentials.remove("account");
+                    if replacement {
+                      state.0.lock().unwrap().credentials.insert("account".into(), {
+                        Arc::new(CredentialsOnly {
+                            account_id: "account".into(),
+                            username: "fixture@example.test".into(),
+                            password: "replacement".into(),
+                            google: None,
+                        })
+                      });
+                    }
+                },
+            );
+            assert!(result.is_err());
+            assert_eq!(writes, 1);
+        }
+    }
+}

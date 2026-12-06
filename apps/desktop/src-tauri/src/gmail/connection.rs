@@ -1,0 +1,376 @@
+use super::credentials::{CredentialStore, SavedLogin, SystemStore};
+use super::{Account, Connected, Imap, Result, IMAP_HOST, TIMEOUT};
+use native_tls::TlsConnector;
+use std::{
+    collections::BTreeMap,
+    net::{TcpStream, ToSocketAddrs},
+    path::Path,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+pub(super) struct CredentialsOnly {
+    pub(super) account_id: String,
+    pub(super) username: String,
+    pub(super) password: String,
+    pub(super) google: Option<Arc<crate::google::Session>>,
+}
+#[derive(Default)]
+pub(super) struct SessionSlot {
+    pub(super) generation: u64,
+    pub(super) google_connecting: bool,
+    pub(super) credentials: BTreeMap<String, Arc<CredentialsOnly>>,
+    pub(super) remembered: BTreeMap<String, SavedLogin>,
+}
+#[derive(Clone, Default)]
+pub struct GmailState(
+    pub(super) Arc<Mutex<SessionSlot>>,
+    pub(super) Option<Arc<dyn CredentialStore>>,
+);
+
+impl GmailState {
+    pub fn persistent(profile: &Path) -> Self {
+        Self(Arc::default(), Some(Arc::new(SystemStore::new(profile))))
+    }
+}
+
+pub(super) fn connected(slot: &SessionSlot, primary: &str) -> Connected {
+    Connected {
+        accounts: slot
+            .credentials
+            .values()
+            .map(|credential| Account {
+                id: credential.account_id.clone(),
+                name: credential.username.clone(),
+                is_read_only: false,
+            })
+            .collect(),
+        primary_account_id: primary.to_owned(),
+    }
+}
+
+/// Save all remembered accounts together so refreshing or removing one never erases another.
+pub(super) fn persist_login(
+    state: &GmailState,
+    slot: &mut SessionSlot,
+    account: &str,
+    login: Option<SavedLogin>,
+) -> Result<()> {
+    let mut remembered = slot.remembered.clone();
+    if let Some(login) = login {
+        let store = state.1.as_ref().ok_or(
+            "Secure credential storage is unavailable. Turn off Stay signed in and try again.",
+        )?;
+        // A previous restore may have failed (for example while the keychain was locked).
+        // Read before writing so adding an account cannot overwrite unseen saved logins.
+        for saved in store.load()? {
+            remembered
+                .entry(account_key(&saved.username))
+                .or_insert(saved);
+        }
+        remembered.insert(account.to_owned(), login);
+        if remembered.len() > 32 {
+            return Err("You can connect up to 32 Gmail accounts.");
+        }
+        store.save(&remembered.values().cloned().collect::<Vec<_>>())?;
+    } else {
+        // A per-account durable opt-out works even with a locked keychain and never
+        // disables restoration of unrelated accounts.
+        if let Some(store) = &state.1 {
+            store.forget(account)?;
+        }
+        remembered.remove(account);
+    }
+    slot.remembered = remembered;
+    Ok(())
+}
+
+pub fn restore(state: &GmailState) -> Result<Option<Connected>> {
+    let mut slot = state
+        .0
+        .lock()
+        .map_err(|_| "The Gmail session is unavailable.")?;
+    if let Some(primary) = slot.credentials.keys().next() {
+        return Ok(Some(connected(&slot, primary)));
+    }
+    let Some(store) = &state.1 else {
+        return Ok(None);
+    };
+    let saved = store.load()?;
+    let mut credentials = BTreeMap::new();
+    let mut remembered = BTreeMap::new();
+    for login in saved {
+        if !valid_username(&login.username) {
+            return Err("Your saved Gmail sign-in is invalid. Connect your account again.");
+        }
+        let credential = if let Some(grant) = &login.google {
+            if !login.password.is_empty() {
+                return Err("Your saved Google sign-in is invalid. Connect your account again.");
+            }
+            let google = crate::google::Session::restore(
+                grant.clone(),
+                crate::google::Config::load().map_err(|e| e.message())?,
+            )
+            .map_err(|e| e.message())?;
+            super::google_auth::credential(state, login.username.clone(), google, true)
+                .map_err(|e| e.message())?
+        } else {
+            Arc::new(CredentialsOnly {
+                account_id: account_key(&login.username),
+                username: login.username.clone(),
+                password: app_password(&login.password).map_err(|_| {
+                    "Your saved Gmail sign-in is invalid. Connect your account again."
+                })?,
+                google: None,
+            })
+        };
+        remembered.insert(credential.account_id.clone(), login);
+        credentials.insert(credential.account_id.clone(), credential);
+    }
+    // Restore locally so a temporary network failure never discards saved accounts.
+    slot.generation = slot.generation.wrapping_add(1);
+    slot.google_connecting = false;
+    slot.credentials = credentials;
+    slot.remembered = remembered;
+    Ok(slot
+        .credentials
+        .keys()
+        .next()
+        .map(|primary| connected(&slot, primary)))
+}
+
+pub(super) fn valid_username(value: &str) -> bool {
+    value.len() <= 254
+        && !value.chars().any(|c| c.is_whitespace() || c.is_control())
+        && value.parse::<lettre::Address>().is_ok()
+}
+pub(super) fn app_password(password: &str) -> Result<String> {
+    if password.len() > 64 {
+        return Err("Enter a Google App Password, not your normal Google password.");
+    }
+    let value: String = password.chars().filter(|&c| c != ' ').collect();
+    if value.len() != 16 || !value.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return Err("Enter the 16-character Google App Password, not your normal Google password.");
+    }
+    Ok(value)
+}
+
+pub(super) fn imap_session(credentials: &CredentialsOnly) -> Result<Imap> {
+    let tls = TlsConnector::new().map_err(|_| "Could not initialize trusted TLS certificates.")?;
+    let addresses = (IMAP_HOST, 993)
+        .to_socket_addrs()
+        .map_err(|_| "Could not locate Gmail IMAP.")?;
+    let tcp = addresses
+        .take(3)
+        .find_map(|addr| TcpStream::connect_timeout(&addr, Duration::from_secs(5)).ok())
+        .ok_or("Could not reach Gmail IMAP.")?;
+    tcp.set_read_timeout(Some(TIMEOUT))
+        .map_err(|_| "Could not initialize Gmail IMAP.")?;
+    tcp.set_write_timeout(Some(TIMEOUT))
+        .map_err(|_| "Could not initialize Gmail IMAP.")?;
+    let stream = tls
+        .connect(IMAP_HOST, tcp)
+        .map_err(|_| "Gmail's secure IMAP connection could not be verified.")?;
+    let mut client = imap::Client::new(stream);
+    client
+        .read_greeting()
+        .map_err(|_| "Gmail did not return an IMAP greeting.")?;
+    finish_imap_login(client, credentials)
+}
+
+pub(super) fn transient_imap_error(error: &imap::error::Error) -> bool {
+    if let imap::error::Error::No(response) = error {
+        // imap-proto 0.16 preserves unrecognized response codes at the start of
+        // the information field. Inspect only that machine-readable token.
+        let code = response
+            .information
+            .strip_prefix('[')
+            .and_then(|text| text.split_once(']'))
+            .map(|(code, _)| code);
+        return code.is_some_and(|code| {
+            ["UNAVAILABLE", "INUSE", "SERVERBUG"]
+                .iter()
+                .any(|temporary| code.eq_ignore_ascii_case(temporary))
+        });
+    }
+    matches!(
+        error,
+        imap::error::Error::Io(_)
+            | imap::error::Error::ConnectionLost
+            | imap::error::Error::Bye(_)
+            | imap::error::Error::TagMismatch(_)
+            | imap::error::Error::Parse(_)
+            | imap::error::Error::Unexpected(_)
+    )
+}
+
+pub(super) fn finish_imap_login<T: std::io::Read + std::io::Write>(
+    client: imap::Client<T>,
+    credentials: &CredentialsOnly,
+) -> Result<imap::Session<T>> {
+    if let Some(google) = &credentials.google {
+        let access = google.access_token().map_err(|e| e.message())?;
+        return client
+            .authenticate(
+                "XOAUTH2",
+                &super::google_auth::Xoauth2 {
+                    username: &credentials.username,
+                    access: &access,
+                },
+            )
+            .map_err(|(error, _)| {
+                if transient_imap_error(&error) {
+                    "Gmail's connection was interrupted during sign-in."
+                } else {
+                    "Google rejected Gmail authorization. Sign in with Google again."
+                }
+            });
+    }
+    client.login(&credentials.username, &credentials.password)
+        .map_err(|(error, _)| {
+            if transient_imap_error(&error) {
+                "Gmail's connection was interrupted during sign-in."
+            } else {
+                "Gmail rejected IMAP sign-in. Check the email, App Password and your account's IMAP policy."
+            }
+        })
+}
+
+pub(super) fn account_key(username: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(username.to_lowercase().as_bytes());
+    let suffix: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+    format!("gmail-{suffix}")
+}
+
+pub(super) fn session(state: &GmailState, account: &str) -> Result<Arc<CredentialsOnly>> {
+    state
+        .0
+        .lock()
+        .map_err(|_| "The Gmail session is unavailable.")?
+        .credentials
+        .get(account)
+        .cloned()
+        .ok_or("This Gmail account is not connected.")
+}
+
+pub fn require_account(state: &GmailState, account: &str) -> Result<()> {
+    session(state, account).map(|_| ())
+}
+
+pub fn connect(
+    state: &GmailState,
+    username: String,
+    password: String,
+    remember: bool,
+) -> Result<Connected> {
+    connect_checked(state, username, password, remember, |credential| {
+        let mut provider = imap_session(credential)?;
+        provider
+            .examine("INBOX")
+            .map_err(|_| "Gmail authenticated, but the Inbox is unavailable.")?;
+        let _ = provider.logout();
+        Ok(())
+    })
+}
+
+pub(super) fn connect_checked(
+    state: &GmailState,
+    username: String,
+    password: String,
+    remember: bool,
+    authenticate: impl FnOnce(&CredentialsOnly) -> Result<()>,
+) -> Result<Connected> {
+    let username = username.trim().to_owned();
+    if !valid_username(&username) {
+        return Err("Enter a valid Gmail or Google Workspace email address.");
+    }
+    let password = app_password(&password)?;
+    let account_id = account_key(&username);
+    let credential = Arc::new(CredentialsOnly {
+        account_id: account_id.clone(),
+        username: username.clone(),
+        password,
+        google: None,
+    });
+    let generation = {
+        let mut slot = state
+            .0
+            .lock()
+            .map_err(|_| "The Gmail session is unavailable.")?;
+        slot.generation = slot.generation.wrapping_add(1);
+        slot.google_connecting = false;
+        slot.generation
+    };
+    authenticate(&credential)?;
+    let mut slot = state
+        .0
+        .lock()
+        .map_err(|_| "The Gmail session is unavailable.")?;
+    if generation != slot.generation {
+        return Err("The Gmail sign-in was replaced or canceled.");
+    }
+    if !slot.credentials.contains_key(&account_id) && slot.credentials.len() >= 32 {
+        return Err("You can connect up to 32 Gmail accounts.");
+    }
+    persist_login(
+        state,
+        &mut slot,
+        &account_id,
+        remember.then(|| SavedLogin {
+            username,
+            password: credential.password.clone(),
+            google: None,
+        }),
+    )?;
+    slot.credentials.insert(account_id.clone(), credential);
+    Ok(connected(&slot, &account_id))
+}
+
+pub fn disconnect_account(state: &GmailState, account: &str) -> Result<()> {
+    let mut slot = state
+        .0
+        .lock()
+        .map_err(|_| "The Gmail session is unavailable.")?;
+    if !slot.credentials.contains_key(account) {
+        return Err("This Gmail account is not connected.");
+    }
+    if slot.remembered.contains_key(account) {
+        let mut remembered = match &state.1 {
+            Some(store) => store
+                .load()?
+                .into_iter()
+                .map(|login| (account_key(&login.username), login))
+                .collect::<BTreeMap<_, _>>(),
+            None => slot.remembered.clone(),
+        };
+        remembered.remove(account);
+        if let Some(store) = &state.1 {
+            if remembered.is_empty() {
+                store.delete()?;
+            } else {
+                store.save(&remembered.values().cloned().collect::<Vec<_>>())?;
+            }
+        }
+        slot.remembered = remembered;
+    }
+    slot.generation = slot.generation.wrapping_add(1);
+    slot.google_connecting = false;
+    slot.credentials.remove(account);
+    Ok(())
+}
+
+pub fn disconnect(state: &GmailState) -> Result<()> {
+    let mut slot = state
+        .0
+        .lock()
+        .map_err(|_| "The Gmail session is unavailable.")?;
+    slot.generation = slot.generation.wrapping_add(1);
+    slot.google_connecting = false;
+    if let Some(store) = &state.1 {
+        store.delete()?;
+    }
+    slot.credentials.clear();
+    slot.remembered.clear();
+    Ok(())
+}

@@ -34,6 +34,7 @@ struct SessionAccount {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Session {
+    username: String,
     api_url: String,
     capabilities: Value,
     primary_accounts: std::collections::HashMap<String, String>,
@@ -50,7 +51,7 @@ pub struct Connected {
 #[derive(Default)]
 struct Slot {
     generation: u64,
-    active: Option<Arc<Connection>>,
+    accounts: std::collections::HashMap<String, (Arc<Connection>, String)>,
 }
 
 #[derive(Default)]
@@ -168,18 +169,27 @@ fn slot(state: &JmapState) -> Result<std::sync::MutexGuard<'_, Slot>> {
         .map_err(|_| "The JMAP session is unavailable.")
 }
 
-fn connection(state: &JmapState, account_id: &str) -> Result<Arc<Connection>> {
+fn connection(state: &JmapState, account_id: &str) -> Result<(Arc<Connection>, String)> {
     if !jmap::valid_id(account_id) {
         return Err("Invalid account identifier.");
     }
-    let active = slot(state)?
-        .active
-        .clone()
-        .ok_or("Connect to a JMAP account first.")?;
-    if !active.accounts.contains_key(account_id) {
-        return Err("The JMAP account is not connected.");
-    }
-    Ok(active)
+    slot(state)?
+        .accounts
+        .get(account_id)
+        .cloned()
+        .ok_or("The JMAP account is not connected.")
+}
+
+fn account_key(server: &Url, username: &str, remote: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(format!("{}\0{}\0{}", server, username, remote).as_bytes());
+    format!(
+        "jmap-{}",
+        digest
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    )
 }
 
 impl Connection {
@@ -211,7 +221,6 @@ pub async fn jmap_connect(
     let generation = {
         let mut slot = slot(state)?;
         slot.generation = slot.generation.wrapping_add(1);
-        slot.active = None;
         slot.generation
     };
     let client = Client::builder()
@@ -225,6 +234,9 @@ pub async fn jmap_connect(
     let bytes = bounded(client.get(url.clone()).header(AUTHORIZATION, auth.clone())).await?;
     let session: Session = serde_json::from_slice(&bytes)
         .map_err(|_| "The provider did not return a valid JMAP session.")?;
+    if session.username.trim().is_empty() || session.username.len() > 1024 {
+        return Err("The provider did not return a valid JMAP account identity.");
+    }
     if session.capabilities.get(CORE).is_none() || session.capabilities.get(MAIL).is_none() {
         return Err("This endpoint does not advertise JMAP Mail support.");
     }
@@ -257,23 +269,39 @@ pub async fn jmap_connect(
     if slot.generation != generation {
         return Err("The sign-in was replaced or canceled.");
     }
-    slot.active = Some(Arc::new(Connection {
+    let active = Arc::new(Connection {
         api_url: endpoint,
         client,
         authorization: auth,
         accounts,
         submission: session.capabilities.get(SUBMISSION).is_some(),
-    }));
+    });
+    let scoped_primary = account_key(&url, &session.username, &primary_account_id);
+    for account in &mut listed {
+        let remote = account.id.clone();
+        account.id = account_key(&url, &session.username, &remote);
+        slot.accounts
+            .insert(account.id.clone(), (active.clone(), remote));
+    }
     Ok(Connected {
         accounts: listed,
-        primary_account_id,
+        primary_account_id: scoped_primary,
     })
 }
 
 pub async fn jmap_disconnect(state: &JmapState) -> Result<()> {
     let mut slot = slot(state)?;
     slot.generation = slot.generation.wrapping_add(1);
-    slot.active = None;
+    slot.accounts.clear();
+    Ok(())
+}
+
+pub async fn jmap_disconnect_account(state: &JmapState, account_id: &str) -> Result<()> {
+    let mut slot = slot(state)?;
+    if slot.accounts.remove(account_id).is_none() {
+        return Err("The JMAP account is not connected.");
+    }
+    slot.generation = slot.generation.wrapping_add(1);
     Ok(())
 }
 
@@ -284,7 +312,7 @@ pub struct Mailboxes {
 }
 
 pub async fn jmap_mailboxes(state: &JmapState, account_id: String) -> Result<Mailboxes> {
-    let active = connection(state, &account_id)?;
+    let (active, account_id) = connection(state, &account_id)?;
     let request = jmap::mailbox_request(&account_id).map_err(|_| "Invalid account identifier.")?;
     let bytes = active
         .call(&serde_json::to_value(request).map_err(|_| "Could not form the mailbox request.")?)
@@ -474,7 +502,7 @@ pub async fn jmap_email_query(
         }
         filter["text"] = json!(search);
     }
-    let active = connection(state, &account_id)?;
+    let (active, account_id) = connection(state, &account_id)?;
     let bytes = active.call(&json!({"using":[CORE,MAIL],"methodCalls":[
         ["Email/query", {"accountId":account_id,"filter":filter,"position":position,"limit":limit,
             "calculateTotal":true,"sort":[{"property":"receivedAt","isAscending":false}]},"query"],
@@ -530,7 +558,7 @@ pub async fn jmap_email_get(
     if !jmap::valid_id(&email_id) {
         return Err("Invalid message identifier.");
     }
-    let active = connection(state, &account_id)?;
+    let (active, account_id) = connection(state, &account_id)?;
     let properties: Vec<_> = SUMMARY
         .iter()
         .copied()
@@ -595,9 +623,8 @@ impl Connection {
 }
 
 pub async fn jmap_identities(state: &JmapState, account_id: String) -> Result<Vec<Identity>> {
-    connection(state, &account_id)?
-        .identities(&account_id)
-        .await
+    let (active, account_id) = connection(state, &account_id)?;
+    active.identities(&account_id).await
 }
 
 fn valid_address(value: &str) -> bool {
@@ -747,7 +774,8 @@ pub async fn jmap_send(
     {
         return Err("Check the message recipients, subject and length.");
     }
-    let active = connection(state, &account_id)?;
+    let connected_account_id = account_id.clone();
+    let (active, account_id) = connection(state, &account_id)?;
     let identity = active
         .identities(&account_id)
         .await?
@@ -771,7 +799,7 @@ pub async fn jmap_send(
         .map(|m| m.id.as_str())
         .ok_or("This account has no Sent mailbox.")?;
     // Ensure switching/disconnecting accounts during validation is not treated as send authorization.
-    if !Arc::ptr_eq(&connection(state, &account_id)?, &active) {
+    if !Arc::ptr_eq(&connection(state, &connected_account_id)?.0, &active) {
         return Err("The account changed before sending.");
     }
     match active.call(&send_request(&account_id,&identity,draft_id,sent_id,&to,&subject,&text_body)).await {
@@ -785,6 +813,45 @@ pub async fn jmap_send(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn connection_identity_separates_canonical_users_and_servers_with_the_same_remote_id() {
+        let server = parse_url("https://mail.example.test/session").unwrap();
+        let other = parse_url("https://other.example.test/session").unwrap();
+        let personal = account_key(&server, "Alice", "1");
+        let work = account_key(&server, "alice", "1");
+        assert_ne!(personal, work);
+        assert_ne!(personal, account_key(&other, "Alice", "1"));
+        assert_eq!(personal, account_key(&server, "Alice", "1"));
+        assert!(jmap::valid_id(&personal));
+        let state = JmapState::default();
+        let make_connection = || {
+            Arc::new(Connection {
+                api_url: server.clone(),
+                client: Client::new(),
+                authorization: HeaderValue::from_static("Bearer fixture"),
+                accounts: Default::default(),
+                submission: false,
+            })
+        };
+        let one = make_connection();
+        let two = make_connection();
+        slot(&state)
+            .unwrap()
+            .accounts
+            .insert(personal.clone(), (one.clone(), "1".into()));
+        slot(&state)
+            .unwrap()
+            .accounts
+            .insert(work.clone(), (two.clone(), "1".into()));
+        let (resolved, remote) = connection(&state, &personal).unwrap();
+        assert!(Arc::ptr_eq(&resolved, &one));
+        assert_eq!(remote, "1");
+        assert!(Arc::ptr_eq(&connection(&state, &work).unwrap().0, &two));
+        slot(&state).unwrap().accounts.remove(&personal);
+        assert!(connection(&state, &personal).is_err());
+        assert!(connection(&state, &work).is_ok());
+    }
+
     #[test]
     fn binds_api_and_credentials_to_exact_secure_origin() {
         let session = parse_url("https://mail.example.test/session").unwrap();

@@ -280,8 +280,8 @@ pub fn run_cleanup(
         |imap, targets, destination| {
             let slot = state.0.lock().map_err(|_| "Gmail session unavailable.")?;
             if !slot
-                .credential
-                .as_ref()
+                .credentials
+                .get(&credentials.account_id)
                 .is_some_and(|active| Arc::ptr_eq(active, &credentials))
             {
                 return Err("Gmail account changed. No mail was moved.");

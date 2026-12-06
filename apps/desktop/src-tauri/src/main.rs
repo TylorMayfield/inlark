@@ -4,23 +4,34 @@ mod calendar_commands;
 mod calendar_feeds;
 mod codex_commands;
 mod codex_hook;
+mod codex_mail;
 mod contacts;
 mod contacts_commands;
+mod local_tool_commands;
+mod local_tools;
+mod local_process;
+mod docker;
+mod docker_commands;
+mod storage;
+mod storage_commands;
 mod subscription_commands;
 mod subscription_store;
 
+mod github_commands;
 mod gmail_cleanup_commands;
 mod gmail_commands;
 mod gmail_drafts;
 mod gmail_followups;
 mod gmail_schedule;
+mod google_commands;
 mod jmap_commands;
 mod mail_link;
 mod profile;
 mod project_commands;
 mod projects;
+mod repository_commands;
 
-use inlark_tauri_preview::jmap_live;
+use inlark_tauri_preview::{github, jmap_live, repositories};
 use profile::{PreviewProfile, Theme};
 use serde::Serialize;
 use tauri::{webview::NewWindowResponse, Manager, State, Url, WebviewWindowBuilder};
@@ -88,16 +99,42 @@ async fn open_mail_link(url: String) -> Result<(), &'static str> {
 }
 
 fn main() {
+    // Configure libgit2 globals before Tauri creates worker threads.
+    unsafe { inlark_tauri_preview::repository_worktree::initialize_network() }
+        .expect("could not initialize repository networking");
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             preview_runtime_info,
             preview_set_theme,
             open_mail_link,
+            google_commands::google_status,
+            google_commands::google_connect,
+            google_commands::google_cancel_connect,
+            google_commands::google_calendar_list,
+            google_commands::google_calendar_events,
+            google_commands::google_calendar_event,
+            google_commands::google_calendar_create,
+            google_commands::google_calendar_update,
+            google_commands::google_calendar_delete,
             codex_commands::codex_enabled,
             codex_commands::codex_set_enabled,
             codex_commands::codex_status,
-            codex_commands::codex_update,
             codex_commands::codex_run,
+            codex_commands::codex_plan_mail,
+            local_tool_commands::local_tools_status,
+            local_tool_commands::local_tool_manage,
+            docker_commands::docker_overview,
+            docker_commands::docker_container_action,
+            docker_commands::docker_container_logs,
+            docker_commands::docker_open_desktop,
+            storage_commands::storage_locations,
+            storage_commands::storage_scan_start,
+            storage_commands::storage_scan_status,
+            storage_commands::storage_scan_cancel,
+            storage_commands::storage_folder,
+            storage_commands::storage_reveal,
+            storage_commands::storage_trash,
             calendar_commands::calendar_feeds_list,
             calendar_commands::calendar_feeds_add,
             calendar_commands::calendar_feeds_remove,
@@ -109,6 +146,27 @@ fn main() {
             project_commands::projects_edit,
             project_commands::projects_link,
             project_commands::projects_open,
+            project_commands::projects_link_repository,
+            github_commands::github_connection,
+            github_commands::github_connect,
+            github_commands::github_disconnect,
+            github_commands::github_repositories,
+            github_commands::github_repository,
+            repository_commands::repository_choose_folder,
+            repository_commands::repository_local_status,
+            repository_commands::repository_clone,
+            repository_commands::repository_attach,
+            repository_commands::repository_diff,
+            repository_commands::repository_stage,
+            repository_commands::repository_commit,
+            repository_commands::repository_create_branch,
+            repository_commands::repository_switch_branch,
+            repository_commands::repository_fetch,
+            repository_commands::repository_pull,
+            repository_commands::repository_push,
+            repository_commands::repository_reveal,
+            repository_commands::repository_create_pull_request,
+            repository_commands::repository_find_pull_request,
             subscription_commands::gmail_subscriptions_list,
             subscription_commands::gmail_subscriptions_scan,
             subscription_commands::gmail_subscriptions_unsubscribe,
@@ -124,6 +182,7 @@ fn main() {
             jmap_commands::jmap_identities,
             jmap_commands::jmap_send,
             gmail_commands::gmail_connect,
+            gmail_commands::gmail_restore,
             gmail_commands::gmail_disconnect,
             gmail_commands::gmail_mailboxes,
             gmail_commands::gmail_email_query,
@@ -145,7 +204,9 @@ fn main() {
             gmail_followups::gmail_followup_check,
             gmail_followups::gmail_followup_resolve,
             gmail_commands::gmail_set_read,
+            gmail_commands::gmail_set_starred,
             gmail_commands::gmail_archive,
+            gmail_commands::gmail_trash,
             gmail_commands::gmail_drafts_supported,
             gmail_commands::gmail_draft_load,
             gmail_commands::gmail_draft_save,
@@ -153,8 +214,13 @@ fn main() {
         ])
         .setup(|app| {
             app.manage(jmap_live::JmapState::default());
-            app.manage(inlark_tauri_preview::gmail::GmailState::default());
             let profile = app.path().app_data_dir()?;
+            app.manage(std::sync::Arc::new(storage::Storage::new(
+                app.path().home_dir()?, profile.clone(),
+            )));
+            app.manage(inlark_tauri_preview::gmail::GmailState::persistent(
+                &profile,
+            ));
             app.manage(std::sync::Arc::new(codex_hook::CodexHook::new(
                 profile.clone(),
             )));
@@ -165,6 +231,8 @@ fn main() {
             app.manage(calendar_feeds::FeedStore::new(profile.clone()));
             app.manage(contacts::Store::new(profile.clone()));
             app.manage(projects::Store::new(profile.clone()));
+            app.manage(std::sync::Arc::new(github::GitHub::new(&profile)?));
+            app.manage(std::sync::Arc::new(inlark_tauri_preview::repository_worktree::Worktrees::new(&profile)));
             app.manage(subscription_store::Store::new(profile.clone()));
             app.manage(PreviewProfile::new(profile));
             let config = app.config();

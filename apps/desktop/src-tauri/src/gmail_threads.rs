@@ -5,12 +5,15 @@ use imap_proto::{
     parser::parse_response,
     types::{AttributeValue, Response},
 };
+use serde::Serialize;
+use serde_json::json;
+use std::collections::{HashMap, HashSet};
 use std::{
     collections::BTreeMap,
     io::{Read, Write},
 };
 
-const MAX_INBOX_SCAN: u32 = 20_000;
+const MAX_FOLDER_SCAN: u32 = 20_000;
 const MAX_SEARCH_HITS: usize = 5_000;
 const SEARCH_FETCH_BATCH: usize = 400;
 const THREAD_FIELDS: &str = "(UID FLAGS X-GM-THRID X-GM-MSGID)";
@@ -69,6 +72,72 @@ fn thread_key(thread: u64) -> String {
     format!("gmail-thread:{thread}")
 }
 
+/// Stable Gmail identities survive a move, unlike folder-local IMAP UIDs.
+pub(super) fn action_message_ids<T: Read + Write>(
+    imap: &mut imap::Session<T>,
+    uids: &[u32],
+) -> Result<Vec<(u32, u64)>> {
+    let mut identities = Vec::with_capacity(uids.len());
+    let mut unique = HashSet::new();
+    for batch in uids.chunks(SEARCH_FETCH_BATCH) {
+        let set = batch
+            .iter()
+            .map(u32::to_string)
+            .collect::<Vec<_>>()
+            .join(",");
+        let rows = metadata(imap, &format!("UID FETCH {set} {THREAD_FIELDS}"))?;
+        for uid in batch {
+            let row = rows
+                .iter()
+                .find(|row| row.uid == *uid)
+                .ok_or("Gmail could not identify these messages for retry.")?;
+            if !unique.insert(row.message) {
+                return Err("Gmail returned duplicate message identifiers.");
+            }
+            identities.push((*uid, row.message));
+        }
+    }
+    Ok(identities)
+}
+
+/// Resolve a grouped row within the already-selected source mailbox. Every
+/// candidate is verified again before a mutation can use the resulting UID set.
+pub(super) fn action_uids<T: Read + Write>(
+    imap: &mut imap::Session<T>,
+    uid: u32,
+) -> Result<Vec<u32>> {
+    let anchor = metadata(imap, &format!("UID FETCH {uid} {THREAD_FIELDS}"))?
+        .into_iter()
+        .find(|row| row.uid == uid && !row.draft)
+        .ok_or("Gmail did not identify this conversation. Reload the folder to check.")?;
+    let mut ids = imap
+        .uid_search(format!("X-GM-THRID {} UNDRAFT", anchor.thread))
+        .map_err(|_| "Could not identify this conversation's messages.")?
+        .into_iter()
+        .filter(|id| *id > 0)
+        .collect::<Vec<_>>();
+    if !ids.contains(&uid) || ids.len() > MAX_SEARCH_HITS {
+        return Err("The Gmail conversation changed or is too large. Reload the folder to check.");
+    }
+    ids.sort_unstable();
+    for batch in ids.chunks(SEARCH_FETCH_BATCH) {
+        let set = batch
+            .iter()
+            .map(u32::to_string)
+            .collect::<Vec<_>>()
+            .join(",");
+        let rows = metadata(imap, &format!("UID FETCH {set} {THREAD_FIELDS}"))?;
+        if batch.iter().any(|uid| {
+            !rows
+                .iter()
+                .any(|row| row.uid == *uid && row.thread == anchor.thread && !row.draft)
+        }) {
+            return Err("The Gmail conversation changed. No messages were changed.");
+        }
+    }
+    Ok(ids)
+}
+
 #[derive(Clone, Copy)]
 struct Group {
     latest: Meta,
@@ -77,7 +146,7 @@ struct Group {
     starred: bool,
 }
 
-fn group_inbox(mut rows: Vec<Meta>) -> Vec<Group> {
+fn group_messages(mut rows: Vec<Meta>) -> Vec<Group> {
     rows.sort_unstable_by_key(|row| std::cmp::Reverse(row.seq));
     let mut groups: Vec<Group> = Vec::new();
     let mut by_thread = HashMap::new();
@@ -135,7 +204,7 @@ fn get_summaries<T: Read + Write>(
     Ok(out)
 }
 
-pub(super) fn inbox_page<T: Read + Write>(
+pub(super) fn folder_page<T: Read + Write>(
     imap: &mut imap::Session<T>,
     name: &str,
     folder: &str,
@@ -144,7 +213,7 @@ pub(super) fn inbox_page<T: Read + Write>(
 ) -> Result<Option<Page>> {
     let mailbox = imap
         .examine(name)
-        .map_err(|_| "Gmail could not open Inbox.")?;
+        .map_err(|_| "Gmail could not open that folder.")?;
     let epoch = mailbox_epoch(&mailbox)?;
     if mailbox.exists == 0 {
         return Ok(Some(Page {
@@ -154,8 +223,8 @@ pub(super) fn inbox_page<T: Read + Write>(
         }));
     }
     // Fail open to the standard message list on very large mailboxes or if
-    // the server cannot supply complete metadata. Never hide an inbox row.
-    if mailbox.exists > MAX_INBOX_SCAN || !has_extension(imap) {
+    // the server cannot supply complete metadata. Never hide a folder row.
+    if mailbox.exists > MAX_FOLDER_SCAN || !has_extension(imap) {
         return Ok(None);
     }
     let command = format!("FETCH 1:{} {THREAD_FIELDS}", mailbox.exists);
@@ -220,7 +289,7 @@ fn grouped_page<T: Read + Write>(
     limit: u32,
     rows: Vec<Meta>,
 ) -> Result<Page> {
-    let all = group_inbox(rows);
+    let all = group_messages(rows);
     let total = all.len() as u64;
     let page = all
         .into_iter()
@@ -378,6 +447,7 @@ fn read_conversation<T: Read + Write>(
 mod tests {
     use super::*;
     use std::io::Cursor;
+    use std::sync::{Arc, Mutex};
 
     struct Wire(Cursor<Vec<u8>>, Arc<Mutex<Vec<u8>>>);
     impl Read for Wire {
@@ -463,7 +533,7 @@ mod tests {
             a4 OK metadata\r\n{}a5 OK headers\r\n* SEARCH 504\r\na6 OK importance\r\n",
             header(4,504,"newest","")
         ));
-        let page = inbox_page(&mut client, "INBOX", &folder_id("INBOX"), 0, 1)
+        let page = folder_page(&mut client, "INBOX", &folder_id("INBOX"), 0, 1)
             .unwrap()
             .unwrap();
         assert_eq!(page.total, Some(2));
@@ -479,6 +549,53 @@ mod tests {
         assert!(commands.contains("UID FETCH 504 (UID FLAGS INTERNALDATE BODY.PEEK[HEADER]"));
         assert!(!commands.contains("UID FETCH 501"));
         assert!(!commands.contains(" STORE "));
+    }
+
+    #[test]
+    fn localized_starred_groups_before_paging_using_gmail_identity() {
+        let name = "[Gmail]/Suivis";
+        let folder = folder_id(name);
+        for (position, uid, size, thread) in [(0, 504, 3, 700), (1, 502, 1, 800)] {
+            let (mut client, log) = wire(format!(
+                "* LIST (\\HasNoChildren \\Flagged) \"/\" \"{name}\"\r\na2 OK list\r\n\
+                 * 4 EXISTS\r\n* OK [UIDVALIDITY 42] fixture\r\na3 OK examine\r\n\
+                 {CAPABILITY}a4 OK capabilities\r\n\
+                 * 4 FETCH (UID 504 FLAGS (\\Seen \\Flagged) X-GM-THRID 700 X-GM-MSGID 6004)\r\n\
+                 * 1 FETCH (UID 501 FLAGS (\\Flagged) X-GM-THRID 700 X-GM-MSGID 6001)\r\n\
+                 * 3 FETCH (UID 503 FLAGS (\\Seen \\Flagged) X-GM-THRID 700 X-GM-MSGID 6003)\r\n\
+                 * 2 FETCH (UID 502 FLAGS (\\Seen \\Flagged) X-GM-THRID 800 X-GM-MSGID 6002)\r\n\
+                 a5 OK metadata\r\n{}a6 OK headers\r\n* SEARCH\r\na7 OK importance\r\n",
+                header(if uid == 504 { 4 } else { 2 }, uid, "latest", "")
+            ));
+            let page = mailbox::query_page(&mut client, name, &folder, position, 1, "ALL").unwrap();
+            assert_eq!((page.position, page.total), (position, Some(2)));
+            assert_eq!(page.emails.len(), 1);
+            let row = &page.emails[0];
+            assert_eq!(row.id, email_id(&folder, 42, uid));
+            assert_eq!(row.thread_id, format!("gmail-thread:{thread}"));
+            assert_eq!(row.thread_size, Some(size));
+            assert_eq!(row.keywords["$flagged"], true);
+            assert_eq!(row.keywords["$seen"], position != 0);
+            let commands = String::from_utf8(log.lock().unwrap().clone()).unwrap();
+            assert!(commands.contains("FETCH 1:4 (UID FLAGS X-GM-THRID X-GM-MSGID)"));
+            assert!(commands.contains(&format!("UID FETCH {uid} (UID FLAGS INTERNALDATE")));
+            assert!(!commands.contains(" STORE "));
+        }
+    }
+
+    #[test]
+    fn a_folder_named_starred_without_the_special_use_role_stays_message_based() {
+        let name = "Starred";
+        let folder = folder_id(name);
+        let (mut client, _) = wire(format!(
+            "* LIST (\\HasNoChildren) \"/\" \"{name}\"\r\na2 OK list\r\n\
+             * 1 EXISTS\r\n* OK [UIDVALIDITY 42] fixture\r\na3 OK examine\r\n\
+             {}a4 OK headers\r\n* SEARCH\r\na5 OK importance\r\n",
+            header(1, 501, "single", "")
+        ));
+        let page = mailbox::query_page(&mut client, name, &folder, 0, 30, "ALL").unwrap();
+        assert_eq!(page.total, Some(1));
+        assert_eq!(page.emails[0].thread_size, None);
     }
 
     #[test]

@@ -313,8 +313,8 @@ pub fn checked_target_for(
         .lock()
         .map_err(|_| "The Gmail session is unavailable.")?;
     if !slot
-        .credential
-        .as_ref()
+        .credentials
+        .get(&creds.account_id)
         .is_some_and(|active| std::sync::Arc::ptr_eq(active, &creds))
     {
         return Err("The Gmail account changed; reload before unsubscribing.");

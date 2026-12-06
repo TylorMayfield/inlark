@@ -1,0 +1,4 @@
+# Cargo reloads this on each run, including runs started by an existing Tauri
+# watcher. Executable paths resolve from this repository, not the caller's cwd.
+[target.'cfg(target_os = "macos")']
+runner = ["scripts/macos-dev-runner.mjs"]

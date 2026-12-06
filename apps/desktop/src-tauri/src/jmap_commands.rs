@@ -17,8 +17,14 @@ pub async fn jmap_connect(
 }
 
 #[tauri::command]
-pub async fn jmap_disconnect(state: State<'_, JmapState>) -> Result<()> {
-    mail::jmap_disconnect(&state).await
+pub async fn jmap_disconnect(
+    state: State<'_, JmapState>,
+    account_id: Option<String>,
+) -> Result<()> {
+    match account_id {
+        Some(account) => mail::jmap_disconnect_account(&state, &account).await,
+        None => mail::jmap_disconnect(&state).await,
+    }
 }
 
 #[tauri::command]

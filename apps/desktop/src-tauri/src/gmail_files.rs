@@ -56,7 +56,6 @@ impl Encoding {
 
 pub(super) struct Part {
     pub(super) info: AttachmentInfo,
-    pub(super) subtype: String,
     path: Vec<u32>,
     charset: String,
     encoding: Encoding,
@@ -167,7 +166,6 @@ fn part(
         format!("attachment-{id}")
     };
     let filename = clean_filename(attachment_name(common).unwrap_or(""), &default);
-    let subtype = common.ty.subtype.to_ascii_lowercase();
     Part {
         info: AttachmentInfo {
             id,
@@ -175,7 +173,6 @@ fn part(
             content_type: mime_type(&format!("{}/{}", common.ty.ty, common.ty.subtype)),
             size: other.octets,
         },
-        subtype,
         path,
         encoding: Encoding::new(&other.transfer_encoding),
         charset: param(&common.ty.params, "charset")
@@ -191,6 +188,12 @@ struct Walk {
     plain: Option<Part>,
     html: Option<Part>,
     nodes: usize,
+}
+
+pub(super) struct MessageParts {
+    pub(super) attachments: Vec<Part>,
+    pub(super) plain: Option<Part>,
+    pub(super) html: Option<Part>,
 }
 
 impl Walk {
@@ -242,7 +245,7 @@ impl Walk {
 pub(super) fn message_parts<T: Read + Write>(
     imap: &mut imap::Session<T>,
     uid: u32,
-) -> Result<(Vec<Part>, Option<Part>)> {
+) -> Result<MessageParts> {
     let found = imap
         .uid_fetch(uid.to_string(), "(UID BODYSTRUCTURE)")
         .map_err(|_| "Gmail could not list this message's MIME parts.")?;
@@ -253,7 +256,13 @@ pub(super) fn message_parts<T: Read + Write>(
         .ok_or("Gmail did not return the attachment and body structure.")?;
     let mut walker = Walk::default();
     walker.visit(structure, &mut Vec::new())?;
-    Ok((walker.attachments, walker.plain.or(walker.html)))
+    // Keep both alternatives: the reader displays HTML by default and uses the
+    // sender's plain text for its fallback, replies and forwards.
+    Ok(MessageParts {
+        attachments: walker.attachments,
+        plain: walker.plain,
+        html: walker.html,
+    })
 }
 
 fn part_bytes<T: Read + Write>(
@@ -306,7 +315,13 @@ pub(super) fn read_text<T: Read + Write>(
     let text = parsed
         .get_body()
         .map_err(|_| "Gmail returned unreadable message text.")?;
-    Ok(text.chars().take(128_000).collect())
+    // The wire fetch is already bounded by MAX_BODY. Cutting HTML at an arbitrary
+    // character can remove its layout or leave the document inside a style tag.
+    if part.info.content_type == "text/html" {
+        Ok(text)
+    } else {
+        Ok(text.chars().take(128_000).collect())
+    }
 }
 
 pub fn attachment_get(
@@ -341,7 +356,7 @@ pub(super) fn read_attachment<T: Read + Write>(
         return Err("The Gmail folder changed; reload before downloading this attachment.");
     }
     let part = message_parts(imap, uid)?
-        .0
+        .attachments
         .into_iter()
         .find(|part| part.info.id == part_id)
         .ok_or("This Gmail attachment is no longer available.")?;

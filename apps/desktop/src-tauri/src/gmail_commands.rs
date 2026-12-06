@@ -22,13 +22,27 @@ pub async fn gmail_connect(
     state: State<'_, GmailState>,
     username: String,
     password: String,
+    remember: Option<bool>,
 ) -> Result<Connected> {
     let state = state.inner().clone();
-    blocking(move || mail::connect(&state, username, password)).await
+    blocking(move || mail::connect(&state, username, password, remember.unwrap_or(true))).await
 }
 #[tauri::command]
-pub async fn gmail_disconnect(state: State<'_, GmailState>) -> Result<()> {
-    mail::disconnect(&state)
+pub async fn gmail_restore(state: State<'_, GmailState>) -> Result<Option<Connected>> {
+    let state = state.inner().clone();
+    blocking(move || mail::restore(&state)).await
+}
+#[tauri::command]
+pub async fn gmail_disconnect(
+    state: State<'_, GmailState>,
+    account_id: Option<String>,
+) -> Result<()> {
+    let state = state.inner().clone();
+    blocking(move || match account_id {
+        Some(account) => mail::disconnect_account(&state, &account),
+        None => mail::disconnect(&state),
+    })
+    .await
 }
 #[tauri::command]
 pub async fn gmail_mailboxes(state: State<'_, GmailState>, account_id: String) -> Result<Folders> {
@@ -88,9 +102,40 @@ pub async fn gmail_set_read(
     account_id: String,
     email_id: String,
     read: bool,
+    conversation: Option<bool>,
 ) -> Result<()> {
     let state = state.inner().clone();
-    blocking(move || mail::set_read(&state, &account_id, &email_id, read)).await
+    blocking(move || {
+        mail::set_read(
+            &state,
+            &account_id,
+            &email_id,
+            read,
+            conversation.unwrap_or(false),
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn gmail_set_starred(
+    state: State<'_, GmailState>,
+    account_id: String,
+    email_id: String,
+    starred: bool,
+    conversation: Option<bool>,
+) -> Result<()> {
+    let state = state.inner().clone();
+    blocking(move || {
+        mail::set_starred(
+            &state,
+            &account_id,
+            &email_id,
+            starred,
+            conversation.unwrap_or(false),
+        )
+    })
+    .await
 }
 
 #[tauri::command]
@@ -98,9 +143,37 @@ pub async fn gmail_archive(
     state: State<'_, GmailState>,
     account_id: String,
     email_id: String,
+    conversation: Option<bool>,
 ) -> Result<()> {
     let state = state.inner().clone();
-    blocking(move || mail::archive(&state, &account_id, &email_id)).await
+    blocking(move || {
+        mail::archive(
+            &state,
+            &account_id,
+            &email_id,
+            conversation.unwrap_or(false),
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn gmail_trash(
+    state: State<'_, GmailState>,
+    account_id: String,
+    email_id: String,
+    conversation: Option<bool>,
+) -> Result<()> {
+    let state = state.inner().clone();
+    blocking(move || {
+        mail::trash(
+            &state,
+            &account_id,
+            &email_id,
+            conversation.unwrap_or(false),
+        )
+    })
+    .await
 }
 
 #[tauri::command]
