@@ -15,6 +15,8 @@ pub struct Draft {
     pub submission_pending: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub threading: Option<inlark_tauri_preview::gmail::Threading>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_source_id: Option<String>,
 }
 
 #[cfg(unix)]
@@ -61,6 +63,11 @@ mod unix {
         fn validate(&self) -> Result<()> {
             if let Some(thread) = &self.threading {
                 thread.validate()?;
+            }
+            if self.reply_source_id.as_ref().is_some_and(|id| {
+                id.is_empty() || id.len() > 2048 || id.chars().any(char::is_control)
+            }) {
+                return Err("The reply's original message reference is invalid.");
             }
             if [&self.recipient, &self.cc, &self.bcc]
                 .iter()
@@ -151,6 +158,15 @@ mod unix {
             draft.validate()?;
             let locked = self.lock(account)?;
             locked.check_not_pending()?;
+            if let Some(saved) = locked.load()? {
+                // Sending normalizes addresses; the source belongs to the reply content.
+                if saved.body == draft.body
+                    && saved.subject == draft.subject
+                    && saved.threading == draft.threading
+                {
+                    draft.reply_source_id = saved.reply_source_id;
+                }
+            }
             draft.submission_pending = true;
             // Persist before opening SMTP. A crash anywhere after this point fails closed.
             locked.write(&draft)?;
@@ -238,6 +254,14 @@ mod unix {
         directory: &'a Path,
         target: PathBuf,
         _lock: File,
+    }
+
+    impl Drop for Locked<'_> {
+        fn drop(&mut self) {
+            // Explicit release also handles a concurrent spawn briefly inheriting
+            // the descriptor before exec closes it on Unix.
+            let _ = self._lock.unlock();
+        }
     }
 
     impl Locked<'_> {
@@ -380,6 +404,7 @@ mod tests {
             body: "Private text\nwith formatting.".into(),
             submission_pending: false,
             threading: None,
+            reply_source_id: None,
         }
     }
     #[test]
@@ -389,6 +414,38 @@ mod tests {
         ).unwrap();
         assert!(old.cc.is_empty() && old.bcc.is_empty());
         assert!(old.submission_pending);
+        assert!(old.reply_source_id.is_none());
+    }
+
+    #[test]
+    fn reply_source_survives_restart_and_rejected_submission() {
+        use inlark_tauri_preview::gmail::SendOutcome;
+        let temp = Temp::new();
+        let store = temp.store();
+        let mut saved = draft();
+        saved.recipient = "example@example.test  ".into();
+        saved.reply_source_id = Some("original-email".into());
+        store.save(A, saved.clone()).unwrap();
+        assert_eq!(temp.store().load(A), Ok(Some(saved.clone())));
+        let result = store.submit(A, draft(), || {
+            Ok(SendOutcome::Rejected {
+                reason: "Try later".into(),
+            })
+        });
+        assert!(result.is_ok());
+        saved.recipient = draft().recipient;
+        assert_eq!(store.load(A), Ok(Some(saved)));
+    }
+
+    #[test]
+    fn invalid_reply_source_does_not_replace_saved_draft() {
+        let temp = Temp::new();
+        let store = temp.store();
+        store.save(A, draft()).unwrap();
+        let mut invalid = draft();
+        invalid.reply_source_id = Some("bad\nreference".into());
+        assert!(store.save(A, invalid).is_err());
+        assert_eq!(store.load(A), Ok(Some(draft())));
     }
 
     #[test]
@@ -404,6 +461,7 @@ mod tests {
                 body: String::new(),
                 submission_pending: false,
                 threading: None,
+                reply_source_id: None,
             };
             store.save(A, draft.clone()).unwrap();
             assert_eq!(temp.store().load(A), Ok(Some(draft)));
@@ -561,6 +619,7 @@ mod tests {
             body: String::new(),
             submission_pending: false,
             threading: None,
+            reply_source_id: None,
         };
         assert!(store.save(A, empty).is_err());
         assert!(store.clear(A, false, None).is_err());

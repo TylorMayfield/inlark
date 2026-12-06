@@ -10,6 +10,8 @@ mod contacts_commands;
 mod local_tool_commands;
 mod local_tools;
 mod local_process;
+#[cfg(windows)]
+mod local_process_windows;
 mod docker;
 mod docker_commands;
 mod storage;
@@ -30,6 +32,12 @@ mod profile;
 mod project_commands;
 mod projects;
 mod repository_commands;
+mod repository_dependencies;
+mod repository_tasks;
+mod repository_task_events;
+mod repository_checks;
+mod repository_check_commands;
+mod repository_project_commands;
 
 use inlark_tauri_preview::{github, jmap_live, repositories};
 use profile::{PreviewProfile, Theme};
@@ -167,6 +175,20 @@ fn main() {
             repository_commands::repository_reveal,
             repository_commands::repository_create_pull_request,
             repository_commands::repository_find_pull_request,
+            repository_project_commands::repository_dependencies,
+            repository_project_commands::repository_dependencies_saved,
+            repository_check_commands::repository_check_environment,
+            repository_check_commands::repository_check_configure,
+            repository_check_commands::repository_check_runs,
+            repository_check_commands::repository_check_start,
+            repository_check_commands::repository_check_cancel,
+            repository_check_commands::repository_check_scaffold,
+            repository_check_commands::repository_screens,
+            repository_check_commands::repository_screen_image,
+            repository_project_commands::repository_tasks,
+            repository_project_commands::repository_task_create,
+            repository_project_commands::repository_task_start,
+            repository_project_commands::repository_task_reply,
             subscription_commands::gmail_subscriptions_list,
             subscription_commands::gmail_subscriptions_scan,
             subscription_commands::gmail_subscriptions_unsubscribe,
@@ -233,6 +255,9 @@ fn main() {
             app.manage(projects::Store::new(profile.clone()));
             app.manage(std::sync::Arc::new(github::GitHub::new(&profile)?));
             app.manage(std::sync::Arc::new(inlark_tauri_preview::repository_worktree::Worktrees::new(&profile)));
+            app.manage(std::sync::Arc::new(repository_tasks::Store::new(profile.clone())));
+            app.manage(std::sync::Arc::new(repository_dependencies::Cache::new(profile.clone())));
+            app.manage(std::sync::Arc::new(repository_checks::Store::new(profile.clone())));
             app.manage(subscription_store::Store::new(profile.clone()));
             app.manage(PreviewProfile::new(profile));
             let config = app.config();

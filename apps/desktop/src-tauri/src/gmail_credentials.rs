@@ -52,6 +52,24 @@ impl SystemStore {
 
 impl CredentialStore for SystemStore {
     fn load(&self) -> Result<Vec<SavedLogin>> {
+        // Windows reports a child of a regular file as NotFound. Validate the profile
+        // itself first so that an invalid profile cannot fall through to the keychain.
+        if let Some(profile) = self.session_only.parent() {
+            match fs::metadata(profile) {
+                Ok(metadata) if metadata.is_dir() => (),
+                Ok(_) => {
+                    return Err(
+                        "Could not read your Gmail sign-in preference. Connect your account again.",
+                    )
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
+                Err(_) => {
+                    return Err(
+                        "Could not read your Gmail sign-in preference. Connect your account again.",
+                    )
+                }
+            }
+        }
         // This nonsecret preference also prevents an older login from resurfacing
         // if the OS store couldn't be reached during a session-only sign-in.
         match fs::metadata(&self.session_only) {

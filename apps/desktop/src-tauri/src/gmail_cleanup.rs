@@ -14,7 +14,6 @@ use std::{
 };
 
 pub const MAX_CLEANUP_RULES: usize = 12;
-const MAX_CANDIDATES: usize = 240;
 const MAX_MOVES: usize = 25;
 const DAY: i64 = 86_400;
 
@@ -64,7 +63,7 @@ impl CleanupRule {
 
     fn matches(&self, sender: &str, received: i64, seen: bool, now: i64) -> bool {
         self.sender.eq_ignore_ascii_case(sender)
-            && received > self.created_at
+            && received > 0
             && received <= self.cutoff(now)
             && (!self.keep_unread || seen)
     }
@@ -111,22 +110,17 @@ fn plan<T: Read + Write>(
     for rule in rules {
         // IMAP search compares day-level server dates. Add timezone slack, then
         // use exact server INTERNALDATE, never a sender-controlled Date header.
-        let floor =
-            imap_date(rule.created_at.saturating_sub(2 * DAY)).ok_or("Invalid cleanup date.")?;
         let ceiling =
             imap_date(rule.cutoff(now).saturating_add(2 * DAY)).ok_or("Invalid cleanup date.")?;
         let seen = if rule.keep_unread { " SEEN" } else { "" };
         let filter = format!(
-            r#"FROM "{}" SINCE {floor} BEFORE {ceiling} UNFLAGGED UNDRAFT UNDELETED{seen}"#,
+            r#"FROM "{}" BEFORE {ceiling} UNFLAGGED UNDRAFT UNDELETED{seen}"#,
             rule.sender
         );
         let found = imap
             .uid_search(filter)
             .map_err(|_| "Gmail could not search for cleanup candidates.")?;
         candidates.extend(found.into_iter().filter(|&u| u > 0));
-        if candidates.len() > MAX_CANDIDATES {
-            return Err("Too many matches to clean up safely; no mail was moved.");
-        }
     }
     let mut uids: Vec<_> = candidates.iter().copied().collect();
     uids.sort_unstable();
@@ -198,6 +192,11 @@ fn plan<T: Read + Write>(
                 }
             }
         }
+        // A large existing backlog is normal. Verify in small batches and move
+        // at most MAX_MOVES per check instead of refusing all cleanup.
+        if selected.len() >= MAX_MOVES {
+            break;
+        }
     }
     let mut unique_ids = HashSet::new();
     Ok(selected
@@ -263,18 +262,15 @@ pub fn run_cleanup(
     if rules.len() > MAX_CLEANUP_RULES || rules.iter().any(|r| !r.valid()) {
         return Err("Cleanup rules could not be verified. No mail was moved.");
     }
-    let mature: Vec<_> = rules
-        .iter()
-        .filter(|r| r.cutoff(now) > r.created_at)
-        .collect();
-    if mature.is_empty() {
+    if rules.is_empty() {
         return Ok(0);
     }
+    let active: Vec<_> = rules.iter().collect();
     let credentials = session(state, account)?;
     let mut imap = imap_session(&credentials)?;
     let result = apply(
         &mut imap,
-        &mature,
+        &active,
         reserved,
         now,
         |imap, targets, destination| {
@@ -336,7 +332,9 @@ mod tests {
         }
         assert!(r.matches(&r.sender, now - 3 * DAY, false, now));
         assert!(!r.matches(&r.sender, now - 3 * DAY + 1, true, now));
-        assert!(!r.matches(&r.sender, r.created_at, true, now));
+        assert!(r.matches(&r.sender, r.created_at, true, now));
+        assert!(r.matches(&r.sender, r.created_at - DAY, true, now));
+        assert!(!r.matches(&r.sender, 0, true, now));
         assert!(!r.matches(
             "shipment-tracking@amazon.com.example",
             now - 3 * DAY,
@@ -347,6 +345,34 @@ mod tests {
         assert!(exact_from(b"From: X <x@a.com>\r\nFrom: Y <y@b.com>\r\n\r\n").is_none());
         assert!(exact_from(b"From: x@a.com, y@b.com\r\n\r\n").is_none());
         assert!(exact_from(b"From: x@a.com").is_none());
+    }
+
+    #[test]
+    fn new_rules_include_existing_mail_without_waiting_for_the_rule_to_age() {
+        let now = stamp("2026-12-08T12:00:00Z");
+        let r = CleanupRule {
+            created_at: now,
+            ..rule(false)
+        };
+        assert!(r.matches(&r.sender, now - 3 * DAY, false, now));
+        assert!(r.matches(&r.sender, now - 30 * DAY, true, now));
+        assert!(!r.matches(&r.sender, now - 3 * DAY + 1, true, now));
+        let unread = CleanupRule {
+            keep_unread: true,
+            ..r.clone()
+        };
+        assert!(!unread.matches(&r.sender, now - 30 * DAY, false, now));
+        assert!(unread.matches(&r.sender, now - 30 * DAY, true, now));
+        // Reaching session validation proves a fresh rule is no longer skipped.
+        assert!(run_cleanup(
+            &GmailState::default(),
+            "missing-account",
+            &[r],
+            &HashSet::new(),
+            now,
+            |_| panic!("No connected account; must not mutate"),
+        )
+        .is_err());
     }
 
     struct Fixture(io::Cursor<Vec<u8>>, Arc<Mutex<Vec<u8>>>);
@@ -420,21 +446,66 @@ mod tests {
             &HashSet::from([3044]),
             stamp("2026-12-08T00:00:00Z"),
             |imap, targets, folder| {
-                assert_eq!(targets, &[(40, 3040)]);
+                assert_eq!(targets, &[(40, 3040), (45, 3045)]);
                 assert_eq!(folder, "[Gmail]/Corbeille");
                 imap.uid_mv(uid_set(targets.iter().map(|(uid, _)| *uid)), folder)
                     .map_err(|_| "fixture MOVE")
             },
         );
-        assert_eq!(outcome, Ok(1));
+        assert_eq!(outcome, Ok(2));
         let sent = String::from_utf8(wire.lock().unwrap().clone()).unwrap();
         assert!(
-            sent.contains(r#"UID MOVE 40 "[Gmail]/Corbeille""#),
+            sent.contains(r#"UID MOVE 40,45 "[Gmail]/Corbeille""#),
             "{sent}"
         );
         assert_eq!(sent.matches("UID MOVE ").count(), 1);
+        assert!(
+            !sent.contains(" SINCE "),
+            "Existing mail must be searched: {sent}"
+        );
         for forbidden in ["UID STORE", "UID COPY", "UID EXPUNGE", " BODY[]"] {
             assert!(!sent.contains(forbidden));
+        }
+    }
+
+    #[test]
+    fn large_backlogs_are_drained_in_small_verified_batches() {
+        for protected_count in [1u32, 40] {
+            let mut response = format!(
+                "* SEARCH {}\r\na2 OK SEARCH\r\n",
+                (1..=300)
+                    .map(|uid| uid.to_string())
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            );
+            let batches = if protected_count == 40 { 2 } else { 1 };
+            for batch in 0..batches {
+                for uid in (1 + batch * 40)..=(40 + batch * 40) {
+                    let header = "From: shipment-tracking@amazon.com\r\n\r\n";
+                    response.push_str(&format!(
+                        "* {uid} FETCH (UID {uid} FLAGS (\\Seen) INTERNALDATE \"01-Nov-2026 00:00:00 +0000\" X-GM-MSGID {} X-GM-LABELS (\\Inbox) BODY[HEADER.FIELDS (FROM)]<0> {{{}}}\r\n{header})\r\n",
+                        3000 + uid, header.len()
+                    ));
+                }
+                response.push_str(&format!("a{} OK FETCH\r\n", 3 + batch));
+            }
+            let (mut imap, wire) = fixture(&response);
+            let reserved = (3001..=3000 + protected_count).map(u64::from).collect();
+            let targets = plan(
+                &mut imap,
+                &[&rule(false)],
+                &reserved,
+                stamp("2026-12-08T00:00:00Z"),
+            )
+            .unwrap();
+            assert_eq!(targets.len(), MAX_MOVES);
+            assert_eq!(
+                targets[0],
+                (protected_count + 1, 3001 + u64::from(protected_count))
+            );
+            assert_eq!(targets[MAX_MOVES - 1].0, protected_count + MAX_MOVES as u32);
+            let sent = String::from_utf8(wire.lock().unwrap().clone()).unwrap();
+            assert_eq!(sent.matches("UID FETCH ").count(), batches as usize);
         }
     }
 

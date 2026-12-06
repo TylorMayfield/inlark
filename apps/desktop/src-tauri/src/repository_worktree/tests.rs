@@ -93,6 +93,15 @@ impl Fixture {
             .unwrap()
             .set_bool("commit.gpgsign", false)
             .unwrap();
+        // Keep fixture bytes stable under a runner's global core.autocrlf policy.
+        fs::write(
+            source.workdir().unwrap().join(".gitattributes"),
+            "* -text\n",
+        )
+        .unwrap();
+        let mut index = source.index().unwrap();
+        index.add_path(Path::new(".gitattributes")).unwrap();
+        index.write().unwrap();
         commit_file(&source, "README.md", "original\n", "Initial commit");
         let remote = url::Url::from_file_path(upstream.path())
             .unwrap()
@@ -898,4 +907,36 @@ fn commit_and_push_refuse_a_different_branch_even_at_the_same_commit() {
     .unwrap_err()
     .contains("branch changed"));
     assert!(fixture.upstream.find_reference("refs/heads/other").is_err());
+}
+
+#[test]
+fn project_task_lease_excludes_mutations_and_validates_checkout_snapshot() {
+    let fixture = Fixture::new();
+    let status = fixture.store.status("1234").unwrap().unwrap();
+    assert!(fixture
+        .store
+        .reserve_task("1234", "/different", status.branch.as_deref())
+        .is_err());
+    assert!(fixture
+        .store
+        .reserve_task("1234", &status.path, Some("different-branch"))
+        .is_err());
+    let lease = fixture
+        .store
+        .reserve_task("1234", &status.path, status.branch.as_deref())
+        .unwrap();
+    assert!(fixture.store.status("1234").unwrap().is_some());
+    assert!(fixture.store.create_branch("1234", "blocked").is_err());
+    assert!(fixture
+        .store
+        .stage("1234", &["README.md".into()], true, &status.index_version)
+        .is_err());
+    assert!(fixture
+        .store
+        .reserve_task("1234", &status.path, status.branch.as_deref())
+        .is_err());
+    let reopened = Worktrees::new(&fixture.store.profile);
+    assert!(reopened.switch_branch("1234", "main").is_err());
+    drop(lease);
+    assert!(fixture.store.create_branch("1234", "allowed").is_ok());
 }

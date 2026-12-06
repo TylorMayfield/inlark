@@ -267,7 +267,9 @@ mod tests {
         let reopened = Store::new(path.clone());
         assert_eq!(reopened.list(&one).unwrap(), rules);
         assert!(reopened.list(&two).unwrap().is_empty());
-        assert_eq!(reopened.tick(&GmailState::default(), &one), Ok(0)); // Rule is too new.
+        // New rules now check existing mail immediately, so a connected session
+        // is required rather than silently treating a new rule as ineligible.
+        assert!(reopened.tick(&GmailState::default(), &one).is_err());
         assert!(reopened
             .remove(&one, "ship@example.com")
             .unwrap()

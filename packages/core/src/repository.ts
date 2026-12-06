@@ -88,6 +88,50 @@ export interface RepositoryPullRequest {
   title: string
 }
 
+export interface RepositoryDependency {
+  manifest: string
+  section: string
+  name: string
+  declared: string
+  latest: string | null
+  problem: string | null
+}
+
+export interface RepositoryDependencyReport {
+  checkedAt: number
+  manifests: number
+  dependencies: RepositoryDependency[]
+}
+
+export interface RepositoryTaskEntry {
+  id: string
+  role: 'user' | 'assistant' | 'activity' | 'system'
+  text: string
+  detail?: string | null
+  state?: string | null
+  createdAt: number
+}
+
+export interface RepositoryTask {
+  id: string
+  repositoryId: string
+  title: string
+  prompt: string
+  path: string
+  branch: string | null
+  createdAt: number
+  state: 'queued' | 'running' | 'completed' | 'failed' | 'interrupted'
+  result: string | null
+  entries?: RepositoryTaskEntry[]
+  sessionId?: string | null
+  pendingPrompt?: string | null
+}
+
+export interface RepositoryTaskDraft {
+  title: string
+  prompt: string
+}
+
 export type PullRequestOutcome =
   | { state: 'created' | 'existing'; pullRequest: RepositoryPullRequest }
   | { state: 'uncertain'; message: string }

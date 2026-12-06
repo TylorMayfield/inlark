@@ -302,6 +302,7 @@ pub async fn gmail_send(
                 body: text_body.clone(),
                 submission_pending: false,
                 threading: options.threading.clone(),
+                reply_source_id: None,
             };
             drafts.submit(&account_id, candidate, || {
                 mail::send(

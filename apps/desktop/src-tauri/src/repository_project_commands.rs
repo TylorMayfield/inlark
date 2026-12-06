@@ -1,0 +1,112 @@
+use crate::{
+    codex_hook::CodexHook,
+    repository_dependencies::{self, Report},
+    repository_tasks::{self, Draft, Store, Task},
+};
+use inlark_tauri_preview::repository_worktree::{Result, Worktrees};
+use std::sync::Arc;
+use tauri::State;
+type Local<'a> = State<'a, Arc<Worktrees>>;
+type Tasks<'a> = State<'a, Arc<Store>>;
+async fn run<T: Send + 'static>(job: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
+    tauri::async_runtime::spawn_blocking(job)
+        .await
+        .map_err(|_| "The project operation could not finish.")?
+}
+#[tauri::command]
+pub async fn repository_dependencies(
+    local: Local<'_>,
+    cache: State<'_, Arc<repository_dependencies::Cache>>,
+    repository_id: String,
+) -> Result<Report> {
+    let local = local.inner().clone();
+    let cache = cache.inner().clone();
+    run(move || {
+        let report = repository_dependencies::check(&local, &repository_id)?;
+        cache.save(&repository_id, &report)?;
+        Ok(report)
+    })
+    .await
+}
+#[tauri::command]
+pub async fn repository_dependencies_saved(
+    local: Local<'_>,
+    cache: State<'_, Arc<repository_dependencies::Cache>>,
+    repository_id: String,
+) -> Result<Option<Report>> {
+    let local = local.inner().clone();
+    let cache = cache.inner().clone();
+    run(move || {
+        local.project_path(&repository_id)?;
+        cache.load(&repository_id)
+    })
+    .await
+}
+#[tauri::command]
+pub async fn repository_tasks(tasks: Tasks<'_>, repository_id: String) -> Result<Vec<Task>> {
+    let tasks = tasks.inner().clone();
+    run(move || tasks.list(&repository_id)).await
+}
+#[tauri::command]
+pub async fn repository_task_create(
+    local: Local<'_>,
+    tasks: Tasks<'_>,
+    repository_id: String,
+    draft: Draft,
+) -> Result<Task> {
+    let local = local.inner().clone();
+    let tasks = tasks.inner().clone();
+    run(move || tasks.create(repository_id, draft, &local)).await
+}
+#[tauri::command]
+pub async fn repository_task_start(
+    local: Local<'_>,
+    tasks: Tasks<'_>,
+    codex: State<'_, Arc<CodexHook>>,
+    repository_id: String,
+    task_id: String,
+) -> Result<()> {
+    if !codex.enabled()? {
+        return Err("Enable Codex in Settings before running a task.");
+    }
+    let local = local.inner().clone();
+    let tasks = tasks.inner().clone();
+    let worker = tasks.clone();
+    let checkout = local.clone();
+    let (task, lease) = run(move || tasks.begin(&repository_id, &task_id, &local)).await?;
+    launch(worker, checkout, task, lease);
+    Ok(())
+}
+fn launch(worker: Arc<Store>, checkout: Arc<Worktrees>, mut task: Task, lease: std::fs::File) {
+    tauri::async_runtime::spawn_blocking(move || loop {
+        let result = repository_tasks::execute(&task, &checkout, &lease, &worker);
+        // Failed saves retain running state for recovery. Keep the lease through the final save.
+        match worker.finish_turn(&task.id, result) {
+            Ok(Some(next)) => task = next,
+            _ => break,
+        }
+    });
+}
+#[tauri::command]
+pub async fn repository_task_reply(
+    local: Local<'_>,
+    tasks: Tasks<'_>,
+    codex: State<'_, Arc<CodexHook>>,
+    repository_id: String,
+    task_id: String,
+    message: String,
+) -> Result<()> {
+    if !codex.enabled()? {
+        return Err("Enable Codex in Settings before replying to a task.");
+    }
+    let local = local.inner().clone();
+    let tasks = tasks.inner().clone();
+    let worker = tasks.clone();
+    let checkout = local.clone();
+    if let Some((task, lease)) =
+        run(move || tasks.reply(&repository_id, &task_id, &message, &local)).await?
+    {
+        launch(worker, checkout, task, lease);
+    }
+    Ok(())
+}

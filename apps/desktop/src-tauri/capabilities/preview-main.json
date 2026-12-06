@@ -66,6 +66,10 @@
     "allow-repository-reveal",
     "allow-repository-create-pull-request",
     "allow-repository-find-pull-request",
+    "allow-repository-dependencies",
+    "allow-repository-tasks",
+    "allow-repository-task-create",
+    "allow-repository-task-start",
     "allow-gmail-subscriptions-list",
     "allow-gmail-subscriptions-scan",
     "allow-gmail-subscriptions-unsubscribe",
@@ -109,6 +113,15 @@
     "allow-gmail-drafts-supported",
     "allow-gmail-draft-load",
     "allow-gmail-draft-save",
-    "allow-gmail-draft-clear"
+    "allow-gmail-draft-clear",
+    "allow-repository-check-environment",
+    "allow-repository-check-configure",
+    "allow-repository-check-runs",
+    "allow-repository-check-start",
+    "allow-repository-check-cancel",
+    "allow-repository-check-scaffold",
+    "allow-repository-screens",
+    "allow-repository-screen-image",
+    "allow-repository-dependencies-saved"
   ]
 }

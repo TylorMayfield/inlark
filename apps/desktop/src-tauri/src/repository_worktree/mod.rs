@@ -94,13 +94,26 @@ pub struct FileDiff {
 
 pub struct Worktrees {
     file: PathBuf,
+    profile: PathBuf,
     operation: Mutex<()>,
+}
+
+/// Held for the whole task, including by inherited Unix children. A restarted
+/// app cannot mutate repositories until an earlier task has actually stopped.
+pub fn execution_lock(profile: &Path) -> Result<std::fs::File> {
+    std::fs::create_dir_all(profile).map_err(|_| "Could not prepare the project execution lock.")?;
+    let file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false)
+        .open(profile.join("repository-task-execution.lock"))
+        .map_err(|_| "Could not open the project execution lock.")?;
+    file.try_lock().map_err(|_| "A repository operation or Codex task is still running. Wait for it to finish.")?;
+    Ok(file)
 }
 
 impl Worktrees {
     pub fn new(profile: &Path) -> Self {
         Self {
             file: profile.join("repository-worktrees-v1.json"),
+            profile: profile.to_owned(),
             operation: Mutex::new(()),
         }
     }
@@ -121,6 +134,32 @@ impl Worktrees {
             .ok_or("Choose a local folder for this repository first.")?;
         let repo = git::open(checkout)?;
         job(checkout, &repo)
+    }
+
+    fn with_mutation<T>(&self, id: &str, job: impl FnOnce(&Checkout, &git2::Repository) -> Result<T>) -> Result<T> {
+        self.with(id, |checkout, repo| {
+            let _lease = execution_lock(&self.profile)?;
+            job(checkout, repo)
+        })
+    }
+
+    pub fn reserve_task(&self, id: &str, expected_path: &str, expected_branch: Option<&str>) -> Result<std::fs::File> {
+        self.reserve_task_turn(id, expected_path, expected_branch, false)
+    }
+
+    /// A follow-up explicitly continues work on the changes left by the prior turn.
+    pub fn reserve_task_turn(&self, id: &str, expected_path: &str, expected_branch: Option<&str>, continuation: bool) -> Result<std::fs::File> {
+        self.with(id, |checkout, repo| {
+            let lease = execution_lock(&self.profile)?;
+            let status = git::status(repo, &checkout.path)?;
+            if status.path != expected_path || status.branch.as_deref() != expected_branch {
+                return Err("The repository folder or branch changed. Return to the task's branch and folder before running it.");
+            }
+            if status.branch.is_none() || status.operation.is_some() || (!continuation && !status.changes.is_empty()) {
+                return Err("Commit your local changes and finish any Git operation before running Codex.");
+            }
+            Ok(lease)
+        })
     }
 
     pub fn status(&self, id: &str) -> Result<Option<Status>> {
@@ -145,6 +184,38 @@ impl Worktrees {
             .find(|checkout| checkout.repository.id == id)
             .map(|checkout| checkout.repository)
             .ok_or("Choose a local folder for this repository first.")
+    }
+
+    /// Resolve only saved, validated checkouts; IPC callers never supply execution paths.
+    pub fn project_path(&self, id: &str) -> Result<PathBuf> {
+        self.with(id, |checkout, _| Ok(checkout.path.clone()))
+    }
+
+    /// Current working files may be tested; app Git mutations wait until copying is complete.
+    pub fn reserve_check_snapshot(&self, id: &str) -> Result<(PathBuf, Status, std::fs::File)> {
+        self.with(id, |checkout, repo| {
+            let lease = execution_lock(&self.profile)?;
+            let status = git::status(repo, &checkout.path)?;
+            if status.operation.is_some() { return Err("Finish the current Git operation before running checks."); }
+            Ok((checkout.path.clone(), status, lease))
+        })
+    }
+
+    pub fn package_manifests(&self, id: &str) -> Result<Vec<String>> {
+        self.with(id, |_, repo| {
+            let index = repo.index().map_err(|_| "Could not read repository files.")?;
+            let mut paths = std::collections::BTreeSet::new();
+            for entry in index.iter() {
+                let Ok(path) = std::str::from_utf8(&entry.path) else { continue };
+                if path == "package.json" || path.ends_with("/package.json") {
+                    if !path.split('/').any(|part| matches!(part, "node_modules" | "vendor" | ".git")) {
+                        paths.insert(path.to_owned());
+                    }
+                }
+            }
+            if paths.len() > 200 { return Err("This repository has more than 200 package manifests."); }
+            Ok(paths.into_iter().collect())
+        })
     }
 
     pub fn attach(&self, repository: Repository, path: PathBuf) -> Result<Status> {
@@ -178,6 +249,7 @@ impl Worktrees {
             .operation
             .lock()
             .map_err(|_| "Repository operations are unavailable.")?;
+        let _lease = execution_lock(&self.profile)?;
         if !repository.valid() || !resolved.valid() || repository.id != resolved.id {
             return Err("This folder belongs to a different GitHub repository.");
         }
@@ -204,6 +276,7 @@ impl Worktrees {
             .operation
             .lock()
             .map_err(|_| "Repository operations are unavailable.")?;
+        let _lease = execution_lock(&self.profile)?;
         if persistence::load(&self.file)?
             .iter()
             .any(|item| item.repository.id == repository.id)
@@ -231,42 +304,42 @@ impl Worktrees {
         staged: bool,
         expected_index: &str,
     ) -> Result<Status> {
-        self.with(id, |checkout, repo| {
+        self.with_mutation(id, |checkout, repo| {
             git::stage(repo, &checkout.path, paths, staged, expected_index)?;
             git::status(repo, &checkout.path)
         })
     }
 
     pub fn commit(&self, id: &str, commit: Commit) -> Result<Status> {
-        self.with(id, |checkout, repo| {
+        self.with_mutation(id, |checkout, repo| {
             git::commit(repo, &checkout.path, commit)?;
             git::status(repo, &checkout.path)
         })
     }
 
     pub fn create_branch(&self, id: &str, name: &str) -> Result<Status> {
-        self.with(id, |checkout, repo| {
+        self.with_mutation(id, |checkout, repo| {
             git::create_branch(repo, name)?;
             git::status(repo, &checkout.path)
         })
     }
 
     pub fn switch_branch(&self, id: &str, name: &str) -> Result<Status> {
-        self.with(id, |checkout, repo| {
+        self.with_mutation(id, |checkout, repo| {
             git::switch_branch(repo, &checkout.path, name)?;
             git::status(repo, &checkout.path)
         })
     }
 
     pub fn fetch(&self, id: &str, token: Option<&str>) -> Result<Status> {
-        self.with(id, |checkout, repo| {
+        self.with_mutation(id, |checkout, repo| {
             transport::fetch(repo, &checkout.repository, token)?;
             git::status(repo, &checkout.path)
         })
     }
 
     pub fn pull(&self, id: &str, token: Option<&str>) -> Result<Status> {
-        self.with(id, |checkout, repo| {
+        self.with_mutation(id, |checkout, repo| {
             git::require_clean(repo)?;
             let branch = git::current_branch(repo)?;
             let head = git::head(repo);
@@ -288,7 +361,7 @@ impl Worktrees {
         expected_branch: &str,
         token: &str,
     ) -> Result<Status> {
-        self.with(id, |checkout, repo| {
+        self.with_mutation(id, |checkout, repo| {
             git::require_clean(repo)?;
             transport::push(
                 repo,
@@ -307,7 +380,7 @@ impl Worktrees {
         branch: &str,
         expected_head: &str,
     ) -> Result<Repository> {
-        self.with(id, |checkout, repo| {
+        self.with_mutation(id, |checkout, repo| {
             git::require_clean(repo)?;
             let status = git::status(repo, &checkout.path)?;
             if status.branch.as_deref() != Some(branch) || status.head.as_deref() != Some(expected_head) {
