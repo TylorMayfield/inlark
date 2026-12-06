@@ -22,6 +22,7 @@ export function ScheduledOutbox({
   ready,
   error,
   close,
+  embedded,
 }: {
   entries: ScheduledEntry[]
   cancel: (id: string) => void
@@ -30,23 +31,23 @@ export function ScheduledOutbox({
   busy: boolean
   ready: boolean
   error: string
-  close: () => void
+  close?: () => void
+  embedded?: boolean
 }) {
   return (
-    <section
-      aria-label="Scheduled mail"
-      className="col-span-full flex min-h-0 flex-col overflow-auto p-4"
-    >
+    <section aria-label="Scheduled mail" className="flex min-h-0 flex-1 flex-col overflow-auto p-4">
       <header className="mb-4 flex items-start justify-between gap-2">
         <div>
-          <h2 className="text-lg font-semibold">Scheduled</h2>
+          {!embedded && <h2 className="text-lg font-semibold">Scheduled</h2>}
           <p className={muted + ' mt-1'}>
             Saved on this device. Overdue messages send after Gmail reconnects.
           </p>
         </div>
-        <button type="button" aria-label="Close Scheduled" className={button} onClick={close}>
-          <X size={15} aria-hidden />
-        </button>
+        {close && (
+          <button type="button" aria-label="Close Scheduled" className={button} onClick={close}>
+            <X size={15} aria-hidden />
+          </button>
+        )}
       </header>
       {error && (
         <p role="alert" className="mb-3 text-sm text-muted">

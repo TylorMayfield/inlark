@@ -314,7 +314,7 @@ export function MailWorkspace({
       setCompose(false)
       setSelected('')
       setDraftRevision((value) => value + 1)
-      navigation.openPanel('scheduled')
+      openPanel('scheduled')
     },
   })
   const {
@@ -622,6 +622,9 @@ export function MailWorkspace({
     onNavigateMail?.()
     closeMessage()
     setSettingsSection(null)
+    if (panel === 'scheduled' || panel === 'follow-ups') {
+      switchFolder(inboxFolder?.id ?? '')
+    }
     if (panel === 'projects') {
       clearSearch()
       setSearchOpen(false)
@@ -1015,9 +1018,6 @@ export function MailWorkspace({
           disconnectDisabled={compose || sendBusy || mailActionBusy || disconnecting}
           refreshDisabled={disconnecting}
           hasDraft={!compose && !!draftResult.value}
-          localDraftsSupported={draftSupport.value === true}
-          queuedCount={queuedCount}
-          dueCount={due.length}
           settingsTrigger={settingsTrigger}
         />
         {calendarContent && (
@@ -1150,29 +1150,6 @@ export function MailWorkspace({
                   : undefined
               }
             />
-          ) : showFollowUps ? (
-            <FollowUpList
-              full
-              entries={followUps}
-              now={followUpNow}
-              choose={(entry) => void chooseFollowUp(entry)}
-              done={dismissFollowUp}
-              check={checkFollowUp}
-              busy={followUpBusy}
-              note={followUpNote}
-              close={() => navigation.closePanel()}
-            />
-          ) : showOutbox ? (
-            <ScheduledOutbox
-              entries={scheduleEntries}
-              cancel={(id) => void scheduledMail.cancel(id)}
-              remove={(id) => void scheduledMail.remove(id)}
-              reconcile={(id) => void scheduledMail.reconcile(id)}
-              busy={scheduleBusy}
-              ready={scheduleReady}
-              error={scheduleError}
-              close={() => navigation.closePanel()}
-            />
           ) : (
             <>
               {showProjects && (
@@ -1205,7 +1182,21 @@ export function MailWorkspace({
                   enabled: canUseSmart,
                   mode: smartMode,
                   selectedMode: inboxMode,
-                  chooseMode: setInboxMode,
+                  chooseMode: (mode) => {
+                    navigation.closePanel()
+                    closeMessage()
+                    setInboxMode(mode)
+                  },
+                  auxiliary:
+                    provider === 'gmail' && draftSupport.value === true
+                      ? {
+                          active: showFollowUps ? 'follow-ups' : showOutbox ? 'scheduled' : null,
+                          choose: openPanel,
+                          dueCount: due.length,
+                          queuedCount,
+                          disabled: compose || disconnecting,
+                        }
+                      : undefined,
                   smart,
                   dates: inboxGroups,
                 }}
@@ -1225,6 +1216,32 @@ export function MailWorkspace({
                     : folderResult.error && !folderResult.value
                       ? 'error'
                       : undefined
+                }
+                inboxPanel={
+                  showFollowUps ? (
+                    <FollowUpList
+                      full
+                      embedded
+                      entries={followUps}
+                      now={followUpNow}
+                      choose={(entry) => void chooseFollowUp(entry)}
+                      done={dismissFollowUp}
+                      check={checkFollowUp}
+                      busy={followUpBusy}
+                      note={followUpNote}
+                    />
+                  ) : showOutbox ? (
+                    <ScheduledOutbox
+                      embedded
+                      entries={scheduleEntries}
+                      cancel={(id) => void scheduledMail.cancel(id)}
+                      remove={(id) => void scheduledMail.remove(id)}
+                      reconcile={(id) => void scheduledMail.reconcile(id)}
+                      busy={scheduleBusy}
+                      ready={scheduleReady}
+                      error={scheduleError}
+                    />
+                  ) : undefined
                 }
                 reminders={
                   dueInInbox.length > 0 ? (

@@ -52,9 +52,6 @@ export function MailSidebar({
   disconnectDisabled,
   refreshDisabled,
   hasDraft,
-  localDraftsSupported,
-  queuedCount,
-  dueCount,
   settingsTrigger,
 }: {
   session: NativeSession
@@ -83,9 +80,6 @@ export function MailSidebar({
   disconnectDisabled: boolean
   refreshDisabled: boolean
   hasDraft: boolean
-  localDraftsSupported: boolean
-  queuedCount: number
-  dueCount: number
   settingsTrigger: RefObject<HTMLButtonElement | null>
 }) {
   const { accountId, folderId, panel, calendarOpen = false } = view
@@ -238,12 +232,10 @@ export function MailSidebar({
                     const active =
                       !calendarOpen &&
                       !homeActive &&
-                      !showOutbox &&
-                      !showFollowUps &&
                       !showContacts &&
                       !showDrafts &&
                       !showProjects &&
-                      item.id === folderId
+                      (showOutbox || showFollowUps ? item.role === 'inbox' : item.id === folderId)
                     return (
                       <ContextMenuTarget
                         key={item.id}
@@ -297,34 +289,6 @@ export function MailSidebar({
             </div>
           )
         })}
-        {provider === 'gmail' && localDraftsSupported && (
-          <SidebarItem
-            type="button"
-            aria-current={showOutbox ? 'page' : undefined}
-            disabled={disabled}
-            onClick={() => openPanel('scheduled')}
-          >
-            <Calendar size={16} className="shrink-0" aria-hidden /> Scheduled
-            {!!queuedCount && (
-              <span className="ml-auto rounded-full bg-raised px-1.5 text-[11px]">
-                {queuedCount}
-              </span>
-            )}
-          </SidebarItem>
-        )}
-        {provider === 'gmail' && localDraftsSupported && (
-          <SidebarItem
-            type="button"
-            aria-current={showFollowUps ? 'page' : undefined}
-            disabled={disabled}
-            onClick={() => openPanel('follow-ups')}
-          >
-            <Calendar size={16} className="shrink-0" aria-hidden /> Follow-ups
-            {dueCount > 0 && (
-              <span className="ml-auto rounded-full bg-raised px-1.5 text-[11px]">{dueCount}</span>
-            )}
-          </SidebarItem>
-        )}
         {provider === 'gmail' && (
           <SidebarItem
             type="button"

@@ -95,6 +95,7 @@ export function FollowUpList({
   check,
   busy,
   full,
+  embedded,
   close,
   note,
 }: {
@@ -105,6 +106,7 @@ export function FollowUpList({
   check?: (id: string) => void
   busy: boolean
   full?: boolean
+  embedded?: boolean
   close?: () => void
   note?: string
 }) {
@@ -114,21 +116,23 @@ export function FollowUpList({
       aria-label={full ? 'Follow-ups' : 'Due follow-ups'}
       className={
         full
-          ? 'col-span-full min-h-0 overflow-auto p-4'
+          ? 'min-h-0 flex-1 overflow-auto p-4'
           : 'border-b border-border-strong bg-sidebar px-3 py-2'
       }
     >
-      <header className="mb-1.5 flex items-center gap-2">
-        <Calendar size={15} className="shrink-0 text-primary" aria-hidden />
-        <h2 className={full ? 'flex-1 text-lg font-semibold' : 'flex-1 text-xs font-semibold'}>
-          {full ? 'Follow-ups' : 'Due follow-ups'}
-        </h2>
-        {close && (
-          <button type="button" aria-label="Close follow-ups" className={control} onClick={close}>
-            <X size={14} aria-hidden />
-          </button>
-        )}
-      </header>
+      {!embedded && (
+        <header className="mb-1.5 flex items-center gap-2">
+          <Calendar size={15} className="shrink-0 text-primary" aria-hidden />
+          <h2 className={full ? 'flex-1 text-lg font-semibold' : 'flex-1 text-xs font-semibold'}>
+            {full ? 'Follow-ups' : 'Due follow-ups'}
+          </h2>
+          {close && (
+            <button type="button" aria-label="Close follow-ups" className={control} onClick={close}>
+              <X size={14} aria-hidden />
+            </button>
+          )}
+        </header>
+      )}
       {note && <p className={muted}>{note}</p>}
       {full && !entries.length && !note && (
         <p className={muted}>No saved reminders. Open a message to set one.</p>
