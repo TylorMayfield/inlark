@@ -6,7 +6,7 @@ import type {
 import { ArrowLeft, FileImage, RefreshCw, Search } from '@inlark/ui/icons'
 import { IconButton } from '@inlark/ui'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useRepositoryServices } from '../runtime'
+import { useRepositoryCache, useRepositoryServices } from '../runtime'
 import { repositoryButton, repositoryError } from '../presentation'
 import { captureScreensTask } from './model'
 import {
@@ -76,7 +76,10 @@ export function RepositoryScreens({
   prepareTask: (draft: RepositoryTaskDraft) => void
 }) {
   const services = useRepositoryServices().checks
-  const [directory, setDirectory] = useState<ScreenDirectory>()
+  const cache = useRepositoryCache()
+  const [directory, setDirectory] = useState<ScreenDirectory | undefined>(() =>
+    cache.peek(repositoryId, 'screens'),
+  )
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [selected, setSelected] = useRepositoryPreference(
@@ -112,25 +115,29 @@ export function RepositoryScreens({
   )
   const [revision, setRevision] = useState(0)
   const active = useRef(true)
-  const refresh = useCallback(async () => {
-    setBusy(true)
-    setError('')
-    try {
-      const value = await services.screens(repositoryId)
-      if (active.current) {
-        setDirectory(value)
-        setRevision((r) => r + 1)
+  const refresh = useCallback(
+    async (force = true) => {
+      setBusy(true)
+      setError('')
+      try {
+        if (force) await cache.invalidate(repositoryId, 'screens')
+        const value = await services.screens(repositoryId)
+        if (active.current) {
+          setDirectory(value)
+          setRevision((r) => r + 1)
+        }
+      } catch (cause) {
+        if (active.current)
+          setError(repositoryError(cause, 'Could not load screen captures. Try refreshing.'))
+      } finally {
+        if (active.current) setBusy(false)
       }
-    } catch (cause) {
-      if (active.current)
-        setError(repositoryError(cause, 'Could not load screen captures. Try refreshing.'))
-    } finally {
-      if (active.current) setBusy(false)
-    }
-  }, [repositoryId, services])
+    },
+    [repositoryId, services, cache],
+  )
   useEffect(() => {
     active.current = true
-    void refresh()
+    void refresh(false)
     return () => {
       active.current = false
     }

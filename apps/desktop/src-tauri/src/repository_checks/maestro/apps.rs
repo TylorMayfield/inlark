@@ -88,6 +88,12 @@ pub(super) fn selection(root: &Path, request: &AppRequest) -> Result<(Device, Ve
 
 pub fn inspect(root: &Path, request: &AppRequest) -> Result<AppStatus> {
     let (device, scripts) = selection(root, request)?;
+    if super::headless::managed(&device.id) {
+        return Ok(AppStatus {
+            apps: vec![],
+            unchecked_files: scripts.into_iter().map(|script| script.file).collect(),
+        });
+    }
     check(root, &device, &scripts, &AtomicBool::new(false), None)
 }
 
@@ -219,6 +225,9 @@ pub fn install(
     let (device, scripts) = selection(root, request)?;
     if device.platform != "android" {
         return Err("APK installation requires an Android device. Install an iOS simulator build with Xcode, then refresh.");
+    }
+    if super::headless::managed(&device.id) {
+        return Err("Headless devices build and install the current app automatically when you run its tests.");
     }
     validate_apk(apk)?;
     let adb = environment::adb_program()

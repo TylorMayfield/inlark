@@ -34,6 +34,7 @@ import { nativeMessageMenu, type MessageRowActions } from '../../NativeMessageRo
 import { ProjectLinkDialog, ProjectsPanel, projectCommands } from '../../Projects'
 import { codeRepositories, isCodeLocation, type CodeLocation } from '../../CodeProjects'
 import { useRepositoryPreference } from '../../repositories/useRepositoryPreference'
+import { useCodePreload } from '../../repositories/useCodePreload'
 import { SenderCleanupDialog, SenderCleanupPanel, useSenderCleanup } from '../../SenderCleanup'
 import { CodexEmailBridge, makeCodexEmailContext } from '../../codex-email'
 import { useCodexControls } from '../../CodexControls'
@@ -231,6 +232,11 @@ export function MailWorkspace({
     'active-repository',
     null,
     isCodeLocation,
+  )
+  useCodePreload(
+    projectDirectory.value?.projects,
+    codeLocation?.repositoryId,
+    provider === 'gmail' && !disconnecting,
   )
   const [qaScopeRequest, setQaScopeRequest] = useState<{ repositoryId: string; sequence: number }>()
   const [pendingTaskCode, setPendingTaskCode] = useState<TaskCodeTarget | null>(null)

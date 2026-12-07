@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { RepositoryServices } from '../repositories/contracts'
-import { useRepositoryServices } from '../repositories/runtime'
+import { useRepositoryCache, useRepositoryServices } from '../repositories/runtime'
+import type { RepositoryCache } from '../repositories/cache'
 import { repositoryError } from '../repositories/presentation'
 import type { QaApp, QaSnapshot } from '../repositories/testing/qa-hub-model'
 
 export async function loadQaSnapshot(
   services: RepositoryServices,
   app: QaApp,
+  includeMaestro = true,
 ): Promise<QaSnapshot> {
   const id = app.repository.id
   const snapshot: QaSnapshot = { app, runs: [], screens: [], tasks: [], errors: [], loading: false }
@@ -26,7 +28,7 @@ export async function loadQaSnapshot(
     services.checks.environment(id),
     services.flows.list(id),
     services.checks.screens(id),
-    services.flows.maestroEnvironment(id),
+    includeMaestro ? services.flows.maestroEnvironment(id) : Promise.resolve(undefined),
   ])
   if (environment.status === 'fulfilled') {
     snapshot.environment = environment.value
@@ -55,18 +57,44 @@ export async function loadQaSnapshot(
   return snapshot
 }
 
-export function useQaPortfolio(apps: QaApp[]) {
+export function loadCachedQaSnapshot(
+  cache: RepositoryCache,
+  services: RepositoryServices,
+  app: QaApp,
+  includeMaestro = false,
+) {
+  return cache
+    .read(app.repository.id, includeMaestro ? 'qa-full' : 'qa-summary', () =>
+      loadQaSnapshot(services, app, includeMaestro),
+    )
+    .then((snapshot) => ({ ...snapshot, app }))
+}
+
+export function useQaPortfolio(apps: QaApp[], includeMaestro = true) {
   const services = useRepositoryServices()
-  const [snapshots, setSnapshots] = useState<QaSnapshot[]>([])
+  const cache = useRepositoryCache()
+  const initial = useCallback(
+    () =>
+      apps.map((app) => {
+        const saved =
+          cache.peek<QaSnapshot>(app.repository.id, includeMaestro ? 'qa-full' : 'qa-summary') ??
+          cache.peek<QaSnapshot>(app.repository.id, 'qa-summary')
+        return saved
+          ? { ...saved, app }
+          : { app, runs: [], screens: [], tasks: [], errors: [], loading: true }
+      }),
+    [apps, cache, includeMaestro],
+  )
+  const [snapshots, setSnapshots] = useState<QaSnapshot[]>(initial)
   const [refreshing, setRefreshing] = useState(false)
   const generation = useRef(0)
   const pending = useRef<Promise<void> | null>(null)
   const refresh = useCallback(
-    async function refresh(afterMutation = false): Promise<void> {
+    async function refresh(force = true): Promise<void> {
       const request = generation.current
       if (pending.current) {
         await pending.current
-        if (afterMutation && generation.current === request) await refresh()
+        if (force && generation.current === request) await refresh()
         return
       }
       setRefreshing(true)
@@ -77,7 +105,38 @@ export function useQaPortfolio(apps: QaApp[]) {
             Array.from({ length: Math.min(3, apps.length) }, async () => {
               while (cursor < apps.length) {
                 const app = apps[cursor++]!
-                const next = await loadQaSnapshot(services, app)
+                if (generation.current !== request) return
+                if (force) await cache.invalidate(app.repository.id)
+                let next: QaSnapshot
+                try {
+                  if (includeMaestro) {
+                    const summary = await loadCachedQaSnapshot(cache, services, app)
+                    if (generation.current !== request) return
+                    setSnapshots((previous) =>
+                      previous.map((item) =>
+                        item.app.repository.id === app.repository.id
+                          ? { ...summary, maestro: item.maestro }
+                          : item,
+                      ),
+                    )
+                  }
+                  next = await loadCachedQaSnapshot(cache, services, app, includeMaestro)
+                } catch {
+                  // A mutation can cancel an obsolete snapshot; retain the last useful view.
+                  if (generation.current !== request) return
+                  setSnapshots((previous) =>
+                    previous.map((item) =>
+                      item.app.repository.id === app.repository.id
+                        ? {
+                            ...item,
+                            loading: false,
+                            errors: ['QA evidence changed while loading. Refresh to try again.'],
+                          }
+                        : item,
+                    ),
+                  )
+                  continue
+                }
                 if (generation.current !== request) return
                 setSnapshots((previous) =>
                   previous.map((item) =>
@@ -97,23 +156,21 @@ export function useQaPortfolio(apps: QaApp[]) {
       pending.current = job
       await job
     },
-    [apps, services],
+    [apps, services, cache, includeMaestro],
   )
   useEffect(() => {
     generation.current++
     pending.current = null
-    setSnapshots(
-      apps.map((app) => ({ app, runs: [], screens: [], tasks: [], errors: [], loading: true })),
-    )
-    void refresh()
+    setSnapshots(initial())
+    void refresh(false)
     const timer = window.setInterval(() => {
-      if (document.visibilityState !== 'hidden' && !pending.current) void refresh()
+      if (document.visibilityState !== 'hidden' && !pending.current) void refresh(false)
     }, 10000)
     return () => {
       generation.current++
       window.clearInterval(timer)
     }
-  }, [apps, refresh])
+  }, [initial, refresh])
   const ids = new Set(apps.map((app) => app.repository.id))
   return {
     snapshots: snapshots.filter((snapshot) => ids.has(snapshot.app.repository.id)),

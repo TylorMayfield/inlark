@@ -151,7 +151,7 @@ export function JmapWorkspace({
   }
   return (
     <RevenueCatProvider services={revenuecat}>
-      <RepositoryProvider services={repositories}>
+      <RepositoryProvider services={repositories} persistent={repositories === repositoryServices}>
         <WorkspaceTasksProvider>
           <WorkspacePlannerProvider
             viewCalendar={(date) => openCalendar({ date, sequence: Date.now() })}

@@ -1,11 +1,14 @@
 import type { LocalRepositoryStatus } from '@inlark/core'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useRepositoryServices } from './runtime'
+import { useRepositoryCache, useRepositoryServices } from './runtime'
 import { repositoryError } from './presentation'
 
 export function useLocalRepository(repositoryId: string) {
   const services = useRepositoryServices().local
-  const [status, setStatus] = useState<LocalRepositoryStatus | null>()
+  const cache = useRepositoryCache()
+  const [status, setStatus] = useState<LocalRepositoryStatus | null | undefined>(() =>
+    cache.peek(repositoryId, 'status'),
+  )
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [statusError, setStatusError] = useState('')
@@ -15,33 +18,37 @@ export function useLocalRepository(repositoryId: string) {
   const epoch = useRef(0)
   const refreshPending = useRef(false)
 
-  const refresh = useCallback(async () => {
-    if (pending.current || refreshPending.current) return
-    refreshPending.current = true
-    const request = epoch.current
-    try {
-      const result = await services.status(repositoryId)
-      if (mounted.current && request === epoch.current) {
-        setStatus((previous) =>
-          JSON.stringify(previous) === JSON.stringify(result) ? previous : result,
-        )
-        setStatusError('')
+  const refresh = useCallback(
+    async (force = true) => {
+      if (pending.current || refreshPending.current) return
+      refreshPending.current = true
+      const request = epoch.current
+      try {
+        if (force) await cache.invalidate(repositoryId, 'status')
+        const result = await services.status(repositoryId)
+        if (mounted.current && request === epoch.current) {
+          setStatus((previous) =>
+            JSON.stringify(previous) === JSON.stringify(result) ? previous : result,
+          )
+          setStatusError('')
+        }
+      } catch (cause) {
+        if (mounted.current && request === epoch.current)
+          setStatusError(
+            repositoryError(cause, 'Could not read the local repository. Try refreshing.'),
+          )
+      } finally {
+        refreshPending.current = false
       }
-    } catch (cause) {
-      if (mounted.current && request === epoch.current)
-        setStatusError(
-          repositoryError(cause, 'Could not read the local repository. Try refreshing.'),
-        )
-    } finally {
-      refreshPending.current = false
-    }
-  }, [services, repositoryId])
+    },
+    [services, repositoryId, cache],
+  )
 
   useEffect(() => {
     mounted.current = true
-    void refresh()
+    void refresh(false)
     const interval = window.setInterval(() => {
-      if (document.visibilityState !== 'hidden') void refresh()
+      if (document.visibilityState !== 'hidden') void refresh(false)
     }, 4000)
     return () => {
       mounted.current = false

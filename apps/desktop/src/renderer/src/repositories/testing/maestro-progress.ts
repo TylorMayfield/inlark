@@ -15,7 +15,9 @@ export function maestroProgress(run: CheckRun) {
         : stopped
           ? 'Stopped'
           : active
-            ? ['Building latest app…', 'Installing on device…', 'Running tests…'][current]!
+            ? phase === 'preparing'
+              ? 'Preparing background runner…'
+              : ['Building latest app…', 'Installing on device…', 'Running tests…'][current]!
             : ['Build failed', 'Installation failed', 'Tests finished'][current]!
   return {
     label,

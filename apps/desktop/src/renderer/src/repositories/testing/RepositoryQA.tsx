@@ -23,7 +23,7 @@ import {
   type IconComponent,
 } from '@inlark/ui/icons'
 import { useEffect, useRef, useState } from 'react'
-import { useRepositoryServices } from '../runtime'
+import { useRepositoryCache, useRepositoryServices } from '../runtime'
 import { repositoryError } from '../presentation'
 import { useRepositoryPreference } from '../useRepositoryPreference'
 import { checkActive, runState } from './model'
@@ -137,6 +137,7 @@ export function RepositoryQA({
   initialView?: QaView
 }) {
   const services = useRepositoryServices()
+  const cache = useRepositoryCache()
   const controller = useRepositoryChecks(repositoryId)
   const { environment, runs = [], error } = controller
   const [view, setView] = useRepositoryPreference(
@@ -145,7 +146,12 @@ export function RepositoryQA({
     initialView,
     qaViewPreference,
   )
-  const [flowResource, setFlows] = useState<{ repositoryId: string; data: FlowCatalog }>()
+  const [flowResource, setFlows] = useState<
+    { repositoryId: string; data: FlowCatalog } | undefined
+  >(() => {
+    const data = cache.peek<FlowCatalog>(repositoryId, 'flows')
+    return data ? { repositoryId, data } : undefined
+  })
   const [flowError, setFlowError] = useState('')
   const [refreshing, setRefreshing] = useState(false)
   const [revision, setRevision] = useState(0)
@@ -161,8 +167,10 @@ export function RepositoryQA({
   const flows = flowResource?.repositoryId === repositoryId ? flowResource.data : undefined
   useEffect(() => {
     let active = true
-    void services.flows
-      .list(repositoryId)
+    void (async () => {
+      if (revision) await cache.invalidate(repositoryId, 'flows')
+      return services.flows.list(repositoryId)
+    })()
       .then((data) => {
         if (active) {
           setFlows({ repositoryId, data })
@@ -175,7 +183,7 @@ export function RepositoryQA({
     return () => {
       active = false
     }
-  }, [repositoryId, services, revision])
+  }, [repositoryId, services, cache, revision])
   async function refresh() {
     if (refreshing) return
     setRefreshing(true)

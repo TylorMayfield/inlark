@@ -80,9 +80,18 @@ fn selected_device(before: &[Device], after: &[Device], platform: &str) -> Optio
 pub fn create(root: &Path, request: DeviceRequest, log: impl FnMut(&str)) -> Result<DeviceOutcome> {
     arguments(&request)?;
     if request.platform == "android" {
-        super::super::android::sdk()
-            .ok_or("Android SDK was not found. Install it with Android Studio, or set ANDROID_HOME to your SDK folder, then try again.")?
-            .require_device_tools()?;
+        super::container::context(root)?;
+        let devices = super::headless::devices();
+        let device_id = devices.iter().find(|device| request.os_version.as_deref().filter(|version| !version.is_empty())
+            .is_none_or(|version| device.id == format!("inlark-headless-{version}")))
+            .map(|device| device.id.clone()).ok_or("Install a matching Android system image in Android Studio’s SDK Manager, then refresh devices. Headless devices use the image for this computer’s architecture.")?;
+        let mut log = log;
+        log("Headless Android is ready. It starts without a desktop window for each run and closes afterward.\n");
+        return Ok(DeviceOutcome {
+            environment: environment::environment(root)?,
+            device_id: Some(device_id),
+            error: None,
+        });
     }
     let program = environment::program()
         .ok_or("Install the local Maestro CLI before creating a test device.")?;

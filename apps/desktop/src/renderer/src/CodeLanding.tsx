@@ -74,7 +74,7 @@ function CodeSummary({
     ],
     [projects],
   )
-  const qa = useQaPortfolio(apps)
+  const qa = useQaPortfolio(apps, false)
   const issues = qa.snapshots.flatMap(currentIssues)
   const records = qa.snapshots.flatMap(currentEntries)
   const attention = records.some(entryNeedsAttention)

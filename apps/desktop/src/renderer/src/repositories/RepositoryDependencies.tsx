@@ -1,17 +1,10 @@
 import type { RepositoryDependencyReport, RepositoryTaskDraft } from '@inlark/core'
 import { Box, RefreshCw, Search } from '@inlark/ui/icons'
 import { useEffect, useRef, useState } from 'react'
-import { useRepositoryServices } from './runtime'
+import { useRepositoryCache, useRepositoryServices } from './runtime'
 import { repositoryButton, repositoryError } from './presentation'
 import { dependencyChange, dependencyKey, dependencyUpdateTask } from './dependency-model'
 import { useRepositoryPreference, stringPreference } from './useRepositoryPreference'
-
-const savedReports = new Map<string, RepositoryDependencyReport>()
-function rememberReport(id: string, report: RepositoryDependencyReport) {
-  savedReports.delete(id)
-  savedReports.set(id, report)
-  while (savedReports.size > 3) savedReports.delete(savedReports.keys().next().value!)
-}
 
 export function RepositoryDependencies({
   repositoryId,
@@ -21,8 +14,9 @@ export function RepositoryDependencies({
   prepareTask: (draft: RepositoryTaskDraft) => void
 }) {
   const services = useRepositoryServices()
-  const [report, setReport] = useState<RepositoryDependencyReport | undefined>(() =>
-    savedReports.get(repositoryId),
+  const cache = useRepositoryCache()
+  const [report, setReport] = useState<RepositoryDependencyReport | undefined>(
+    () => cache.peek<RepositoryDependencyReport | null>(repositoryId, 'dependencies') ?? undefined,
   )
   const [selectedKeys, setSelectedKeys] = useRepositoryPreference<string[]>(
     repositoryId,
@@ -40,7 +34,7 @@ export function RepositoryDependencies({
     ])
   }
   const [busy, setBusy] = useState(false)
-  const [restoring, setRestoring] = useState(!savedReports.has(repositoryId))
+  const [restoring, setRestoring] = useState(report === undefined)
   const pending = useRef(false)
   const active = useRef(true)
   const sequence = useRef(0)
@@ -66,8 +60,6 @@ export function RepositoryDependencies({
         (saved) => {
           if (!active.current || sequence.current !== request) return
           setReport(saved ?? undefined)
-          if (saved) rememberReport(repositoryId, saved)
-          else savedReports.delete(repositoryId)
         },
         (cause) => {
           if (active.current && sequence.current === request)
@@ -97,7 +89,6 @@ export function RepositoryDependencies({
       const next = await services.dependencies(repositoryId)
       if (!active.current || sequence.current !== request) return
       setReport(next)
-      rememberReport(repositoryId, next)
       const eligible = new Set(
         next.dependencies
           .filter((row) => ['major', 'minor', 'patch', 'review'].includes(dependencyChange(row)))

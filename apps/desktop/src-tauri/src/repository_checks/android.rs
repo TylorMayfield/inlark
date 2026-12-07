@@ -22,7 +22,7 @@ impl Sdk {
         self.root.join("platform-tools").join(binary("adb"))
     }
 
-    fn emulator(&self) -> PathBuf {
+    pub(super) fn emulator(&self) -> PathBuf {
         self.root.join("emulator").join(binary("emulator"))
     }
 

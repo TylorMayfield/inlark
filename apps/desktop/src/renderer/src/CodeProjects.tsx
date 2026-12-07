@@ -7,6 +7,8 @@ import { stringPreference, useRepositoryPreference } from './repositories/useRep
 import type { Project } from './Projects'
 import { SidebarItem } from './native-mail/navigation/WorkspaceSidebar'
 import { RepositoryWorkspace } from './repositories/RepositoryWorkspace'
+import { useRepositoryServices } from './repositories/runtime'
+import { preloadRepository } from './repositories/useCodePreload'
 
 export type CodeLocation = {
   projectId: string
@@ -52,6 +54,7 @@ export function CodeSidebar({
   managing?: boolean
   landingView?: 'overview' | 'qa' | 'revenue'
 }) {
+  const services = useRepositoryServices()
   const repositories = codeRepositories(projects)
   return (
     <nav aria-label="Code projects" className="grid content-start gap-0.5">
@@ -104,6 +107,12 @@ export function CodeSidebar({
                 : undefined
             }
             disabled={disabled}
+            onPointerEnter={() => {
+              if (!disabled) void preloadRepository(services, repository.id)
+            }}
+            onFocus={() => {
+              if (!disabled) void preloadRepository(services, repository.id)
+            }}
             onClick={() => select({ projectId: project.id, repositoryId: repository.id })}
           >
             <GitBranch size={16} strokeWidth={1.65} aria-hidden />
@@ -138,6 +147,7 @@ export function CodeProjects({
   openQa?: (repositoryId: string) => void
   landingSummary?: ReactNode
 }) {
+  const services = useRepositoryServices()
   const [filter, setFilter] = useRepositoryPreference(
     accountId,
     'repository-filter',
@@ -268,6 +278,7 @@ export function CodeProjects({
                       else rows.current.delete(key)
                     }}
                     project={project.name}
+                    preload={() => void preloadRepository(services, repository.id)}
                     open={() => select({ projectId: project.id, repositoryId: repository.id })}
                   />
                 </li>
@@ -314,16 +325,20 @@ function RepositoryRow({
   project,
   open,
   buttonRef,
+  preload,
 }: {
   repository: Repository
   project: string
   open: () => void
   buttonRef?: Ref<HTMLButtonElement>
+  preload: () => void
 }) {
   return (
     <button
       type="button"
       onClick={open}
+      onPointerEnter={preload}
+      onFocus={preload}
       ref={buttonRef}
       className="group flex w-full min-w-0 items-center gap-3 rounded-md px-2 py-3 text-left hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent"
     >

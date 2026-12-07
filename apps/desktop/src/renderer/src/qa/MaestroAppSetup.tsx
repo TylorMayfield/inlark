@@ -16,7 +16,8 @@ function AutomaticAndroidBuild({ onCheck }: { onCheck: (blocker: string) => void
   useEffect(() => onCheck(''), [onCheck])
   return (
     <p className="qa-maestro-automatic" role="status">
-      Your latest changes are built and installed automatically before testing.
+      Your latest changes are built and tested in the background. Headless devices close after the
+      run.
     </p>
   )
 }

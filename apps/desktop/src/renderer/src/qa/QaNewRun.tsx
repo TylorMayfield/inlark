@@ -138,7 +138,7 @@ export function QaNewRun({
           ? `${running.profile.name} is already running. Stop it or wait for it to finish.`
           : mode === 'maestro'
             ? !maestro?.installed
-              ? 'Maestro is not installed. Set up the local CLI to run device tests.'
+              ? 'Install Docker for Android tests, or the local Maestro CLI for iOS tests.'
               : request.flowId && !flow?.maestro?.files.length
                 ? 'This user flow has no linked Maestro test. Create its test first.'
                 : request.flowId && !target

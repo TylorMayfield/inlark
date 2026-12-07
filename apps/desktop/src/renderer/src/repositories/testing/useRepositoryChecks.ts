@@ -1,57 +1,55 @@
 import type { CheckConfiguration, CheckEnvironment, CheckRun } from '@inlark/core'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useRepositoryServices } from '../runtime'
+import { useRepositoryCache, useRepositoryServices } from '../runtime'
 import { repositoryError } from '../presentation'
-
-const cached = new Map<string, { environment?: CheckEnvironment; runs?: CheckRun[] }>()
-function remember(id: string, value: { environment?: CheckEnvironment; runs?: CheckRun[] }) {
-  const previous = cached.get(id)
-  cached.delete(id)
-  cached.set(id, { ...previous, ...value })
-  while (cached.size > 3) cached.delete(cached.keys().next().value!)
-}
 
 export function useRepositoryChecks(repositoryId: string) {
   const services = useRepositoryServices().checks
-  const [environment, setEnvironment] = useState<CheckEnvironment | undefined>(
-    () => cached.get(repositoryId)?.environment,
+  const cache = useRepositoryCache()
+  const [environment, setEnvironment] = useState<CheckEnvironment | undefined>(() =>
+    cache.peek(repositoryId, 'environment'),
   )
-  const [runs, setRuns] = useState<CheckRun[] | undefined>(() => cached.get(repositoryId)?.runs)
+  const [runs, setRuns] = useState<CheckRun[] | undefined>(() => cache.peek(repositoryId, 'runs'))
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const active = useRef(true),
     pending = useRef(false),
     epoch = useRef(0)
-  const refresh = useCallback(async () => {
-    const request = ++epoch.current
-    const [env, history] = await Promise.allSettled([
-      services.environment(repositoryId),
-      services.runs(repositoryId),
-    ])
-    if (!active.current || request !== epoch.current) return
-    if (env.status === 'fulfilled') {
-      setEnvironment(env.value)
-      remember(repositoryId, { environment: env.value })
-    }
-    if (history.status === 'fulfilled') {
-      setRuns(history.value)
-      remember(repositoryId, { runs: history.value })
-    }
-    const failed = [env, history].find((r) => r.status === 'rejected')
-    if (failed?.status === 'rejected')
-      setError(repositoryError(failed.reason, 'Could not load project checks. Try refreshing.'))
-    else setError('')
-  }, [repositoryId, services])
+  const refresh = useCallback(
+    async (force = true) => {
+      const request = ++epoch.current
+      if (force)
+        await Promise.all([
+          cache.invalidate(repositoryId, 'environment'),
+          cache.invalidate(repositoryId, 'runs'),
+        ])
+      const [env, history] = await Promise.allSettled([
+        services.environment(repositoryId),
+        services.runs(repositoryId),
+      ])
+      if (!active.current || request !== epoch.current) return
+      if (env.status === 'fulfilled') {
+        setEnvironment(env.value)
+      }
+      if (history.status === 'fulfilled') {
+        setRuns(history.value)
+      }
+      const failed = [env, history].find((r) => r.status === 'rejected')
+      if (failed?.status === 'rejected')
+        setError(repositoryError(failed.reason, 'Could not load project checks. Try refreshing.'))
+      else setError('')
+    },
+    [repositoryId, services, cache],
+  )
   useEffect(() => {
     active.current = true
-    void refresh()
+    void refresh(false)
     const timer = window.setInterval(() => {
       if (document.visibilityState !== 'hidden' && !pending.current)
         void services.runs(repositoryId).then(
           (next) => {
             if (active.current) {
               setRuns(next)
-              remember(repositoryId, { runs: next })
             }
           },
           () => {},

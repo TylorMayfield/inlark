@@ -197,7 +197,7 @@ fn call(program: &Path, args: &[&str], root: &Path) -> Result<String> {
 }
 pub fn environment(root: &Path) -> Result<Environment> {
     let scripts = scripts(root)?;
-    let mut devices = vec![];
+    let mut devices = super::headless::devices();
     let mut errors = vec![];
     #[cfg(target_os = "macos")]
     if let Some(xcrun) = crate::local_tools::find_program("xcrun") {
@@ -258,7 +258,8 @@ pub fn environment(root: &Path) -> Result<Environment> {
     }
     devices.truncate(100);
     Ok(Environment {
-        installed: program().is_some(),
+        installed: program().is_some()
+            || crate::local_tools::find_tool(crate::local_tools::Tool::Docker).is_some(),
         scripts,
         devices,
         device_platforms: if cfg!(target_os = "macos") {

@@ -4,7 +4,7 @@ use super::super::{
     model::*,
     process, Store,
 };
-use super::{android_build, apps, environment, junit, Request, RunDetails};
+use super::{android_build, apps, container, environment, junit, Request, RunDetails};
 use inlark_tauri_preview::repository_worktree::Worktrees;
 use std::{
     fs,
@@ -75,8 +75,6 @@ pub fn start(
 ) -> Result<Run> {
     validate(&request)?;
     let (path, status, lease) = local.reserve_check_snapshot(&repository)?;
-    let program = environment::program()
-        .ok_or("Install the local Maestro CLI before running device tests.")?;
     let env = environment::environment(&path)?;
     let device = env.devices.iter().find(|device| device.id == request.device_id).ok_or("That test device is no longer connected. Refresh QA and choose a running simulator or device.")?;
     if request
@@ -107,6 +105,20 @@ pub fn start(
         .into_iter()
         .filter(|script| request.files.contains(&script.file))
         .collect();
+    let android = device.platform == "android";
+    let (program, docker_context) = if android {
+        if !android_build::supported(&path) {
+            return Err("This checkout has no Android app to build. Link the app’s Expo or Android project in Code, then run again.");
+        }
+        let (docker, context) = container::context(&path)?;
+        (docker, Some(context))
+    } else {
+        (
+            environment::program()
+                .ok_or("Install the local Maestro CLI before running iOS device tests.")?,
+            None,
+        )
+    };
     if device.platform != "android" {
         apps::check(
             &path,
@@ -162,7 +174,7 @@ pub fn start(
         message: None,
         tests: vec![],
         coverage: None,
-        docker_context: None,
+        docker_context,
     };
     let cancel = store.reserve(run.clone())?;
     let saved = run.clone();
@@ -338,25 +350,26 @@ fn execute(
     if report.exists() {
         return Err("This Maestro run output already exists. Start a new run.");
     }
-    if details.platform.as_deref() == Some("android") {
-        let (device, selected) = apps::selection(
+    let result = if details.platform.as_deref() == Some("android") {
+        container::execute(
             root,
-            &apps::AppRequest {
-                files: details.files.clone(),
-                device_id: details.device_id.clone(),
-            },
-        )?;
-        android_build::prepare_and_install(
-            root,
-            &device,
-            &selected,
+            details,
+            &run.id,
+            run.docker_context
+                .as_deref()
+                .ok_or("Missing Android Docker context.")?,
             &output,
+            timeout,
             cancel,
-            lease,
             |phase| {
                 store.update(&run.id, true, |run| {
                     if run.state != "cancelling" {
-                        run.state = "building".into();
+                        run.state = if phase == "testing" {
+                            "running"
+                        } else {
+                            "building"
+                        }
+                        .into();
                     }
                     if let Some(details) = &mut run.maestro {
                         details.phase = Some(phase.into());
@@ -364,28 +377,29 @@ fn execute(
                 })
             },
             |chunk| store.append(&run.id, chunk),
-        )?;
-    }
-    if cancel.load(Ordering::Relaxed) {
-        return Err("Check cancelled.");
-    }
-    store.update(&run.id, true, |r| {
-        if r.state != "cancelling" {
-            r.state = "running".into();
+        )
+    } else {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("Check cancelled.");
         }
-        if let Some(details) = &mut r.maestro {
-            details.phase = Some("testing".into());
-        }
-    })?;
-    let result = process::invoke_maestro(
-        program,
-        &arguments(&details.device_id, &details.files, &output),
-        root,
-        Duration::from_secs(timeout),
-        cancel,
-        Some(lease),
-        |line| store.append(&run.id, line),
-    );
+        store.update(&run.id, true, |r| {
+            if r.state != "cancelling" {
+                r.state = "running".into();
+            }
+            if let Some(details) = &mut r.maestro {
+                details.phase = Some("testing".into());
+            }
+        })?;
+        process::invoke_maestro(
+            program,
+            &arguments(&details.device_id, &details.files, &output),
+            root,
+            Duration::from_secs(timeout),
+            cancel,
+            Some(lease),
+            |line| store.append(&run.id, line),
+        )
+    };
     let captured = artifacts(&store.artifact_root(), &output);
     let parsed: Result<Vec<TestCase>> = (|| {
         if !report.exists() {

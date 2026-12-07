@@ -68,7 +68,7 @@ export function MaestroDeviceSetup({
         setNotice(
           result.deviceId
             ? selected === 'android'
-              ? 'Device ready and selected. Your app will be built and installed when you run tests.'
+              ? 'Headless device selected. It starts in the background when you run tests and closes afterward.'
               : 'Device ready and selected. Install your simulator build before running its flows.'
             : 'Device setup finished. Choose its running device above.',
         )
@@ -97,7 +97,7 @@ export function MaestroDeviceSetup({
             setNotice('')
           }}
         >
-          {open ? 'Close device setup' : 'Create test device'}
+          {open ? 'Close device setup' : 'Set up test device'}
         </button>
         <button type="button" disabled={busy} onClick={() => void refresh()}>
           {working === 'refresh' ? 'Refreshing…' : 'Refresh devices'}
@@ -106,8 +106,10 @@ export function MaestroDeviceSetup({
       {open && (
         <div className="qa-maestro-device-create">
           <div className="qa-maestro-device-heading">
-            <strong>New test device</strong>
-            <span>Local simulator or emulator</span>
+            <strong>Test device</strong>
+            <span>
+              {selected === 'android' ? 'Runs quietly in the background' : 'Local iOS simulator'}
+            </span>
           </div>
           {platforms.length ? (
             <>
@@ -119,7 +121,7 @@ export function MaestroDeviceSetup({
                     value={selected ?? ''}
                     options={platforms.map((item) => ({
                       value: item,
-                      label: item === 'ios' ? 'iOS simulator' : 'Android emulator',
+                      label: item === 'ios' ? 'iOS simulator' : 'Headless Android',
                     }))}
                     disabled={busy}
                     onValueChange={(value) => {
@@ -134,7 +136,7 @@ export function MaestroDeviceSetup({
                   <span>Optional</span>
                   <input
                     aria-label={selected === 'android' ? 'Android API level' : 'iOS major version'}
-                    placeholder="Maestro default"
+                    placeholder={selected === 'android' ? 'Latest installed' : 'Maestro default'}
                     value={version}
                     maxLength={3}
                     inputMode="numeric"
@@ -150,10 +152,9 @@ export function MaestroDeviceSetup({
                 </label>
               </div>
               <p className="qa-hub-help">
-                Uses Maestro’s device model and reuses a matching device when one exists.
                 {selected === 'ios'
-                  ? ' Maestro chooses a runtime for the major version. Xcode and that runtime must be installed.'
-                  : ' Android SDK and the selected system image must be installed.'}
+                  ? 'Maestro chooses a runtime for the major version. Xcode and that runtime must be installed.'
+                  : 'Uses an installed Android system image. Your app is built and installed automatically when the run starts.'}
               </p>
               <button
                 type="button"
@@ -161,7 +162,13 @@ export function MaestroDeviceSetup({
                 disabled={busy}
                 onClick={() => void create()}
               >
-                {working === 'create' ? 'Creating & starting…' : 'Create & start device'}
+                {working === 'create'
+                  ? selected === 'android'
+                    ? 'Preparing…'
+                    : 'Creating & starting…'
+                  : selected === 'android'
+                    ? 'Use headless device'
+                    : 'Create & start device'}
               </button>
             </>
           ) : (
@@ -176,7 +183,9 @@ export function MaestroDeviceSetup({
       <div aria-live="polite" role="status">
         {working === 'create' && (
           <p className="qa-maestro-device-status">
-            Preparing the runtime and starting your device. This can take a few minutes.
+            {selected === 'android'
+              ? 'Preparing your headless device.'
+              : 'Preparing the runtime and starting your device. This can take a few minutes.'}
           </p>
         )}
         {notice && <p className="qa-maestro-device-status">{notice}</p>}

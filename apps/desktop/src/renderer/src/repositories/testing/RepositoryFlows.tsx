@@ -8,7 +8,7 @@ import type {
 import { IconButton } from '@inlark/ui'
 import { AlertCircle, GitBranch, Play, RefreshCw, Search, Shuffle } from '@inlark/ui/icons'
 import { useEffect, useRef, useState } from 'react'
-import { useRepositoryServices } from '../runtime'
+import { useRepositoryCache, useRepositoryServices } from '../runtime'
 import { repositoryButton, repositoryError } from '../presentation'
 import { stringPreference, useRepositoryPreference } from '../useRepositoryPreference'
 import { discoverFlowsTask, exploratoryTestingTask } from './flow-tasks'
@@ -317,6 +317,7 @@ export function RepositoryFlows({
   openFlows?: () => void
 }) {
   const services = useRepositoryServices()
+  const cache = useRepositoryCache()
   const [mode, setMode] = useRepositoryPreference(
     repositoryId,
     'flow-mode',
@@ -338,7 +339,12 @@ export function RepositoryFlows({
     '',
     stringPreference,
   )
-  const [resource, setResource] = useState<{ repositoryId: string; data: Catalog }>()
+  const [resource, setResource] = useState<{ repositoryId: string; data: Catalog } | undefined>(
+    () => {
+      const data = cache.peek<Catalog>(repositoryId, 'flows')
+      return data ? { repositoryId, data } : undefined
+    },
+  )
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
   const [revision, setRevision] = useState(0)
@@ -347,8 +353,10 @@ export function RepositoryFlows({
     let cancelled = false
     setLoading(true)
     setError('')
-    void services.flows
-      .list(repositoryId)
+    void (async () => {
+      if (revision) await cache.invalidate(repositoryId, 'flows')
+      return services.flows.list(repositoryId)
+    })()
       .then((data) => {
         if (!cancelled) setResource({ repositoryId, data })
       })
@@ -361,7 +369,7 @@ export function RepositoryFlows({
     return () => {
       cancelled = true
     }
-  }, [repositoryId, services, revision])
+  }, [repositoryId, services, cache, revision])
   const rows =
     (mode === 'flows' ? data?.flows : data?.explorations)?.filter((entry) =>
       `${entry.title} ${entry.platform} ${entry.status} ${'goal' in entry ? entry.goal : entry.charter}`

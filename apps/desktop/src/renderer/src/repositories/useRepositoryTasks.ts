@@ -1,35 +1,50 @@
 import type { RepositoryTask, RepositoryTaskDraft, RepositoryTaskImage } from '@inlark/core'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useRepositoryServices } from './runtime'
+import { useRepositoryCache, useRepositoryServices } from './runtime'
 import { repositoryError } from './presentation'
 
 export function useRepositoryTasks(repositoryId: string) {
   const services = useRepositoryServices().tasks
-  const [tasks, setTasks] = useState<RepositoryTask[]>()
+  const cache = useRepositoryCache()
+  const [tasks, setTasks] = useState<RepositoryTask[] | undefined>(() =>
+    cache.peek(repositoryId, 'tasks'),
+  )
   const [error, setError] = useState('')
   const [listError, setListError] = useState('')
   const [busy, setBusy] = useState(false)
   const active = useRef(true)
   const pending = useRef(false)
+  const refreshing = useRef(false)
+  const running = useRef(tasks?.some((task) => task.state === 'running') ?? false)
   const sequence = useRef(0)
   const refresh = useCallback(async () => {
+    if (refreshing.current) return
+    refreshing.current = true
     const request = ++sequence.current
     try {
       const next = await services.list(repositoryId)
       if (active.current && request === sequence.current) {
         setTasks(next)
+        running.current = next.some((task) => task.state === 'running')
         setListError('')
       }
     } catch (cause) {
       if (active.current && request === sequence.current)
         setListError(repositoryError(cause, 'Could not load Codex tasks. Try again.'))
+    } finally {
+      refreshing.current = false
     }
   }, [repositoryId, services])
   useEffect(() => {
     active.current = true
     void refresh()
+    let nextIdlePoll = Date.now() + 10000
     const timer = window.setInterval(() => {
-      if (document.visibilityState !== 'hidden') void refresh()
+      if (document.visibilityState === 'hidden' || pending.current) return
+      if (running.current || Date.now() >= nextIdlePoll) {
+        nextIdlePoll = Date.now() + 10000
+        void refresh()
+      }
     }, 1000)
     return () => {
       active.current = false

@@ -26,6 +26,27 @@ pub fn invoke(
 ) -> Result<Output> {
     invoke_tool(docker, args, cwd, timeout, cancel, false, None, &[], log)
 }
+/// Bounded binary Docker exports may contain current-run screenshots and videos.
+pub(super) fn invoke_export(
+    docker: &Path,
+    args: &[String],
+    cwd: &Path,
+    timeout: Duration,
+    log: impl FnMut(&str),
+) -> Result<Output> {
+    invoke_bounded(
+        docker,
+        args,
+        cwd,
+        timeout,
+        &AtomicBool::new(false),
+        false,
+        None,
+        &[],
+        96 * 1024 * 1024,
+        log,
+    )
+}
 pub fn invoke_maestro(
     program: &Path,
     args: &[String],
@@ -37,6 +58,7 @@ pub fn invoke_maestro(
 ) -> Result<Output> {
     invoke_tool(program, args, cwd, timeout, cancel, true, lease, &[], log)
 }
+#[cfg(test)]
 pub fn invoke_android_build(
     program: &Path,
     args: &[String],
@@ -79,6 +101,31 @@ fn invoke_tool(
     device: bool,
     lease: Option<&std::fs::File>,
     environment: &[(&str, &str)],
+    mut log: impl FnMut(&str),
+) -> Result<Output> {
+    invoke_bounded(
+        docker,
+        args,
+        cwd,
+        timeout,
+        cancel,
+        device,
+        lease,
+        environment,
+        8 * 1024 * 1024 + 65536,
+        &mut log,
+    )
+}
+fn invoke_bounded(
+    docker: &Path,
+    args: &[String],
+    cwd: &Path,
+    timeout: Duration,
+    cancel: &AtomicBool,
+    device: bool,
+    lease: Option<&std::fs::File>,
+    environment: &[(&str, &str)],
+    limit: usize,
     mut log: impl FnMut(&str),
 ) -> Result<Output> {
     if cancel.load(Ordering::Relaxed) {
@@ -219,7 +266,7 @@ fn invoke_tool(
             Ok((stream, chunk)) => {
                 log(&String::from_utf8_lossy(&chunk));
                 if stream == 0 {
-                    if bytes.len() + chunk.len() > 8 * 1024 * 1024 + 65536 {
+                    if bytes.len() + chunk.len() > limit {
                         break Err("The test tool returned more output than the supported limit.");
                     }
                     bytes.extend_from_slice(&chunk);
