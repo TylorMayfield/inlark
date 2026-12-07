@@ -4,17 +4,20 @@ import { useState } from 'react'
 import { checkActive, elapsed, runState } from './model'
 import { CoverageViewer } from './CoverageViewer'
 import { useRepositoryPreference, stringPreference } from '../useRepositoryPreference'
+import { MaestroRunProgress } from './MaestroRunProgress'
 
 export function RunResults({
   run,
   runs,
   features,
   prepareTask,
+  compact = false,
 }: {
   run: CheckRun
   runs: CheckRun[]
   features: FeatureTestMapping[]
   prepareTask: (draft: RepositoryTaskDraft) => void
+  compact?: boolean
 }) {
   const [tab, setTab] = useRepositoryPreference<'results' | 'output' | 'coverage'>(
     run.repositoryId,
@@ -48,21 +51,23 @@ export function RunResults({
     )
   return (
     <article className="checks-result" aria-label="Selected run results">
-      <header className="checks-result-heading">
-        <div>
-          <div className="checks-run-label">
-            <span className="checks-state" data-state={run.state}>
-              {runState(run.state)}
-            </span>
-            <span>{elapsed(run)}</span>
+      {!compact && (
+        <header className="checks-result-heading">
+          <div>
+            <div className="checks-run-label">
+              <span className="checks-state" data-state={run.state}>
+                {runState(run.state)}
+              </span>
+              <span>{elapsed(run)}</span>
+            </div>
+            <h2>{run.profile.name}</h2>
+            <p>
+              {run.branch ?? 'Detached HEAD'} · {run.commit?.slice(0, 7) ?? 'No commits'} ·{' '}
+              {new Date(run.startedAt).toLocaleString()}
+            </p>
           </div>
-          <h2>{run.profile.name}</h2>
-          <p>
-            {run.branch ?? 'Detached HEAD'} · {run.commit?.slice(0, 7) ?? 'No commits'} ·{' '}
-            {new Date(run.startedAt).toLocaleString()}
-          </p>
-        </div>
-      </header>
+        </header>
+      )}
       <div className="checks-result-tabs" aria-label="Run details">
         {(['results', 'output', 'coverage'] as const).map((value) => (
           <button
@@ -76,13 +81,21 @@ export function RunResults({
           </button>
         ))}
       </div>
+      {run.message && (
+        <p className="checks-run-message" role={run.state === 'failed' ? 'alert' : undefined}>
+          {run.message}
+        </p>
+      )}
+      <MaestroRunProgress run={run} />
       {tab === 'output' ? (
         <div className="checks-output">
           <div className="checks-output-command">$ {run.profile.command}</div>
-          <pre aria-label="Container output" tabIndex={0}>
+          <pre aria-label={run.maestro ? 'Test output' : 'Container output'} tabIndex={0}>
             {run.log ||
               (checkActive(run.state)
-                ? 'Waiting for container output…'
+                ? run.maestro
+                  ? 'Preparing your app…'
+                  : 'Waiting for container output…'
                 : 'No output was recorded.')}
           </pre>
           {checkActive(run.state) && (
@@ -95,13 +108,8 @@ export function RunResults({
         <>
           {run.partial && (
             <p className="checks-notice">
-              Partial report: some detailed results were omitted. Feature coverage cannot be
-              confirmed from this run.
-            </p>
-          )}
-          {run.message && (
-            <p className="checks-run-message" role={run.state === 'failed' ? 'alert' : undefined}>
-              {run.message}
+              Partial report: some selected checks lack complete recorded evidence. Feature coverage
+              cannot be confirmed from this run.
             </p>
           )}
           {!run.tests.length ? (
@@ -109,16 +117,22 @@ export function RunResults({
               <h3>
                 {checkActive(run.state)
                   ? runState(run.state)
-                  : run.profile.kind === 'diagnostic'
-                    ? 'Diagnostic finished'
-                    : 'No individual test results'}
+                  : run.state === 'failed' && run.exitCode == null
+                    ? 'Check could not start'
+                    : run.profile.kind === 'diagnostic'
+                      ? 'Diagnostic finished'
+                      : 'No individual test results'}
               </h3>
               <p>
                 {checkActive(run.state)
-                  ? 'The container’s final test report will appear here. You can follow progress in Output.'
-                  : run.profile.kind === 'diagnostic'
-                    ? 'Review the tool’s findings and exit code in Output.'
-                    : 'The command’s exit code is recorded. Configure a supported JSON reporter to explore individual tests here.'}
+                  ? run.maestro
+                    ? 'Your app is prepared automatically. Test results will appear here; build and device output is available in Output.'
+                    : 'The container’s final test report will appear here. You can follow progress in Output.'
+                  : run.state === 'failed' && run.exitCode == null
+                    ? 'Resolve the error above, then run the check again.'
+                    : run.profile.kind === 'diagnostic'
+                      ? 'Review the tool’s findings and exit code in Output.'
+                      : 'The command’s exit code is recorded. Configure a supported JSON reporter to explore individual tests here.'}
               </p>
               <button type="button" onClick={() => setTab('output')}>
                 View output
@@ -154,7 +168,7 @@ export function RunResults({
                     Failed
                   </button>
                 </div>
-                <label className="checks-search">
+                <label className="input-group checks-search">
                   <Search size={13} aria-hidden />
                   <input
                     aria-label="Find a test result"

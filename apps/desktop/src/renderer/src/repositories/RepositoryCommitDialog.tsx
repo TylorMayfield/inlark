@@ -1,7 +1,8 @@
 import type { LocalRepositoryStatus, RepositoryCommit } from '@inlark/core'
 import { Modal } from '@inlark/ui'
-import { useState } from 'react'
-import { repositoryButton } from './presentation'
+import { LoaderCircle, Sparkles } from '@inlark/ui/icons'
+import { useEffect, useId, useRef, useState } from 'react'
+import { repositoryButton, repositoryError } from './presentation'
 import { unchangedCommitSnapshot } from './worktree-model'
 
 export function RepositoryCommitDialog({
@@ -9,6 +10,7 @@ export function RepositoryCommitDialog({
   current,
   busy,
   error,
+  generateMessage,
   commit,
   close,
   returnFocus,
@@ -17,6 +19,7 @@ export function RepositoryCommitDialog({
   current: LocalRepositoryStatus
   busy: boolean
   error: string
+  generateMessage: () => Promise<string>
   commit: (commit: RepositoryCommit) => Promise<boolean>
   close: () => void
   returnFocus: () => HTMLElement | null
@@ -24,8 +27,50 @@ export function RepositoryCommitDialog({
   const [message, setMessage] = useState('')
   const [name, setName] = useState(snapshot.author?.name ?? '')
   const [email, setEmail] = useState(snapshot.author?.email ?? '')
+  const [generating, setGenerating] = useState(false)
+  const [generationError, setGenerationError] = useState('')
+  const [generated, setGenerated] = useState(false)
+  const messageId = useId()
+  const textarea = useRef<HTMLTextAreaElement>(null)
+  const active = useRef(true)
+  const pending = useRef(false)
+  useEffect(() => {
+    active.current = true
+    return () => {
+      active.current = false
+    }
+  }, [])
+  useEffect(() => {
+    if (!generating && (generated || generationError)) textarea.current?.focus()
+  }, [generating, generated, generationError])
   const changed = !unchangedCommitSnapshot(current, snapshot)
+  const stale = useRef(changed)
+  stale.current = changed
   const count = snapshot.changes.filter((file) => file.index).length
+
+  async function generate() {
+    if (pending.current || busy || changed) return
+    pending.current = true
+    setGenerating(true)
+    setGenerationError('')
+    try {
+      const result = await generateMessage()
+      if (active.current && !stale.current) {
+        setMessage(result)
+        setGenerated(true)
+      }
+    } catch (cause) {
+      if (active.current && !stale.current)
+        setGenerationError(
+          repositoryError(cause, 'Could not generate a commit message. Try again.'),
+        )
+    } finally {
+      pending.current = false
+      if (active.current) {
+        setGenerating(false)
+      }
+    }
+  }
   return (
     <Modal
       open
@@ -40,7 +85,7 @@ export function RepositoryCommitDialog({
         className="grid gap-4"
         onSubmit={async (event) => {
           event.preventDefault()
-          if (changed || busy) return
+          if (changed || busy || pending.current) return
           if (
             await commit({
               message,
@@ -53,20 +98,50 @@ export function RepositoryCommitDialog({
             close()
         }}
       >
-        <label className="grid gap-2 text-[12px] text-secondary">
-          Commit message
+        <div className="grid gap-2 text-[12px] text-secondary">
+          <div className="flex items-center justify-between gap-3">
+            <label htmlFor={messageId}>Commit message</label>
+            <button
+              type="button"
+              className={repositoryButton + ' gap-1.5 text-[11px]'}
+              disabled={busy || changed || generating}
+              onClick={() => void generate()}
+              title="Use Codex to write a message from the staged diff"
+            >
+              {generating ? (
+                <LoaderCircle size={13} className="motion-safe:animate-spin" aria-hidden />
+              ) : (
+                <Sparkles size={13} aria-hidden />
+              )}
+              {generating ? 'Generating…' : 'Generate with Codex'}
+            </button>
+          </div>
           <textarea
+            id={messageId}
+            ref={textarea}
             autoFocus
             className="repo-worktree-input resize-y"
             rows={4}
             maxLength={32000}
             required
             value={message}
-            disabled={busy || changed}
+            disabled={busy || changed || generating}
             onChange={(event) => setMessage(event.target.value)}
             placeholder="Describe what changed and why"
           />
-        </label>
+          <p role="status" className="text-[11px] text-muted" aria-live="polite">
+            {generating
+              ? 'Codex is reading your staged changes…'
+              : generated
+                ? 'Generated from staged changes. Edit before committing.'
+                : 'Optional: send the staged diff to Codex for a draft.'}
+          </p>
+          {generationError && !changed && (
+            <p role="alert" className="text-[12px] text-danger">
+              {generationError}
+            </p>
+          )}
+        </div>
         <div className="grid grid-cols-2 gap-3">
           <label className="grid gap-2 text-[12px] text-secondary">
             Author name
@@ -110,7 +185,9 @@ export function RepositoryCommitDialog({
           <button
             type="submit"
             className={repositoryButton + ' bg-primary-solid text-white hover:bg-primary-solid/90'}
-            disabled={busy || changed || !message.trim() || !name.trim() || !email.trim()}
+            disabled={
+              busy || changed || generating || !message.trim() || !name.trim() || !email.trim()
+            }
           >
             {busy ? 'Committing…' : `Commit ${count} ${count === 1 ? 'file' : 'files'}`}
           </button>

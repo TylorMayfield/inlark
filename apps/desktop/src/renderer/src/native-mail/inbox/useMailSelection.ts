@@ -8,7 +8,7 @@ export function useMailSelection({
   scope,
   entries,
   list,
-  pending,
+  isPending,
   disconnecting,
   disconnectingNow,
   keyboardDisabled,
@@ -16,7 +16,7 @@ export function useMailSelection({
   scope: string
   entries: NativeMessage[]
   list: RefObject<HTMLDivElement | null>
-  pending: boolean
+  isPending: (item: NativeMessage) => boolean
   disconnecting: boolean
   disconnectingNow: RefObject<boolean>
   keyboardDisabled: boolean
@@ -24,11 +24,15 @@ export function useMailSelection({
   const [selection, setSelection] = useState({ scope: '', ids: new Set<string>() })
   const anchor = useRef<string | undefined>(undefined)
   const epoch = useRef(0)
-  const lock = useRef(false)
+  const revision = useRef(0)
+  const batches = useRef(0)
   const [busy, setBusy] = useState(false)
-  const checkedIds = selection.scope === scope ? selection.ids : new Set<string>()
-  const checkedEntries = entries.filter((entry) => checkedIds.has(entry.id))
-  const blocked = () => lock.current || pending || disconnectingNow.current
+  const availableEntries = entries.filter((entry) => !isPending(entry))
+  const checkedEntries = availableEntries.filter(
+    (entry) => selection.scope === scope && selection.ids.has(entry.id),
+  )
+  const checkedIds = new Set(checkedEntries.map((entry) => entry.id))
+  const blocked = () => disconnecting || disconnectingNow.current
 
   useLayoutEffect(() => {
     epoch.current += 1
@@ -37,16 +41,22 @@ export function useMailSelection({
   }, [scope])
 
   function clear() {
-    if (lock.current || pending) return
+    if (blocked()) return
+    revision.current += 1
     anchor.current = undefined
     setSelection({ scope, ids: new Set() })
   }
   function toggle(id: string, range: boolean) {
     if (blocked()) return
-    const keys = Array.from(
-      list.current?.querySelectorAll<HTMLElement>('[data-mail-row]') ?? [],
-    ).map((row) => row.dataset.mailRow!)
+    const availableIds = new Set(
+      entries.filter((entry) => !isPending(entry)).map((entry) => entry.id),
+    )
+    if (!availableIds.has(id)) return
+    const keys = Array.from(list.current?.querySelectorAll<HTMLElement>('[data-mail-row]') ?? [])
+      .map((row) => row.dataset.mailRow!)
+      .filter((key) => availableIds.has(key))
     const from = range ? anchor.current : undefined
+    revision.current += 1
     setSelection((current) => ({
       scope,
       ids: selectConversation(keys, current.scope === scope ? current.ids : new Set(), id, from),
@@ -55,13 +65,14 @@ export function useMailSelection({
   }
   function togglePage() {
     if (blocked()) return
+    revision.current += 1
     anchor.current = undefined
     setSelection({
       scope,
       ids:
-        checkedEntries.length === entries.length
+        checkedEntries.length === availableEntries.length
           ? new Set()
-          : new Set(entries.map((entry) => entry.id)),
+          : new Set(availableEntries.map((entry) => entry.id)),
     })
   }
   function keys(event: KeyboardEvent<HTMLElement>) {
@@ -75,7 +86,11 @@ export function useMailSelection({
     if ((event.metaKey || event.ctrlKey) && !event.shiftKey && key === 'a') {
       event.preventDefault()
       event.stopPropagation()
-      if (!blocked()) setSelection({ scope, ids: new Set(entries.map((entry) => entry.id)) })
+      if (!blocked()) {
+        revision.current += 1
+        anchor.current = undefined
+        setSelection({ scope, ids: new Set(availableEntries.map((entry) => entry.id)) })
+      }
       return
     }
     if (event.metaKey || event.ctrlKey) return
@@ -110,42 +125,57 @@ export function useMailSelection({
 
   return {
     busy,
-    disabled: busy || pending || disconnecting,
+    disabled: disconnecting,
+    total: availableEntries.length,
     checkedIds,
     checkedEntries,
     actions: selectionActions(checkedEntries),
     clear,
     togglePage,
     keys,
-    isBusy: () => lock.current,
+    isBusy: () => batches.current > 0,
     row: (item: NativeMessage): MessageRowSelection => ({
       checked: checkedIds.has(item.id),
       active: checkedEntries.length > 0,
-      busy: busy || pending || disconnecting,
+      busy: disconnecting || isPending(item),
       toggle: (range) => toggle(item.id, range),
       anchor: () => {
         anchor.current = item.id
       },
     }),
-    /** A completion belongs to the list where the batch began, even after navigation. */
+    /** Each batch owns a snapshot; background completion cannot replace a newer selection. */
     beginBulk: () => {
-      if (blocked() || !checkedEntries.length) return undefined
-      lock.current = true
+      if (blocked()) return undefined
+      const targets = checkedEntries.filter((entry) => !isPending(entry))
+      if (!targets.length) return undefined
+      const targetIds = new Set(targets.map((entry) => entry.id))
+      const startedRevision = ++revision.current
+      setSelection((current) => ({
+        scope,
+        ids: new Set(
+          current.scope === scope ? [...current.ids].filter((id) => !targetIds.has(id)) : [],
+        ),
+      }))
+      anchor.current = undefined
+      list.current?.focus({ preventScroll: true })
+      batches.current += 1
       setBusy(true)
       const started = epoch.current
       const isCurrent = () => epoch.current === started && !disconnectingNow.current
+      let released = false
       return {
-        targets: [...checkedEntries],
+        targets,
         isCurrent,
         complete: (failed: Set<string>) => {
-          if (!isCurrent()) return
+          if (!isCurrent() || revision.current !== startedRevision || !failed.size) return
           setSelection({ scope, ids: failed })
           anchor.current = undefined
-          if (failed.size === 0) list.current?.focus({ preventScroll: true })
         },
         release: () => {
-          lock.current = false
-          setBusy(false)
+          if (released) return
+          released = true
+          batches.current -= 1
+          setBusy(batches.current > 0)
         },
       }
     },

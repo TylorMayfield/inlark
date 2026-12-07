@@ -10,3 +10,4 @@ pub mod repositories;
 pub mod repository_worktree;
 
 pub mod google;
+pub mod revenuecat;

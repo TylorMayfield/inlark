@@ -1,21 +1,13 @@
 import DOMPurify from 'dompurify'
 import { emailFrameSizingStyles } from './email-frame-sizing'
+import { mailLink } from './mail-links'
+
+export { mailLink } from './mail-links'
 
 const maxSource = 1024 * 1024
 const maxInlineImage = 300_000
 const rasterData = /^data:image\/(?:png|jpeg|gif|webp);base64,[a-z\d+/]+={0,2}$/i
 const http = /^https?:\/\//i
-
-export function mailLink(value: string): string | null {
-  if (value.length > 8192 || !http.test(value) || /[\u0000-\u0020\u007f\\]/.test(value)) return null
-  try {
-    const url = new URL(value)
-    if (!url.hostname || url.username || url.password) return null
-    return url.href
-  } catch {
-    return null
-  }
-}
 
 const cssProperties = new Set(
   (

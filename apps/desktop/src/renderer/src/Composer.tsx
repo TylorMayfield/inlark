@@ -797,7 +797,7 @@ export function Composer({
                     '[&>.select-trigger:hover:not([data-disabled])]:bg-none',
                     '[&>.select-trigger:hover:not([data-disabled])]:bg-transparent [&>button]:text-[11px] [&>button]:bg-none',
                     '[&>button]:bg-transparent [&>button]:border-0 [&>button]:text-muted [&>button]:whitespace-nowrap',
-                    '[&_.subject-input]:font-medium [&_input:focus-visible]:outline-none',
+                    '[&_.subject-input]:font-medium [&_input]:shadow-none [&_input:focus-visible]:outline-none',
                     '[&>.select-trigger:focus-visible]:outline-none focus-within:border-b-primary-solid',
                     '[&>.compose-cc-toggle]:self-start [&>.compose-cc-toggle]:mt-2.25 [&>.compose-cc-toggle]:py-0',
                     '[&>.compose-cc-toggle]:px-[2px] [&>.compose-cc-toggle:hover]:text-foreground compose-subject',

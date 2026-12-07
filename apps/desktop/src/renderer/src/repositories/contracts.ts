@@ -12,10 +12,18 @@ import type {
   RepositoryDependencyReport,
   RepositoryTask,
   RepositoryTaskDraft,
+  RepositoryTaskImage,
+  RepositoryTaskImageInput,
   CheckConfiguration,
   CheckEnvironment,
   CheckRun,
   RepositoryScreens,
+  RepositoryFlows,
+  MaestroEnvironment,
+  MaestroDeviceRequest,
+  MaestroDeviceOutcome,
+  MaestroAppRequest,
+  MaestroAppStatus,
 } from '@inlark/core'
 
 export interface CloneProgress {
@@ -26,6 +34,11 @@ export interface CloneProgress {
 }
 
 export type CloneProgressChannel = (receive: (progress: CloneProgress) => void) => unknown
+
+export type CommitSnapshot = Pick<
+  RepositoryCommit,
+  'expectedHead' | 'expectedIndex' | 'expectedBranch'
+>
 
 export interface LocalRepositoryServices {
   chooseFolder(): Promise<string | null>
@@ -44,6 +57,7 @@ export interface LocalRepositoryServices {
     expectedIndex: string,
   ): Promise<LocalRepositoryStatus>
   commit(repositoryId: string, commit: RepositoryCommit): Promise<LocalRepositoryStatus>
+  generateCommitMessage(repositoryId: string, snapshot: CommitSnapshot): Promise<string>
   createBranch(repositoryId: string, name: string): Promise<LocalRepositoryStatus>
   switchBranch(repositoryId: string, name: string): Promise<LocalRepositoryStatus>
   fetch(repositoryId: string): Promise<LocalRepositoryStatus>
@@ -58,7 +72,34 @@ export interface LocalRepositoryServices {
 
 /** Credentials remain native. Local changes and remote publishing have explicit operations. */
 export interface RepositoryServices {
+  flows: {
+    maestroEnvironment(repositoryId: string): Promise<MaestroEnvironment>
+    maestroApps(repositoryId: string, request: MaestroAppRequest): Promise<MaestroAppStatus>
+    installMaestroApp(
+      repositoryId: string,
+      request: MaestroAppRequest,
+      onOutput?: (chunk: string) => void,
+    ): Promise<MaestroAppStatus | null>
+    createMaestroDevice(
+      repositoryId: string,
+      request: MaestroDeviceRequest,
+      onOutput?: (chunk: string) => void,
+    ): Promise<MaestroDeviceOutcome>
+    runMaestro(
+      repositoryId: string,
+      request: { flowId: string | null; files: string[]; deviceId: string; timeoutSeconds: number },
+    ): Promise<CheckRun>
+    list(repositoryId: string): Promise<RepositoryFlows>
+    video(repositoryId: string, kind: 'flow' | 'exploration', entryId: string): Promise<string>
+  }
   checks: {
+    evidence(
+      repositoryId: string,
+      source: 'report' | 'exploration' | 'check',
+      entryId: string,
+      findingId: string,
+      index: number,
+    ): Promise<string>
     environment(repositoryId: string): Promise<CheckEnvironment>
     configure(repositoryId: string, configuration: CheckConfiguration): Promise<void>
     runs(repositoryId: string): Promise<CheckRun[]>
@@ -81,8 +122,19 @@ export interface RepositoryServices {
   tasks: {
     list(repositoryId: string): Promise<RepositoryTask[]>
     create(repositoryId: string, draft: RepositoryTaskDraft): Promise<RepositoryTask>
-    start(repositoryId: string, taskId: string): Promise<void>
-    reply(repositoryId: string, taskId: string, message: string): Promise<void>
+    start(repositoryId: string, taskId: string, images?: RepositoryTaskImage[]): Promise<void>
+    reply(
+      repositoryId: string,
+      taskId: string,
+      message: string,
+      images?: RepositoryTaskImage[],
+    ): Promise<void>
+    attachImage(
+      repositoryId: string,
+      taskId: string,
+      image: RepositoryTaskImageInput,
+    ): Promise<RepositoryTaskImage>
+    image(repositoryId: string, taskId: string, imageId: string): Promise<string>
   }
   createPullRequest(repositoryId: string, draft: PullRequestDraft): Promise<PullRequestOutcome>
   findPullRequest(

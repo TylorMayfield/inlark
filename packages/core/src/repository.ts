@@ -63,6 +63,18 @@ export interface RepositoryDiff {
   patch: string
   binary: boolean
   truncated: boolean
+  images?: RepositoryImageDiff | null
+}
+
+export interface RepositoryImageVersion {
+  dataUrl: string | null
+  bytes: number | null
+  message: string | null
+}
+
+export interface RepositoryImageDiff {
+  before: RepositoryImageVersion | null
+  after: RepositoryImageVersion | null
 }
 
 export interface RepositoryCommit {
@@ -103,6 +115,19 @@ export interface RepositoryDependencyReport {
   dependencies: RepositoryDependency[]
 }
 
+export interface RepositoryTaskImage {
+  id: string
+  name: string
+  mimeType: string
+  bytes: number
+  source?: string | null
+}
+
+export interface RepositoryTaskImageInput {
+  name: string
+  dataUrl: string
+}
+
 export interface RepositoryTaskEntry {
   id: string
   role: 'user' | 'assistant' | 'activity' | 'system'
@@ -110,6 +135,7 @@ export interface RepositoryTaskEntry {
   detail?: string | null
   state?: string | null
   createdAt: number
+  images?: RepositoryTaskImage[]
 }
 
 export interface RepositoryTask {
@@ -125,11 +151,15 @@ export interface RepositoryTask {
   entries?: RepositoryTaskEntry[]
   sessionId?: string | null
   pendingPrompt?: string | null
+  pendingImages?: RepositoryTaskImage[]
+  activeImages?: RepositoryTaskImage[]
 }
 
 export interface RepositoryTaskDraft {
   title: string
   prompt: string
+  /** Optional UI brief for a generated preset; not sent to the native task API. */
+  summary?: string
 }
 
 export type PullRequestOutcome =

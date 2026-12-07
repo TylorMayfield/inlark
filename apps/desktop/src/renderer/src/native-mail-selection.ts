@@ -18,6 +18,7 @@ export async function runMailBatch(
 ) {
   const succeeded = new Set<string>()
   const failed = new Set<string>()
+  const errors = new Map<string, unknown>()
   const threads = new Map<string, Promise<void>>()
   let cursor = 0
   let completed = 0
@@ -35,8 +36,9 @@ export async function runMailBatch(
         await previous
         await run(item)
         succeeded.add(item.id)
-      } catch {
+      } catch (error) {
         failed.add(item.id)
+        errors.set(item.id, error)
       } finally {
         release()
       }
@@ -44,7 +46,7 @@ export async function runMailBatch(
     }
   }
   await Promise.all(Array.from({ length: Math.min(3, messages.length) }, worker))
-  return { succeeded, failed }
+  return { succeeded, failed, errors }
 }
 
 export function bulkMailResult(
@@ -64,31 +66,25 @@ export function bulkMailResult(
   const confirmed = succeeded
     ? `${succeeded} ${noun}${succeeded === 1 ? '' : 's'} ${verbs[action]}.`
     : ''
-  const labels: Record<BulkMailAction, string> = {
-    archive: 'Archive',
-    trash: 'Move to Trash',
-    read: 'Mark as read',
-    unread: 'Mark as unread',
-    star: 'Add star',
-    unstar: 'Remove star',
+  const target = `${failed} ${noun}${failed === 1 ? '' : 's'}`
+  const failures: Record<BulkMailAction, string> = {
+    archive: `Couldn’t archive ${target}.`,
+    trash: `Couldn’t move ${target} to Trash.`,
+    read: `Couldn’t mark ${target} as read.`,
+    unread: `Couldn’t mark ${target} as unread.`,
+    star: `Couldn’t star ${target}.`,
+    unstar: `Couldn’t unstar ${target}.`,
   }
-  return [
-    confirmed,
-    failed ? `${labels[action]} paused for ${failed} ${noun}${failed === 1 ? '' : 's'}.` : '',
-  ]
-    .filter(Boolean)
-    .join(' ')
+  return [confirmed, failed ? failures[action] : ''].filter(Boolean).join(' ')
 }
 
-/** A missing response is not proof that the server rejected the change. */
-export function mailChangeCheckDetail(action: BulkMailAction, count: number) {
-  const outcomes: Record<BulkMailAction, string> = {
-    archive: 'archived',
-    trash: 'in Trash',
-    read: 'marked as read',
-    unread: 'marked as unread',
-    star: 'starred',
-    unstar: 'unstarred',
+/** Keep the provider's reason instead of replacing every failure with a vague pause. */
+export function mailChangeErrorDetail(errors: Iterable<unknown>) {
+  const reasons = new Set<string>()
+  for (const error of errors) {
+    const reason = error instanceof Error ? error.message : typeof error === 'string' ? error : ''
+    if (reason.trim()) reasons.add(reason.trim())
+    if (reasons.size === 3) break
   }
-  return `${count === 1 ? 'This may' : 'These may'} already be ${outcomes[action]}. Refresh mail to check before trying again.`
+  return [...reasons].join(' ') || 'Gmail couldn’t confirm this change.'
 }

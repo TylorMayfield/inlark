@@ -1,6 +1,7 @@
 import type { LocalRepositoryStatus, RepositoryTask, RepositoryTaskEntry } from '@inlark/core'
 import {
   ArrowDown,
+  ArrowLeft,
   ArrowUp,
   Check,
   ChevronRight,
@@ -8,62 +9,19 @@ import {
   GitBranch,
   LoaderCircle,
   Play,
+  Paperclip,
   Terminal,
   UserRound,
 } from '@inlark/ui/icons'
-import { Fragment, useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { taskBlocker, taskEntries, taskStateLabel } from './task-model'
 import { useRepositoryPreference } from './useRepositoryPreference'
 import type { useRepositoryTasks } from './useRepositoryTasks'
 import { repositoryButton } from './presentation'
-
-function inline(text: string) {
-  return text
-    .split(/(`[^`]+`|\*\*[^*]+\*\*)/g)
-    .map((part, i) =>
-      part.startsWith('`') ? (
-        <code key={i}>{part.slice(1, -1)}</code>
-      ) : part.startsWith('**') ? (
-        <strong key={i}>{part.slice(2, -2)}</strong>
-      ) : (
-        <Fragment key={i}>{part}</Fragment>
-      ),
-    )
-}
-/** A deliberately small, text-only renderer. Model output never becomes HTML. */
-function TaskText({ text }: { text: string }) {
-  return (
-    <div className="repo-codex-prose">
-      {text
-        .split(/(```[\s\S]*?(?:```|$))/g)
-        .filter(Boolean)
-        .map((block, i) =>
-          block.startsWith('```') ? (
-            <pre key={i}>
-              <code>{block.replace(/^```[^\n]*\n?/, '').replace(/```$/, '')}</code>
-            </pre>
-          ) : (
-            <Fragment key={i}>
-              {block.split(/\n\s*\n/).map((paragraph, j) =>
-                /^#{1,6} /.test(paragraph) ? (
-                  <h3 key={j}>{inline(paragraph.replace(/^#{1,6} /, ''))}</h3>
-                ) : /^[-*] /m.test(paragraph) &&
-                  paragraph.split('\n').every((line) => /^[-*] /.test(line)) ? (
-                  <ul key={j}>
-                    {paragraph.split('\n').map((line, k) => (
-                      <li key={k}>{inline(line.slice(2))}</li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p key={j}>{inline(paragraph)}</p>
-                ),
-              )}
-            </Fragment>
-          ),
-        )}
-    </div>
-  )
-}
+import { TaskImages } from './TaskImages'
+import { useTaskImages } from './useTaskImages'
+import { taskImageAccept, taskImageCount, taskImageMessageText } from './task-images'
+import { TaskText } from './TaskText'
 function Activity({ entries }: { entries: RepositoryTaskEntry[] }) {
   const active = entries.some((e) => e.state === 'in_progress')
   return (
@@ -75,13 +33,13 @@ function Activity({ entries }: { entries: RepositoryTaskEntry[] }) {
           : `${entries.length} ${entries.length === 1 ? 'step' : 'steps'}`}
       </div>
       {entries.map((entry) => (
-        <details key={entry.id} className="repo-codex-activity" open={undefined}>
+        <details key={entry.id} className="repo-codex-activity">
           <summary>
             <ChevronRight className="repo-codex-disclosure" size={12} aria-hidden />
             {entry.state === 'in_progress' ? (
               <LoaderCircle className="repo-codex-spinner" size={13} aria-hidden />
-            ) : entry.state === 'failed' ? (
-              <span aria-label="Failed">!</span>
+            ) : entry.state === 'failed' || entry.state === 'interrupted' ? (
+              <span aria-label={entry.state === 'interrupted' ? 'Stopped' : 'Failed'}>!</span>
             ) : (
               <Check size={13} aria-hidden />
             )}
@@ -91,7 +49,9 @@ function Activity({ entries }: { entries: RepositoryTaskEntry[] }) {
                 ? 'Running'
                 : entry.state === 'failed'
                   ? 'Failed'
-                  : 'Done'}
+                  : entry.state === 'interrupted'
+                    ? 'Stopped'
+                    : 'Done'}
             </small>
           </summary>
           <pre>
@@ -108,11 +68,13 @@ export function TaskConversation({
   status,
   controller,
   reviewChanges,
+  back,
 }: {
   task: RepositoryTask
   status: LocalRepositoryStatus
   controller: ReturnType<typeof useRepositoryTasks>
   reviewChanges: () => void
+  back?: () => void
 }) {
   const [reply, setReply] = useRepositoryPreference(
     task.repositoryId,
@@ -120,10 +82,39 @@ export function TaskConversation({
     '',
     (v): v is string => typeof v === 'string' && v.length <= 16000,
   )
+  const [showActivity, setShowActivity] = useRepositoryPreference(
+    task.repositoryId,
+    'show-task-activity',
+    true,
+    (value): value is boolean => typeof value === 'boolean',
+  )
+  const heading = useRef<HTMLHeadingElement>(null)
+  useEffect(() => {
+    heading.current?.focus({ preventScroll: true })
+  }, [task.id])
   const [away, setAway] = useState(false)
+  const attachments = useTaskImages(task)
+  const picker = useRef<HTMLInputElement>(null)
+  const [dragging, setDragging] = useState(false)
   const feed = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
   const textarea = useRef<HTMLTextAreaElement>(null)
+  useLayoutEffect(() => {
+    const field = textarea.current
+    if (!field) return
+    const observer = new ResizeObserver(() => {
+      field.style.height = '0px'
+      field.style.height = `${field.scrollHeight}px`
+    })
+    observer.observe(field)
+    return () => observer.disconnect()
+  }, [task.id, task.state])
+  useLayoutEffect(() => {
+    const field = textarea.current
+    if (!field) return
+    field.style.height = '0px'
+    field.style.height = `${field.scrollHeight}px`
+  }, [reply, task.id, task.state])
   const entries = taskEntries(task)
   const blocker = taskBlocker(task, status, controller.running)
   const queued = task.state === 'queued'
@@ -135,17 +126,25 @@ export function TaskConversation({
     else groups.push(entry.role === 'activity' ? [entry] : entry)
   }
   const revision = entries
-    .map((e) => `${e.id}:${e.text.length}:${e.detail?.length}:${e.state}`)
+    .map((e) => `${e.id}:${e.text.length}:${e.detail?.length}:${e.state}:${e.images?.length}`)
     .join('|')
   useEffect(() => {
     if (stick.current && feed.current) feed.current.scrollTop = feed.current.scrollHeight
-  }, [revision, working])
+  }, [revision, working, showActivity])
   async function submit() {
-    if (!reply.trim() || controller.busy || blocker) return
+    if (
+      (!reply.trim() && !attachments.images.length) ||
+      attachments.adding ||
+      controller.busy ||
+      blocker
+    )
+      return
     const submitted = reply
-    if (await controller.reply(task.id, submitted)) {
+    const images = attachments.images
+    if (await controller.reply(task.id, submitted, images)) {
       // Preserve anything typed while the request was in flight.
       setReply((current) => (current === submitted ? '' : current))
+      attachments.sent(images)
       stick.current = true
       setAway(false)
       textarea.current?.focus()
@@ -155,7 +154,19 @@ export function TaskConversation({
     <div className="repo-codex-conversation">
       <header className="repo-codex-conversation-header">
         <div>
-          <h2>{task.title}</h2>
+          {back && (
+            <button
+              type="button"
+              className="repo-task-back"
+              onClick={back}
+              disabled={controller.busy || attachments.adding}
+            >
+              <ArrowLeft size={14} aria-hidden /> All tasks
+            </button>
+          )}
+          <h2 ref={heading} tabIndex={-1}>
+            {task.title}
+          </h2>
           <span className="repo-codex-conversation-meta">
             <GitBranch size={12} aria-hidden />
             <span>{task.branch ?? 'Detached HEAD'}</span>
@@ -165,10 +176,19 @@ export function TaskConversation({
             </span>
           </span>
         </div>
-        <button type="button" className={repositoryButton} onClick={reviewChanges}>
-          <FileText size={13} aria-hidden />
-          View changes
-        </button>
+        <div className="repo-task-conversation-actions">
+          <button
+            type="button"
+            className="repo-task-activity-toggle"
+            aria-pressed={showActivity}
+            onClick={() => setShowActivity((current) => !current)}
+          >
+            <Terminal size={13} aria-hidden /> Activity
+          </button>
+          <button type="button" className={repositoryButton} onClick={reviewChanges}>
+            <FileText size={13} aria-hidden /> View changes
+          </button>
+        </div>
       </header>
       <div className="repo-codex-feed-wrap">
         <div
@@ -189,7 +209,9 @@ export function TaskConversation({
           <div className="repo-codex-feed-inner">
             {groups.map((group) =>
               Array.isArray(group) ? (
-                <Activity key={group[0]!.id} entries={group} />
+                showActivity ? (
+                  <Activity key={group[0]!.id} entries={group} />
+                ) : null
               ) : (
                 <article key={group.id} className={`repo-codex-message is-${group.role}`}>
                   <header>
@@ -215,7 +237,21 @@ export function TaskConversation({
                     </time>
                     {group.state === 'queued' && <small>Queued for next turn</small>}
                   </header>
-                  <TaskText text={group.text} />
+                  {group.role === 'user' &&
+                  group.text === task.prompt &&
+                  group.text.length > 1200 ? (
+                    <details className="repo-preset-message">
+                      <summary>Task instructions</summary>
+                      <TaskText text={taskImageMessageText(group.text, group.images ?? [])} />
+                    </details>
+                  ) : (
+                    <TaskText text={taskImageMessageText(group.text, group.images ?? [])} />
+                  )}
+                  <TaskImages
+                    images={group.images ?? []}
+                    repositoryId={task.repositoryId}
+                    taskId={task.id}
+                  />
                 </article>
               ),
             )}
@@ -251,20 +287,91 @@ export function TaskConversation({
           </button>
         )}
       </div>
-      <div className="repo-codex-compose-area">
+      <div
+        className="repo-codex-compose-area"
+        data-dragging={dragging || undefined}
+        onDragOver={(event) => {
+          if (event.dataTransfer.types.includes('Files')) {
+            event.preventDefault()
+            setDragging(true)
+          }
+        }}
+        onDragLeave={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false)
+        }}
+        onDrop={(event) => {
+          setDragging(false)
+          if (!event.dataTransfer.files.length) return
+          event.preventDefault()
+          if (!controller.busy) void attachments.add(Array.from(event.dataTransfer.files))
+        }}
+        onPaste={(event) => {
+          const images = Array.from(event.clipboardData.files).filter((file) =>
+            file.type.startsWith('image/'),
+          )
+          if (images.length) {
+            event.preventDefault()
+            if (!controller.busy) void attachments.add(images)
+          }
+        }}
+      >
+        {working && <p className="repo-codex-delivery-hint">Delivered after the current turn</p>}
         {blocker && (
           <p className="repo-codex-blocker" role="status">
             {blocker}
           </p>
         )}
+        {attachments.error && (
+          <p className="repo-codex-attachment-error" role="alert">
+            {attachments.error}
+          </p>
+        )}
+        <div className="repo-codex-draft-images">
+          <TaskImages
+            images={attachments.images}
+            repositoryId={task.repositoryId}
+            taskId={task.id}
+            remove={attachments.remove}
+          />
+        </div>
+        <input
+          ref={picker}
+          type="file"
+          accept={taskImageAccept}
+          multiple
+          hidden
+          aria-label="Choose images"
+          onChange={(event) => {
+            void attachments.add(Array.from(event.target.files ?? []))
+            event.target.value = ''
+          }}
+        />
         {queued ? (
           <div className="repo-codex-start">
-            <span>Codex will work in this local checkout.</span>
+            <button
+              type="button"
+              className="repo-codex-attach"
+              aria-label="Attach images"
+              title="Attach images"
+              disabled={
+                controller.busy || attachments.adding || attachments.images.length >= taskImageCount
+              }
+              onClick={() => picker.current?.click()}
+            >
+              {attachments.adding ? (
+                <LoaderCircle size={15} className="repo-codex-spinner" aria-hidden />
+              ) : (
+                <Paperclip size={15} aria-hidden />
+              )}
+            </button>
             <button
               type="button"
               className="repo-codex-primary"
-              disabled={!!blocker || controller.busy}
-              onClick={() => void controller.start(task.id)}
+              disabled={!!blocker || controller.busy || attachments.adding}
+              onClick={async () => {
+                const images = attachments.images
+                if (await controller.start(task.id, images)) attachments.sent(images)
+              }}
             >
               <Play size={12} aria-hidden />
               {controller.busy ? 'Starting…' : 'Run task'}
@@ -283,7 +390,7 @@ export function TaskConversation({
               aria-label="Reply to Codex"
               value={reply}
               maxLength={16000}
-              rows={3}
+              rows={1}
               placeholder={
                 working
                   ? 'Add context or a follow-up for the next turn…'
@@ -299,14 +406,36 @@ export function TaskConversation({
               }}
             />
             <footer>
+              <button
+                type="button"
+                className="repo-codex-attach"
+                aria-label="Attach images"
+                title="Attach images"
+                disabled={
+                  controller.busy ||
+                  attachments.adding ||
+                  attachments.images.length >= taskImageCount
+                }
+                onClick={() => picker.current?.click()}
+              >
+                {attachments.adding ? (
+                  <LoaderCircle size={15} className="repo-codex-spinner" aria-hidden />
+                ) : (
+                  <Paperclip size={15} aria-hidden />
+                )}
+              </button>
               <span>
-                {working ? 'Delivered after the current turn' : 'Continue this conversation'}
                 <kbd>⌘ / Ctrl ↵</kbd>
               </span>
               <button
                 type="submit"
                 className="repo-codex-send"
-                disabled={!!blocker || controller.busy || !reply.trim()}
+                disabled={
+                  !!blocker ||
+                  controller.busy ||
+                  attachments.adding ||
+                  (!reply.trim() && !attachments.images.length)
+                }
                 aria-label={working ? 'Queue follow-up' : 'Send reply'}
                 title={working ? 'Queue follow-up' : 'Send reply'}
               >

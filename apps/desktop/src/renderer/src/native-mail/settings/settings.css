@@ -1,7 +1,7 @@
 /* Settings shares the mail workspace's palette, type, and control scale. */
 .native-settings {
   display: grid;
-  grid-template-columns: clamp(150px, 15.3vw, 218px) minmax(0, 1fr);
+  grid-template-columns: clamp(230px, 19vw, 270px) minmax(0, 1fr);
   flex: 1;
   min-height: 0;
   gap: 4px;
@@ -326,6 +326,14 @@
   display: grid;
   gap: 30px;
 }
+.native-settings-reading {
+  display: grid;
+  gap: 32px;
+}
+.native-settings-preload-count {
+  width: 136px;
+  flex-shrink: 0;
+}
 .native-settings-reading-row {
   display: flex;
   align-items: center;
@@ -398,7 +406,7 @@
   font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
-.native-settings :where(button, a, input, summary):focus-visible {
+.native-settings :where(button, a, summary):focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 3px;
 }

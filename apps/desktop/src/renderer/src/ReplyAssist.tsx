@@ -1,6 +1,6 @@
-import { useContext, useEffect, useId, useRef, useState } from 'react'
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { Button, IconButton } from '@inlark/ui'
-import { RefreshCw, Sparkles, X } from '@inlark/ui/icons'
+import { ArrowUp, RefreshCw, Sparkles, X } from '@inlark/ui/icons'
 import { CodexEmailBridge, type CodexEmailContext } from './codex-email'
 import { useCodexControls } from './CodexControls'
 import { replyGistLimit } from './codex-reply'
@@ -38,6 +38,12 @@ export function ReplyAssist({
       generation.current++
     }
   }, [])
+  useLayoutEffect(() => {
+    const field = prompt.current
+    if (!field || !open) return
+    field.style.height = '0px'
+    field.style.height = Math.min(104, Math.max(24, field.scrollHeight)) + 'px'
+  }, [gist, open])
   if (!bridge) return null
   const bytes = new TextEncoder().encode(gist.trim()).length
   const changed = result && result.original !== body
@@ -93,66 +99,73 @@ export function ReplyAssist({
           <Sparkles size={14} aria-hidden /> Draft with Codex
         </Button>
       ) : (
-        <div id={id} className="reply-assist-panel">
-          <header>
-            <span>
-              <Sparkles size={14} aria-hidden /> Draft with Codex
-            </span>
-            <IconButton label="Close Codex drafting" onClick={() => setOpen(false)}>
-              <X size={14} aria-hidden />
-            </IconButton>
-          </header>
-          <label htmlFor={id + '-gist'}>What would you like to say?</label>
-          <textarea
-            ref={prompt}
-            id={id + '-gist'}
-            value={gist}
-            rows={2}
-            maxLength={3000}
-            placeholder="Thank them for the update, say Friday works, and ask for the agenda…"
-            disabled={disabled || working}
-            onChange={(event) => setGist(event.target.value)}
-            onKeyDown={(event) => {
-              if (
-                (event.metaKey || event.ctrlKey) &&
-                event.key === 'Enter' &&
-                !event.nativeEvent.isComposing
-              ) {
-                event.preventDefault()
-                event.stopPropagation()
-                void generate()
-              }
-            }}
-          />
-          <div className="reply-assist-actions">
-            <span className="reply-assist-note">
-              {contextPending
-                ? 'Loading conversation…'
-                : context.truncated
-                  ? 'Uses available conversation text'
-                  : 'Uses this conversation’s text'}
-            </span>
+        <div id={id} className="reply-assist-panel" data-working={working || undefined}>
+          <div className="reply-assist-prompt">
+            <Sparkles className="reply-assist-mark" size={14} aria-hidden />
+            <label className="sr-only" htmlFor={id + '-gist'}>
+              What would you like to say?
+            </label>
+            <textarea
+              ref={prompt}
+              id={id + '-gist'}
+              value={gist}
+              rows={1}
+              maxLength={3000}
+              placeholder="Describe your reply…"
+              disabled={disabled || working}
+              onChange={(event) => setGist(event.target.value)}
+              onKeyDown={(event) => {
+                if (
+                  (event.metaKey || event.ctrlKey) &&
+                  event.key === 'Enter' &&
+                  !event.nativeEvent.isComposing
+                ) {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  void generate()
+                }
+              }}
+            />
             {!bridge.enabled ? (
               <Button type="button" size="small" disabled={disabled} onClick={controls?.open}>
                 Set up Codex
               </Button>
             ) : (
-              <Button
-                type="button"
-                size="small"
+              <IconButton
+                label={working ? 'Drafting reply' : result ? 'Regenerate reply' : 'Generate reply'}
+                className="reply-assist-generate"
                 disabled={disabled || working || contextPending || !bytes || bytes > replyGistLimit}
                 onClick={() => void generate()}
               >
-                {working && (
-                  <RefreshCw size={13} aria-hidden className="motion-safe:animate-spin" />
-                )}
-                {working ? 'Writing…' : result ? 'Try again' : 'Generate reply'}
-              </Button>
+                <ArrowUp size={15} aria-hidden />
+              </IconButton>
             )}
+            <IconButton label="Close Codex drafting" onClick={() => setOpen(false)}>
+              <X size={13} aria-hidden />
+            </IconButton>
           </div>
+          {(working || contextPending) && (
+            <div className="reply-assist-progress" role="status">
+              <span className="reply-assist-thinking">
+                <span className="reply-assist-dots" aria-hidden>
+                  <i />
+                  <i />
+                  <i />
+                </span>
+                {working ? 'Thinking…' : 'Loading conversation…'}
+              </span>
+              {working && (
+                <div className="reply-assist-strokes" aria-hidden>
+                  <i />
+                  <i />
+                  <i />
+                </div>
+              )}
+            </div>
+          )}
           {bytes > replyGistLimit && <p role="alert">Keep your gist under 3,000 bytes.</p>}
           {error && <p role="alert">{error}</p>}
-          {result && (
+          {result && !working && (
             <div className="reply-assist-result">
               <p className="reply-assist-preview" role="status">
                 {result.text}
@@ -171,6 +184,15 @@ export function ReplyAssist({
                   onClick={() => setResult(undefined)}
                 >
                   Dismiss
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="small"
+                  disabled={disabled || contextPending || !bytes || bytes > replyGistLimit}
+                  onClick={() => void generate()}
+                >
+                  <RefreshCw size={12} aria-hidden /> Try again
                 </Button>
                 <Button
                   type="button"

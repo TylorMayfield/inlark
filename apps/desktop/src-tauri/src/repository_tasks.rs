@@ -1,4 +1,5 @@
 //! Durable repository task queue. Execution is explicit, local, and never bypasses the sandbox.
+use crate::repository_task_images::{self as images, Image, Input};
 use crate::{local_process, local_tools, repository_task_events as events};
 use inlark_tauri_preview::repository_worktree::{Result, Worktrees};
 use serde::{Deserialize, Serialize};
@@ -19,6 +20,8 @@ pub struct Entry {
     pub detail: Option<String>,
     pub state: Option<String>,
     pub created_at: i64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<Image>,
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -38,6 +41,10 @@ pub struct Task {
     pub session_id: Option<String>,
     #[serde(default)]
     pub pending_prompt: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pending_images: Vec<Image>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub active_images: Vec<Image>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -179,6 +186,8 @@ impl Store {
             entries: vec![],
             session_id: None,
             pending_prompt: None,
+            pending_images: vec![],
+            active_images: vec![],
         };
         let _guard = self
             .operation
@@ -197,6 +206,7 @@ impl Store {
         &self,
         repository_id: &str,
         task_id: &str,
+        attachments: Vec<Image>,
         local: &Worktrees,
     ) -> Result<(Task, File)> {
         if local_tools::find_tool(local_tools::Tool::Codex).is_none() {
@@ -219,6 +229,15 @@ impl Store {
         }
         let lease = local.reserve_task(repository_id, &task.path, task.branch.as_deref())?;
         events::migrate(task);
+        images::validate(
+            self.file.parent().ok_or("Could not save this image.")?,
+            task_id,
+            &attachments,
+        )?;
+        if let Some(initial) = task.entries.first_mut() {
+            initial.images = attachments.clone();
+        }
+        task.pending_images = attachments;
         task.state = "running".to_owned();
         let result = task.clone();
         save(&self.file, &tasks)?;
@@ -230,11 +249,12 @@ impl Store {
         repository_id: &str,
         id: &str,
         message: &str,
+        attachments: Vec<Image>,
         local: &Worktrees,
     ) -> Result<Option<(Task, File)>> {
         let message = message.trim();
-        if message.is_empty() || message.len() > 16_000 {
-            return Err("Write a reply of up to 16,000 characters.");
+        if (message.is_empty() && attachments.is_empty()) || message.len() > 16_000 {
+            return Err("Add a message or image, with up to 16,000 characters.");
         }
         if local_tools::find_tool(local_tools::Tool::Codex).is_none() {
             return Err("Install Codex in Settings → Tools before replying.");
@@ -262,16 +282,21 @@ impl Store {
             return Err("This conversation is full. Create a new task to continue.");
         }
         let running = task.state == "running";
+        let root = self.file.parent().ok_or("Could not save this image.")?;
+        images::validate(root, &task.id, &attachments)?;
+        let mut pending_images = task.pending_images.clone();
+        pending_images.extend(attachments.clone());
+        images::validate(root, &task.id, &pending_images)?;
         // Validate the checkout even for a queued reply. A running worker owns the execution lease.
         let lease = if running {
             None
         } else {
-            Some(local.reserve_task_turn(
-                repository_id,
-                &task.path,
-                task.branch.as_deref(),
-                true,
-            )?)
+            Some(local.reserve_task(repository_id, &task.path, task.branch.as_deref())?)
+        };
+        let message = if message.is_empty() {
+            "Please review the attached images."
+        } else {
+            message
         };
         let pending = match &task.pending_prompt {
             Some(previous) => format!("{previous}\n\n{message}"),
@@ -282,8 +307,10 @@ impl Store {
         }
         let mut reply = events::entry("user", message);
         reply.state = Some(if running { "queued" } else { "sent" }.into());
+        reply.images = attachments;
         task.entries.push(reply);
         task.pending_prompt = Some(pending);
+        task.pending_images = pending_images;
         task.state = "running".into();
         if !running {
             task.result = None;
@@ -291,6 +318,51 @@ impl Store {
         let next = task.clone();
         save(&self.file, &tasks)?;
         Ok(lease.map(|lease| (next, lease)))
+    }
+    pub fn attach_image(&self, repository_id: &str, id: &str, image: Input) -> Result<Image> {
+        let _guard = self
+            .operation
+            .lock()
+            .map_err(|_| "Project tasks are unavailable.")?;
+        let tasks = load(&self.file)?;
+        if !tasks
+            .iter()
+            .any(|t| t.id == id && t.repository_id == repository_id)
+        {
+            return Err("This task is unavailable.");
+        }
+        images::attach(
+            self.file.parent().ok_or("Could not save this image.")?,
+            id,
+            image,
+        )
+    }
+    pub fn image(&self, repository_id: &str, id: &str, image_id: &str) -> Result<String> {
+        let _guard = self
+            .operation
+            .lock()
+            .map_err(|_| "Project tasks are unavailable.")?;
+        let tasks = load(&self.file)?;
+        if !tasks
+            .iter()
+            .any(|t| t.id == id && t.repository_id == repository_id)
+        {
+            return Err("This task is unavailable.");
+        }
+        let root = self.file.parent().ok_or("This image is unavailable.")?;
+        for mime in ["image/png", "image/jpeg", "image/webp", "image/gif"] {
+            let image = Image {
+                id: image_id.into(),
+                name: String::new(),
+                mime_type: mime.into(),
+                bytes: 0,
+                source: None,
+            };
+            if let Ok(data) = images::data_url(root, id, &image) {
+                return Ok(data);
+            }
+        }
+        Err("This image is no longer available.")
     }
     pub fn record(&self, id: &str, line: &str) -> Result<()> {
         let _guard = self
@@ -303,6 +375,16 @@ impl Store {
             .find(|t| t.id == id)
             .ok_or("This task is unavailable.")?;
         if events::apply(task, line) {
+            // Copy referenced screenshots now so saved chat survives checkout changes.
+            if let Some(root) = self.file.parent() {
+                for entry in task
+                    .entries
+                    .iter_mut()
+                    .filter(|e| e.role == "assistant" && e.images.is_empty())
+                {
+                    entry.images = images::from_message(root, &task.id, &task.path, &entry.text);
+                }
+            }
             save(&self.file, &tasks)?;
         }
         Ok(())
@@ -319,6 +401,9 @@ impl Store {
             .find(|t| t.id == id)
             .ok_or("This task is unavailable.")?;
         let failed = outcome.is_err();
+        if !failed {
+            task.active_images.clear();
+        }
         let (state, message) = match outcome {
             Ok(text) => ("completed", text),
             Err(error) => ("failed", error.to_owned()),
@@ -338,7 +423,7 @@ impl Store {
         save(&self.file, &tasks)?;
         Ok(next)
     }
-    pub fn take_prompt(&self, id: &str) -> Result<Option<String>> {
+    pub fn take_prompt(&self, id: &str) -> Result<(Option<String>, Vec<Image>)> {
         let _guard = self
             .operation
             .lock()
@@ -349,6 +434,14 @@ impl Store {
             .find(|t| t.id == id)
             .ok_or("This task is unavailable.")?;
         let prompt = task.pending_prompt.take();
+        // Retain the current images through failure/restart. A text-only retry reuses
+        // them; choosing new images explicitly replaces the failed turn's images.
+        let attachments = if task.pending_images.is_empty() {
+            task.active_images.clone()
+        } else {
+            std::mem::take(&mut task.pending_images)
+        };
+        task.active_images = attachments.clone();
         if prompt.is_some() {
             for e in &mut task.entries {
                 if e.state.as_deref() == Some("queued") {
@@ -357,12 +450,12 @@ impl Store {
             }
         }
         save(&self.file, &tasks)?;
-        Ok(prompt)
+        Ok((prompt, attachments))
     }
 }
 
 fn execution_prompt(task: &Task, followup: Option<String>) -> String {
-    let instructions = "Work only in this repository. Follow its AGENTS.md instructions. Do not commit, push, publish, deploy, send messages, or create pull requests. Leave changes on disk for review. Run relevant checks and explain the outcome and any incomplete work in your final response. Ask the user when you need clarification; they can reply in this task.";
+    let instructions = "Work only in this repository. Follow its AGENTS.md instructions. The checkout may already contain uncommitted changes; preserve existing work and build on it where relevant to this task. Do not commit, push, publish, deploy, send messages, or create pull requests. Leave changes on disk for review. Run relevant checks and explain the outcome and any incomplete work in your final response. Ask the user when you need clarification; they can reply in this task. When sharing images or screenshots, save them inside this repository and include Markdown image links to their absolute paths so inlark can display them.";
     if let Some(message) = followup {
         if task.session_id.is_some() {
             format!("{instructions}\n\n{message}")
@@ -380,15 +473,7 @@ fn execution_prompt(task: &Task, followup: Option<String>) -> String {
         format!("{instructions}\nTask: {}\n\n{}", task.title, task.prompt)
     }
 }
-pub fn execute(task: &Task, local: &Worktrees, lease: &File, store: &Store) -> Result<String> {
-    let path = local.project_path(&task.repository_id)?;
-    if path != Path::new(&task.path) {
-        return Err("The repository folder changed. No task was run.");
-    }
-    let codex = local_tools::find_tool(local_tools::Tool::Codex)
-        .ok_or("Codex CLI was not found. Install it in Settings → Tools.")?;
-    let followup = store.take_prompt(&task.id)?;
-    let prompt = execution_prompt(task, followup);
+fn execution_args<'a>(task: &'a Task, image_paths: &'a [String]) -> Vec<&'a str> {
     let mut args = vec![
         "--strict-config",
         "-a",
@@ -412,10 +497,36 @@ pub fn execute(task: &Task, local: &Worktrees, lease: &File, store: &Store) -> R
         "--json",
     ];
     if let Some(session) = &task.session_id {
-        args.extend(["resume", session.as_str(), "-"]);
+        args.push("resume");
+        for path in image_paths {
+            args.extend(["--image", path.as_str()]);
+        }
+        args.extend([session.as_str(), "-"]);
     } else {
-        args.extend(["--sandbox", "workspace-write", "--color", "never", "-"]);
+        args.extend(["--sandbox", "workspace-write", "--color", "never"]);
+        for path in image_paths {
+            args.extend(["--image", path.as_str()]);
+        }
+        args.push("-");
     }
+    args
+}
+pub fn execute(task: &Task, local: &Worktrees, lease: &File, store: &Store) -> Result<String> {
+    let path = local.project_path(&task.repository_id)?;
+    if path != Path::new(&task.path) {
+        return Err("The repository folder changed. No task was run.");
+    }
+    let codex = local_tools::find_tool(local_tools::Tool::Codex)
+        .ok_or("Codex CLI was not found. Install it in Settings → Tools.")?;
+    let (followup, attachments) = store.take_prompt(&task.id)?;
+    let root = store.file.parent().ok_or("This image is unavailable.")?;
+    images::validate(root, &task.id, &attachments)?;
+    let image_paths: Vec<String> = attachments
+        .iter()
+        .map(|image| images::path(root, &task.id, image).map(|p| p.to_string_lossy().into_owned()))
+        .collect::<Result<_>>()?;
+    let prompt = execution_prompt(task, followup);
+    let args = execution_args(task, &image_paths);
     let mut final_message = None;
     let output = local_process::invoke_leased_streamed(
         &codex,
@@ -462,6 +573,8 @@ mod tests {
             entries: vec![],
             session_id: None,
             pending_prompt: None,
+            pending_images: vec![],
+            active_images: vec![],
         };
         save(&file, &[task]).unwrap();
         let store = Store::new(root.path().to_owned());
@@ -493,6 +606,8 @@ mod conversation_tests {
             entries: vec![],
             session_id: None,
             pending_prompt: None,
+            pending_images: vec![],
+            active_images: vec![],
         }
     }
     #[test]
@@ -560,10 +675,10 @@ mod conversation_tests {
             .unwrap();
         assert_eq!(next.state, "running");
         assert_eq!(
-            store.take_prompt("task").unwrap().as_deref(),
+            store.take_prompt("task").unwrap().0.as_deref(),
             Some("Also check dark mode")
         );
-        assert_eq!(store.take_prompt("task").unwrap(), None);
+        assert!(store.take_prompt("task").unwrap().0.is_none());
         let saved = load(&store.file).unwrap();
         assert_eq!(saved[0].entries[1].state.as_deref(), Some("sent"));
         assert!(store
@@ -597,6 +712,63 @@ mod conversation_tests {
         let prompt = execution_prompt(&snapshot, Some("New detail arriving after begin".into()));
         assert!(prompt.contains("Keep keyboard focus"));
         assert!(prompt.contains("New detail arriving after begin"));
+    }
+    #[test]
+    fn image_inputs_survive_failed_execution_and_are_cleared_on_success() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::new(root.path().into());
+        let mut task = task();
+        task.id = "abc123".into();
+        let image = images::save(
+            root.path(),
+            &task.id,
+            "shot.png",
+            b"\x89PNG\r\n\x1a\nfixture",
+        )
+        .unwrap();
+        task.pending_prompt = Some("Look at this".into());
+        task.pending_images = vec![image.clone()];
+        save(&store.file, &[task]).unwrap();
+        let input = store.take_prompt("abc123").unwrap();
+        assert_eq!(input.0.as_deref(), Some("Look at this"));
+        assert_eq!(input.1[0].id, image.id);
+        store
+            .finish_turn("abc123", Err("CLI startup failed"))
+            .unwrap();
+        let reopened = Store::new(root.path().into());
+        assert_eq!(reopened.take_prompt("abc123").unwrap().1[0].id, image.id);
+        reopened
+            .finish_turn("abc123", Ok("Image reviewed".into()))
+            .unwrap();
+        assert!(reopened.take_prompt("abc123").unwrap().1.is_empty());
+    }
+    #[test]
+    fn image_flags_are_passed_to_first_and_resumed_turns() {
+        let mut task = task();
+        let images = vec![
+            "/private/shot one.png".into(),
+            "/private/shot two.png".into(),
+        ];
+        let args = execution_args(&task, &images);
+        assert!(args
+            .windows(2)
+            .any(|a| a == ["--image", "/private/shot one.png"]));
+        assert_eq!(args.last(), Some(&"-"));
+        task.session_id = Some("abc-123".into());
+        let args = execution_args(&task, &images);
+        let index = args.iter().position(|s| *s == "resume").unwrap();
+        assert_eq!(
+            &args[index..],
+            [
+                "resume",
+                "--image",
+                "/private/shot one.png",
+                "--image",
+                "/private/shot two.png",
+                "abc-123",
+                "-"
+            ]
+        );
     }
     #[test]
     fn interruption_is_visible_and_settles_live_tool_activity() {

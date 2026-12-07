@@ -1,0 +1,137 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { useMailShortcuts } from '../apps/desktop/src/renderer/src/native-mail/navigation/useMailShortcuts'
+
+const { effects } = vi.hoisted(() => ({ effects: [] as (() => void)[] }))
+vi.mock('../apps/desktop/node_modules/react', () => ({
+  useRef: (current: unknown) => ({ current }),
+  useLayoutEffect: (run: () => void) => run(),
+  useEffect: (run: () => () => void) => effects.push(run()),
+}))
+
+class ElementStub {
+  dataset: { mailRow?: string } = {}
+  constructor(private selector = '') {}
+  closest(selectors: string) {
+    return this.selector && selectors.split(', ').includes(this.selector) ? this : null
+  }
+  querySelector() {
+    return this
+  }
+}
+
+describe('native mail delete shortcut', () => {
+  let keydown: (event: KeyboardEvent) => void
+  const trash = vi.fn()
+  const focusedRow = new ElementStub('.native-mail-row')
+  const list = {
+    contains: vi.fn((row) => row === focusedRow),
+    querySelectorAll: () => [],
+  }
+
+  function mount(overrides: Partial<Parameters<typeof useMailShortcuts>[0]> = {}) {
+    useMailShortcuts({
+      calendarOpen: false,
+      settingsOpen: false,
+      canSearch: true,
+      canCompose: true,
+      canNavigateList: true,
+      list: { current: list as unknown as HTMLDivElement },
+      openSettings: vi.fn(),
+      closeSettings: vi.fn(),
+      search: vi.fn(),
+      compose: vi.fn(),
+      trash,
+      ...overrides,
+    })
+  }
+  function press(key = 'Delete', overrides: Record<string, unknown> = {}) {
+    const event = {
+      key,
+      target: new ElementStub(),
+      preventDefault: vi.fn(),
+      ...overrides,
+    }
+    keydown(event as unknown as KeyboardEvent)
+    return event
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    focusedRow.dataset.mailRow = 'focused-email'
+    vi.stubGlobal('Element', ElementStub)
+    vi.stubGlobal('document', { activeElement: null })
+    vi.stubGlobal('window', {
+      addEventListener: vi.fn((_, listener) => {
+        keydown = listener
+      }),
+      removeEventListener: vi.fn(),
+    })
+  })
+  afterEach(() => {
+    for (const cleanup of effects.splice(0)) cleanup()
+    vi.unstubAllGlobals()
+  })
+
+  it.each(['Delete', 'Backspace'])('trashes the current selection with %s', (key) => {
+    mount()
+    expect(press(key).preventDefault).toHaveBeenCalledOnce()
+    expect(trash).toHaveBeenCalledExactlyOnceWith(undefined)
+  })
+
+  it('passes the focused message in the current list to the trash action', () => {
+    mount()
+    vi.stubGlobal('document', { activeElement: focusedRow })
+    press()
+    expect(trash).toHaveBeenCalledExactlyOnceWith('focused-email')
+  })
+
+  it('ignores focused rows outside the current mailbox', () => {
+    mount()
+    const other = new ElementStub('.native-mail-row')
+    other.dataset.mailRow = 'another-mailbox'
+    vi.stubGlobal('document', { activeElement: other })
+    press()
+    expect(trash).toHaveBeenCalledExactlyOnceWith(undefined)
+  })
+
+  it.each([
+    'input',
+    'textarea',
+    'select',
+    '[contenteditable]',
+    'dialog',
+    '[role="dialog"]',
+    '[role="menu"]',
+  ])('leaves Delete alone in %s', (selector) => {
+    mount()
+    expect(
+      press('Delete', { target: new ElementStub(selector) }).preventDefault,
+    ).not.toHaveBeenCalled()
+    expect(trash).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    'metaKey',
+    'ctrlKey',
+    'shiftKey',
+    'altKey',
+    'repeat',
+    'isComposing',
+    'defaultPrevented',
+  ])('does not delete when %s is set', (flag) => {
+    mount()
+    press('Delete', { [flag]: true })
+    expect(trash).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { calendarOpen: true },
+    { settingsOpen: true, canNavigateList: false },
+    { canNavigateList: false },
+    { trash: undefined },
+  ])('keeps deletion disabled for an unavailable mail action: %j', (options) => {
+    mount(options)
+    expect(press().preventDefault).not.toHaveBeenCalled()
+    expect(trash).not.toHaveBeenCalled()
+  })
+})

@@ -50,3 +50,16 @@ pub async fn docker_open_desktop() -> Result<(), &'static str> {
         .await
         .map_err(|_| "Could not open Docker Desktop.")?
 }
+
+#[tauri::command]
+pub async fn docker_resources(context: String) -> Result<docker::storage::Resources, &'static str> {
+    alongside(false, move || docker::storage::resources(&context)).await
+}
+
+#[tauri::command]
+pub async fn docker_remove(
+    context: String,
+    targets: Vec<docker::storage::Target>,
+) -> Result<docker::storage::RemovalResult, &'static str> {
+    alongside(true, move || docker::storage::remove(&context, targets)).await
+}

@@ -13,7 +13,7 @@
 .onboarding summary {
   app-region: no-drag;
 }
-.onboarding :is(button, a, input, select, summary):focus-visible {
+.onboarding :is(button, a, select, summary):focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 4px;
 }
@@ -487,7 +487,7 @@
   padding: 0 13px;
   border: 1px solid var(--border-strong);
   border-radius: 7px;
-  background: var(--surface);
+  background: var(--field);
   color: var(--text);
   font-size: 12px;
   font-weight: 400;

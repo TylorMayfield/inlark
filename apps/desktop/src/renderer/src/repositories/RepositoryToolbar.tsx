@@ -11,6 +11,7 @@ import {
   RefreshCw,
 } from '@inlark/ui/icons'
 import { useRepositoryServices } from './runtime'
+import { repositoryPushBlockReason } from './worktree-model'
 import './repository-toolbar.css'
 
 export function RepositoryToolbar({
@@ -39,7 +40,7 @@ export function RepositoryToolbar({
   const { local } = useRepositoryServices()
   const idle = !status.operation
   const clean = idle && status.changes.length === 0
-  const isDefault = status.branch === repository.defaultBranch
+  const pushBlockReason = repositoryPushBlockReason(status, disabled)
   return (
     <div className="repo-toolbar">
       <div className="repo-toolbar-branch">
@@ -114,14 +115,8 @@ export function RepositoryToolbar({
           <button
             type="button"
             className="repo-toolbar-push"
-            disabled={disabled || !clean || !status.head || !status.branch || isDefault}
-            title={
-              isDefault
-                ? 'Create a working branch before pushing.'
-                : !clean
-                  ? 'Commit your local changes before pushing.'
-                  : 'Push the current branch without forcing remote changes'
-            }
+            disabled={Boolean(pushBlockReason)}
+            title={pushBlockReason ?? 'Push committed changes to GitHub'}
             onClick={() =>
               void run(
                 'Pushing branch…',

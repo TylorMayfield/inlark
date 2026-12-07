@@ -77,14 +77,9 @@ export function NativeReader({
         {message.value ? (
           <>
             <h2 className="reader-subject">{message.value.subject || '(No subject)'}</h2>
-            {conversationEnabled && (
+            {conversationEnabled && !conversation.value && conversation.error && (
               <div className="reader-conversation-status text-xs text-muted" role="status">
-                {!conversation.value &&
-                  (conversation.error ? (
-                    'Conversation history unavailable. This message is still open.'
-                  ) : (
-                    <span className="quiet-loading-status">Loading conversation…</span>
-                  ))}
+                Conversation history unavailable. This message is still open.
               </div>
             )}
             {conversation.value?.truncated && (

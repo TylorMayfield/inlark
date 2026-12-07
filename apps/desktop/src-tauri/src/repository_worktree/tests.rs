@@ -13,6 +13,77 @@ struct Fixture {
     remote: String,
 }
 
+fn commit_snapshot(fixture: &Fixture) -> CommitSnapshot {
+    let status = fixture.store.status("1234").unwrap().unwrap();
+    CommitSnapshot {
+        expected_head: status.head,
+        expected_index: status.index_version,
+        expected_branch: status.branch.unwrap(),
+    }
+}
+
+#[test]
+fn commit_message_reads_only_staged_content_without_mutating_git() {
+    let fixture = Fixture::new();
+    let path = fixture.work.workdir().unwrap();
+    fs::write(path.join("README.md"), "staged revision\n").unwrap();
+    let mut index = fixture.work.index().unwrap();
+    index.add_path(Path::new("README.md")).unwrap();
+    index.write().unwrap();
+    fs::write(path.join("README.md"), "unstaged secret revision\n").unwrap();
+    fs::write(path.join("private.txt"), "untracked secret\n").unwrap();
+    let before = fs::read(index.path().unwrap()).unwrap();
+    let snapshot = commit_snapshot(&fixture);
+    let payload = fixture.store.commit_context("1234", &snapshot).unwrap().payload().unwrap();
+    let context: serde_json::Value = serde_json::from_str(&payload).unwrap();
+    assert_eq!(context["total_files"], 1);
+    assert!(context["patch"].as_str().unwrap().contains("+staged revision"));
+    assert!(!payload.contains("unstaged secret"));
+    assert!(!payload.contains("private.txt"));
+    assert_eq!(before, fs::read(index.path().unwrap()).unwrap());
+    assert_eq!(snapshot.expected_head, git::head(&fixture.work).map(|id| id.to_string()));
+    fixture.store.verify_commit_snapshot("1234", &snapshot).unwrap();
+}
+
+#[test]
+fn commit_message_rejects_empty_and_outdated_snapshots() {
+    let fixture = Fixture::new();
+    let snapshot = commit_snapshot(&fixture);
+    assert!(fixture.store.commit_context("1234", &snapshot).is_err());
+    fs::write(fixture.work.workdir().unwrap().join("README.md"), "update\n").unwrap();
+    let mut index = fixture.work.index().unwrap();
+    index.add_path(Path::new("README.md")).unwrap();
+    index.write().unwrap();
+    assert!(fixture.store.commit_context("1234", &snapshot).is_err());
+    assert!(fixture.store.verify_commit_snapshot("1234", &snapshot).is_err());
+    for changed in [
+        CommitSnapshot { expected_branch: "other".into(), ..commit_snapshot(&fixture) },
+        CommitSnapshot { expected_head: None, ..commit_snapshot(&fixture) },
+    ] {
+        assert!(fixture.store.commit_context("1234", &changed).is_err());
+    }
+}
+
+#[test]
+fn commit_message_supports_initial_commits_binary_files_and_bounded_patches() {
+    let fixture = Fixture::new();
+    fixture.work.find_reference("refs/heads/main").unwrap().delete().unwrap();
+    let path = fixture.work.workdir().unwrap();
+    fs::write(path.join("large.txt"), "a moderately long changed line\n".repeat(6000)).unwrap();
+    fs::write(path.join("image.bin"), [0, 1, 2, 3]).unwrap();
+    let mut index = fixture.work.index().unwrap();
+    for file in ["large.txt", "image.bin"] { index.add_path(Path::new(file)).unwrap(); }
+    index.write().unwrap();
+    let snapshot = commit_snapshot(&fixture);
+    assert!(snapshot.expected_head.is_none());
+    let context: serde_json::Value = serde_json::from_str(
+        &fixture.store.commit_context("1234", &snapshot).unwrap().payload().unwrap()
+    ).unwrap();
+    assert_eq!(context["truncated"], true);
+    assert!(context["patch"].as_str().unwrap().len() <= 48 * 1024);
+    assert!(context["files"].as_array().unwrap().iter().any(|file| file.as_str().unwrap().contains("image.bin")));
+}
+
 fn commit_file(repo: &GitRepository, path: &str, contents: &str, message: &str) -> Oid {
     fs::write(repo.workdir().unwrap().join(path), contents).unwrap();
     let mut index = repo.index().unwrap();
@@ -327,6 +398,106 @@ fn fast_forward_updates_disk_but_stops_for_local_changes_and_diverged_history() 
 }
 
 #[test]
+fn pushes_default_branch_commits_without_changing_pending_work() {
+    let fixture = Fixture::new();
+    let original = git::head(&fixture.work).unwrap();
+    for version in 1..=3 {
+        commit_file(
+            &fixture.work,
+            "README.md",
+            &format!("committed revision {version}\n"),
+            &format!("Commit {version}"),
+        );
+    }
+    fixture.write("README.md", "staged revision\n");
+    let mut index = fixture.work.index().unwrap();
+    index.add_path(Path::new("README.md")).unwrap();
+    index.write().unwrap();
+    fixture.write("README.md", "unstaged revision\n");
+    fixture.write("notes.txt", "untracked notes\n");
+    let before = fixture.status();
+    let index_bytes = fs::read(index.path().unwrap()).unwrap();
+    assert_eq!(before.ahead, Some(3));
+    // The command boundary must reach snapshot validation even with pending work
+    // on main. A stale commit is rejected before any network connection is made.
+    assert!(fixture
+        .store
+        .push("1234", &original.to_string(), "main", "fixture-token")
+        .unwrap_err()
+        .contains("latest commit"));
+    transport::push_to(
+        &fixture.work,
+        &fixture.metadata,
+        &fixture.remote,
+        before.head.as_deref().unwrap(),
+        "main",
+        "fixture-token",
+    )
+    .unwrap();
+    let after = fixture.status();
+    assert_eq!(after.head, before.head);
+    assert_eq!(after.ahead, Some(0));
+    assert_eq!(after.behind, Some(0));
+    assert_eq!(after.branch.as_deref(), Some("main"));
+    assert_eq!(after.index_version, before.index_version);
+    assert_eq!(after.worktree_version, before.worktree_version);
+    assert_eq!(
+        serde_json::to_value(after.changes).unwrap(),
+        serde_json::to_value(before.changes).unwrap()
+    );
+    assert_eq!(fs::read(index.path().unwrap()).unwrap(), index_bytes);
+    assert_eq!(
+        fs::read_to_string(fixture.work.workdir().unwrap().join("README.md")).unwrap(),
+        "unstaged revision\n"
+    );
+    assert_eq!(
+        fs::read_to_string(fixture.work.workdir().unwrap().join("notes.txt")).unwrap(),
+        "untracked notes\n"
+    );
+    let published = fixture
+        .upstream
+        .find_reference("refs/heads/main")
+        .unwrap()
+        .peel_to_commit()
+        .unwrap();
+    assert_eq!(Some(published.id().to_string()), before.head);
+    let tree = published.tree().unwrap();
+    let readme = tree
+        .get_path(Path::new("README.md"))
+        .unwrap()
+        .to_object(&fixture.upstream)
+        .unwrap();
+    assert_eq!(
+        readme.as_blob().unwrap().content(),
+        b"committed revision 3\n"
+    );
+    assert!(tree.get_path(Path::new("notes.txt")).is_err());
+}
+
+#[test]
+fn push_still_blocks_active_git_operations_and_repository_tasks() {
+    let fixture = Fixture::new();
+    let status = fixture.status();
+    let head = status.head.as_deref().unwrap();
+    fs::write(fixture.work.path().join("MERGE_HEAD"), format!("{head}\n")).unwrap();
+    assert!(fixture
+        .store
+        .push("1234", head, "main", "fixture-token")
+        .unwrap_err()
+        .contains("merge or rebase"));
+    fs::remove_file(fixture.work.path().join("MERGE_HEAD")).unwrap();
+    let _lease = fixture
+        .store
+        .reserve_task("1234", &status.path, Some("main"))
+        .unwrap();
+    assert!(fixture
+        .store
+        .push("1234", head, "main", "fixture-token")
+        .unwrap_err()
+        .contains("still running"));
+}
+
+#[test]
 fn new_branches_keep_changes_and_pushes_never_force_remote_history() {
     let fixture = Fixture::new();
     fixture.write("untracked.txt", "keep me\n");
@@ -592,6 +763,89 @@ fn validates_paths_binary_diffs_and_detects_updates_to_already_modified_files() 
     let diff = fixture.store.diff("1234", "large.txt", false).unwrap();
     assert!(diff.truncated);
     assert!(diff.patch.len() <= 200 * 1024);
+}
+
+fn image_sides(diff: &FileDiff) -> serde_json::Value {
+    serde_json::to_value(diff).unwrap()["images"].clone()
+}
+
+fn image_url(contents: &str) -> String {
+    use base64::Engine;
+    format!("data:image/svg+xml;base64,{}", base64::engine::general_purpose::STANDARD.encode(contents))
+}
+
+#[test]
+fn image_diff_uses_head_index_and_worktree_versions_including_deletions() {
+    let fixture = Fixture::new();
+    let before = "<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'/>";
+    let staged = "<svg xmlns='http://www.w3.org/2000/svg' width='20' height='20'/>";
+    let after = "<svg xmlns='http://www.w3.org/2000/svg' width='30' height='30'/>";
+    commit_file(&fixture.work, "image.svg", before, "Add image");
+    fixture.write("image.svg", staged);
+    let status = fixture.status();
+    fixture.store.stage("1234", &["image.svg".into()], true, &status.index_version).unwrap();
+    fixture.write("image.svg", after);
+    let images = image_sides(&fixture.store.diff("1234", "image.svg", true).unwrap());
+    assert_eq!(images["before"]["dataUrl"], image_url(before));
+    assert_eq!(images["after"]["dataUrl"], image_url(staged));
+    let images = image_sides(&fixture.store.diff("1234", "image.svg", false).unwrap());
+    assert_eq!(images["before"]["dataUrl"], image_url(staged));
+    assert_eq!(images["after"]["dataUrl"], image_url(after));
+    fs::remove_file(fixture.work.workdir().unwrap().join("image.svg")).unwrap();
+    let images = image_sides(&fixture.store.diff("1234", "image.svg", false).unwrap());
+    assert_eq!(images["before"]["dataUrl"], image_url(staged));
+    assert!(images["after"].is_null());
+    let status = fixture.status();
+    fixture.store.stage("1234", &["image.svg".into()], true, &status.index_version).unwrap();
+    let images = image_sides(&fixture.store.diff("1234", "image.svg", true).unwrap());
+    assert_eq!(images["before"]["dataUrl"], image_url(before));
+    assert!(images["after"].is_null());
+}
+
+#[test]
+fn image_diff_previews_untracked_png_and_rejects_invalid_or_oversized_images() {
+    let fixture = Fixture::new();
+    let root = fixture.work.workdir().unwrap();
+    fs::write(root.join("screenshot.PNG"), b"\x89PNG\r\n\x1a\nfixture").unwrap();
+    let diff = fixture.store.diff("1234", "screenshot.PNG", false).unwrap();
+    let images = image_sides(&diff);
+    assert!(images["before"].is_null());
+    assert!(images["after"]["dataUrl"].as_str().unwrap().starts_with("data:image/png;base64,"));
+    let status = fixture.status();
+    fixture.store.stage("1234", &["screenshot.PNG".into()], true, &status.index_version).unwrap();
+    fs::remove_file(root.join("screenshot.PNG")).unwrap();
+    assert_eq!(image_sides(&fixture.store.diff("1234", "screenshot.PNG", true).unwrap()), images);
+    fixture.write("invalid.png", "not an image");
+    let images = image_sides(&fixture.store.diff("1234", "invalid.png", false).unwrap());
+    assert!(images["after"]["dataUrl"].is_null());
+    assert!(images["after"]["message"].as_str().unwrap().contains("supported image"));
+    let file = fs::File::create(root.join("huge.png")).unwrap();
+    file.set_len(8 * 1024 * 1024 + 1).unwrap();
+    let images = image_sides(&fixture.store.diff("1234", "huge.png", false).unwrap());
+    assert!(images["after"]["dataUrl"].is_null());
+    assert!(images["after"]["message"].as_str().unwrap().contains("8 MB"));
+    let status = fixture.status();
+    fixture.store.stage("1234", &["huge.png".into()], true, &status.index_version).unwrap();
+    let images = image_sides(&fixture.store.diff("1234", "huge.png", true).unwrap());
+    assert_eq!(images["after"]["bytes"], 8 * 1024 * 1024 + 1);
+    assert!(images["after"]["dataUrl"].is_null());
+    assert!(images["after"]["message"].as_str().unwrap().contains("8 MB"));
+    fixture.write("ordinary.txt", "text diff");
+    let diff = fixture.store.diff("1234", "ordinary.txt", false).unwrap();
+    assert!(diff.images.is_none());
+    assert!(diff.patch.contains("text diff"));
+}
+
+#[cfg(unix)]
+#[test]
+fn image_diff_never_reads_a_symlink_target() {
+    let fixture = Fixture::new();
+    let secret = fixture.root.path().join("outside.svg");
+    fs::write(&secret, "<svg>private image</svg>").unwrap();
+    std::os::unix::fs::symlink(secret, fixture.work.workdir().unwrap().join("linked.svg")).unwrap();
+    let images = image_sides(&fixture.store.diff("1234", "linked.svg", false).unwrap());
+    assert!(images["after"]["dataUrl"].is_null());
+    assert!(images["after"]["message"].as_str().unwrap().contains("regular image"));
 }
 
 #[test]
@@ -939,4 +1193,45 @@ fn project_task_lease_excludes_mutations_and_validates_checkout_snapshot() {
     assert!(reopened.switch_branch("1234", "main").is_err());
     drop(lease);
     assert!(fixture.store.create_branch("1234", "allowed").is_ok());
+}
+
+#[test]
+fn task_can_start_with_staged_unstaged_and_untracked_changes_without_changing_them() {
+    let fixture = Fixture::new();
+    let workdir = fixture.work.workdir().unwrap();
+    let head = fixture.work.head().unwrap().target();
+    fs::write(workdir.join("README.md"), "Staged work\n").unwrap();
+    let mut index = fixture.work.index().unwrap();
+    index.add_path(Path::new("README.md")).unwrap();
+    index.write().unwrap();
+    fs::write(workdir.join("README.md"), "Unstaged work\n").unwrap();
+    fs::write(workdir.join("notes.txt"), "Untracked work\n").unwrap();
+    let status = fixture.store.status("1234").unwrap().unwrap();
+    assert!(fixture.store.reserve_task("1234", &status.path, Some("wrong")).is_err());
+    assert!(fixture.store.reserve_task("1234", "/different", status.branch.as_deref()).is_err());
+    let lease = fixture.store.reserve_task("1234", &status.path, status.branch.as_deref()).unwrap();
+    assert!(fixture.store.create_branch("1234", "blocked").is_err());
+    drop(lease);
+    // Starting another turn uses the same validation and accepts the existing work.
+    drop(fixture.store.reserve_task("1234", &status.path, status.branch.as_deref()).unwrap());
+    let after = fixture.store.status("1234").unwrap().unwrap();
+    assert_eq!(after.index_version, status.index_version);
+    assert_eq!(after.worktree_version, status.worktree_version);
+    assert_eq!(fixture.work.head().unwrap().target(), head);
+    assert_eq!(fs::read_to_string(workdir.join("README.md")).unwrap(), "Unstaged work\n");
+    assert_eq!(fs::read_to_string(workdir.join("notes.txt")).unwrap(), "Untracked work\n");
+    let staged = index.get_path(Path::new("README.md"), 0).unwrap();
+    assert_eq!(fixture.work.find_blob(staged.id).unwrap().content(), b"Staged work\n");
+}
+
+#[test]
+fn task_still_blocks_an_active_git_operation_or_detached_head() {
+    let fixture = Fixture::new();
+    let status = fixture.store.status("1234").unwrap().unwrap();
+    let head = fixture.work.head().unwrap().target().unwrap();
+    fs::write(fixture.work.path().join("MERGE_HEAD"), format!("{head}\n")).unwrap();
+    assert!(fixture.store.reserve_task("1234", &status.path, status.branch.as_deref()).unwrap_err().contains("finish any Git operation"));
+    fs::remove_file(fixture.work.path().join("MERGE_HEAD")).unwrap();
+    fixture.work.set_head_detached(head).unwrap();
+    assert!(fixture.store.reserve_task("1234", &status.path, None).unwrap_err().contains("Return to a branch"));
 }

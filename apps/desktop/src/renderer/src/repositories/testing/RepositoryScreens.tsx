@@ -9,6 +9,14 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useRepositoryServices } from '../runtime'
 import { repositoryButton, repositoryError } from '../presentation'
 import { captureScreensTask } from './model'
+import {
+  availableScreenFilters,
+  filterScreens,
+  screenDevice,
+  screenDeviceLabels,
+  screenOrientation,
+  screenOrientationLabels,
+} from './screen-filters'
 import { useRepositoryPreference, stringPreference } from '../useRepositoryPreference'
 import './testing.css'
 
@@ -52,7 +60,7 @@ function ScreenImage({ repositoryId, screen }: { repositoryId: string; screen: R
       {source ? (
         <img
           src={source}
-          alt={`${screen.title}, ${screen.theme}, ${screen.width} by ${screen.height}`}
+          alt={`${screen.title}, ${screenDeviceLabels[screenDevice(screen)]}, ${screenOrientationLabels[screenOrientation(screen)]}, ${screen.theme}, ${screen.width} by ${screen.height}`}
         />
       ) : (
         <span role={error ? 'alert' : 'status'}>{error || 'Loading capture…'}</span>
@@ -90,6 +98,18 @@ export function RepositoryScreens({
     stringPreference,
   )
   const [limit, setLimit] = useState(24)
+  const [device, setDevice] = useRepositoryPreference(
+    repositoryId,
+    'screen-device',
+    'all',
+    stringPreference,
+  )
+  const [orientation, setOrientation] = useRepositoryPreference(
+    repositoryId,
+    'screen-orientation',
+    'all',
+    stringPreference,
+  )
   const [revision, setRevision] = useState(0)
   const active = useRef(true)
   const refresh = useCallback(async () => {
@@ -117,21 +137,25 @@ export function RepositoryScreens({
   }, [refresh])
   const screens = directory?.screens ?? []
   const current = screens.find((screen) => screen.id === selected)
-  const filtered = screens.filter(
-    (screen) =>
-      (theme === 'all' || screen.theme === theme) &&
-      `${screen.title} ${screen.route} ${screen.features.join(' ')}`
-        .toLowerCase()
-        .includes(query.toLowerCase()),
-  )
+  const devices = availableScreenFilters(screens, 'all').devices
+  const currentDevice = devices.includes(device as (typeof devices)[number]) ? device : 'all'
+  const { orientations } = availableScreenFilters(screens, currentDevice)
+  const currentOrientation = orientations.includes(orientation as (typeof orientations)[number])
+    ? orientation
+    : 'all'
+  const currentTheme = screens.some((screen) => screen.theme === theme) ? theme : 'all'
+  const filtered = filterScreens(screens, {
+    device: currentDevice,
+    orientation: currentOrientation,
+    theme: currentTheme,
+    query,
+  })
   return (
     <section className="screens-workspace" aria-label="Repository screen captures">
       <header className="checks-section-heading">
         <div>
           <h2>Screens</h2>
-          <p>
-            Explore real captures, saved with their routes, themes, and viewports in the repository.
-          </p>
+          <p>Explore your application across devices, orientations, and themes.</p>
         </div>
         <div className="checks-heading-actions">
           <IconButton
@@ -189,6 +213,14 @@ export function RepositoryScreens({
           />
           <dl>
             <div>
+              <dt>Device</dt>
+              <dd>{screenDeviceLabels[screenDevice(current)]}</dd>
+            </div>
+            <div>
+              <dt>Orientation</dt>
+              <dd>{screenOrientationLabels[screenOrientation(current)]}</dd>
+            </div>
+            <div>
               <dt>Route</dt>
               <dd>{current.route}</dd>
             </div>
@@ -211,7 +243,7 @@ export function RepositoryScreens({
       ) : screens.length ? (
         <>
           <div className="screens-tools">
-            <label className="checks-search">
+            <label className="input-group checks-search">
               <Search size={14} aria-hidden />
               <input
                 aria-label="Find a screen capture"
@@ -224,9 +256,44 @@ export function RepositoryScreens({
               />
             </label>
             <label>
+              Device
+              <select
+                value={currentDevice}
+                onChange={(e) => {
+                  setDevice(e.target.value)
+                  setOrientation('all')
+                  setLimit(24)
+                }}
+              >
+                <option value="all">All devices</option>
+                {devices.map((value) => (
+                  <option key={value} value={value}>
+                    {screenDeviceLabels[value]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Orientation
+              <select
+                value={currentOrientation}
+                onChange={(e) => {
+                  setOrientation(e.target.value)
+                  setLimit(24)
+                }}
+              >
+                <option value="all">All orientations</option>
+                {orientations.map((value) => (
+                  <option key={value} value={value}>
+                    {screenOrientationLabels[value]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
               Theme
               <select
-                value={theme}
+                value={currentTheme}
                 onChange={(e) => {
                   setTheme(e.target.value)
                   setLimit(24)
@@ -240,7 +307,9 @@ export function RepositoryScreens({
                 ))}
               </select>
             </label>
-            <span>{filtered.length} captures</span>
+            <span aria-live="polite">
+              {filtered.length} {filtered.length === 1 ? 'capture' : 'captures'}
+            </span>
           </div>
           <div className="screens-grid">
             {filtered.slice(0, limit).map((screen) => (
@@ -253,6 +322,11 @@ export function RepositoryScreens({
                 <ScreenImage repositoryId={repositoryId} screen={screen} />
                 <span className="screens-caption">
                   <strong>{screen.title}</strong>
+                  <span className="screens-device">
+                    {screenDeviceLabels[screenDevice(screen)]}
+                    <span aria-hidden> · </span>
+                    {screenOrientationLabels[screenOrientation(screen)]}
+                  </span>
                   <span>{screen.route}</span>
                   <small>
                     {screen.width} × {screen.height} · {screen.theme}

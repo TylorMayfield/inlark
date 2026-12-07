@@ -79,6 +79,14 @@ describe('native JMAP renderer contract', () => {
     })
   })
 
+  it('opens Google App Password settings through the registered web-link command', async () => {
+    const invoke = vi.fn(async <T>() => undefined as T)
+    await nativeGmail(invoke).openAppPasswordSettings!()
+    expect(invoke).toHaveBeenCalledExactlyOnceWith('open_mail_link', {
+      url: 'https://myaccount.google.com/apppasswords',
+    })
+  })
+
   it('restores Gmail without sending credentials through the renderer and supports session-only login', async () => {
     const session = {
       accounts: [{ id: 'gmail-fixture', name: 'fixture@example.test', isReadOnly: false }],

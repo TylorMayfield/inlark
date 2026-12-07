@@ -1,0 +1,548 @@
+import type {
+  ApplicationFlow,
+  ExploratorySession,
+  FlowRecording,
+  RepositoryFlows as Catalog,
+  RepositoryTaskDraft,
+} from '@inlark/core'
+import { IconButton } from '@inlark/ui'
+import { AlertCircle, GitBranch, Play, RefreshCw, Search, Shuffle } from '@inlark/ui/icons'
+import { useEffect, useRef, useState } from 'react'
+import { useRepositoryServices } from '../runtime'
+import { repositoryButton, repositoryError } from '../presentation'
+import { stringPreference, useRepositoryPreference } from '../useRepositoryPreference'
+import { discoverFlowsTask, exploratoryTestingTask } from './flow-tasks'
+import './testing.css'
+import './flows.css'
+
+type Mode = 'flows' | 'explorations'
+const modePreference = (value: unknown): value is Mode =>
+  value === 'flows' || value === 'explorations'
+const date = (value: string) => new Date(value).toLocaleString()
+const labels = {
+  discovered: 'Discovered',
+  verified: 'Verified',
+  blocked: 'Blocked',
+  completed: 'Session completed',
+}
+
+function Recording({
+  repositoryId,
+  kind,
+  entryId,
+  recording,
+}: {
+  repositoryId: string
+  kind: 'flow' | 'exploration'
+  entryId: string
+  recording: FlowRecording | null
+}) {
+  const services = useRepositoryServices()
+  const [source, setSource] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const alive = useRef(true)
+  useEffect(() => {
+    alive.current = true
+    return () => {
+      alive.current = false
+    }
+  }, [])
+  async function load() {
+    setBusy(true)
+    setError('')
+    try {
+      const value = await services.flows.video(repositoryId, kind, entryId)
+      if (alive.current) setSource(value)
+    } catch (cause) {
+      if (alive.current) setError(repositoryError(cause, 'Could not load this recording.'))
+    } finally {
+      if (alive.current) setBusy(false)
+    }
+  }
+  if (!recording)
+    return (
+      <p className="flow-recording-missing">
+        <Play size={13} aria-hidden />
+        No recording yet. The documented steps are available below.
+      </p>
+    )
+  return (
+    <section className="flow-recording" aria-label="Flow recording">
+      {source ? (
+        <video
+          controls
+          playsInline
+          preload="metadata"
+          src={source}
+          aria-label="Recorded app interactions"
+          onError={() => {
+            setSource('')
+            setError(
+              'This video could not be played. Ask Codex to export H.264 MP4 or WebM for this platform.',
+            )
+          }}
+        />
+      ) : (
+        <div className="flow-recording-placeholder">
+          <Play size={22} strokeWidth={1.5} aria-hidden />
+          <strong>{recording ? 'Watch the flow' : 'No recording yet'}</strong>
+          <p>
+            {recording
+              ? 'Play the actual app interactions alongside the documented steps.'
+              : 'Documentation is available below. A recording needs a supported browser or device runtime.'}
+          </p>
+          {recording && (
+            <button
+              type="button"
+              className={repositoryButton}
+              disabled={busy}
+              onClick={() => void load()}
+            >
+              {busy ? 'Loading recording…' : error ? 'Retry recording' : 'Load recording'}
+            </button>
+          )}
+        </div>
+      )}
+      {error && (
+        <p role="alert" className="flow-recording-error">
+          {error}
+        </p>
+      )}
+      {recording && (
+        <p className="flow-recording-caption">
+          Recorded {date(recording.capturedAt)} <span title={recording.file}>{recording.file}</span>
+        </p>
+      )}
+    </section>
+  )
+}
+
+function Metadata({
+  entry,
+  head,
+}: {
+  entry: ApplicationFlow | ExploratorySession
+  head: string | null
+}) {
+  return (
+    <div className="flow-metadata">
+      <span className="flow-status" data-state={entry.status}>
+        {labels[entry.status]}
+      </span>
+      <span>{entry.platform}</span>
+      <span>Updated {date(entry.updatedAt)}</span>
+      <span title={entry.sourceCommit}>
+        <GitBranch size={12} aria-hidden /> {entry.sourceCommit.slice(0, 10)}
+      </span>
+      {head && entry.sourceCommit !== 'unknown' && entry.sourceCommit !== head && (
+        <span className="flow-revision-note">Evidence from a different revision</span>
+      )}
+    </div>
+  )
+}
+
+function FlowDetail({ flow, explore }: { flow: ApplicationFlow; explore: () => void }) {
+  return (
+    <>
+      <div className="flow-detail-title">
+        <div>
+          <h3>{flow.title}</h3>
+          <p>{flow.goal}</p>
+        </div>
+        <button type="button" className={repositoryButton} onClick={explore}>
+          <Shuffle size={13} aria-hidden />
+          Explore this flow
+        </button>
+      </div>
+      {!!flow.preconditions.length && (
+        <section className="flow-document-section">
+          <h4>Before you start</h4>
+          <ul>
+            {flow.preconditions.map((item, i) => (
+              <li key={i}>{item}</li>
+            ))}
+          </ul>
+        </section>
+      )}
+      <section className="flow-document-section">
+        <h4>Steps & expected results</h4>
+        <ol className="flow-steps">
+          {flow.steps.map((step, i) => (
+            <li key={i}>
+              <span aria-hidden>{i + 1}</span>
+              <div>
+                <strong>{step.action}</strong>
+                <p>{step.expected}</p>
+              </div>
+            </li>
+          ))}
+        </ol>
+      </section>
+      {flow.notes && (
+        <section className="flow-document-section">
+          <h4>Evidence & limitations</h4>
+          <p className="flow-prose">{flow.notes}</p>
+        </section>
+      )}
+    </>
+  )
+}
+
+function ExplorationDetail({
+  session,
+  flows,
+  selectFlow,
+}: {
+  session: ExploratorySession
+  flows: ApplicationFlow[]
+  selectFlow: (id: string) => void
+}) {
+  return (
+    <>
+      <div className="flow-detail-title">
+        <div>
+          <h3>{session.title}</h3>
+          <p>{session.charter}</p>
+        </div>
+      </div>
+      <section className="flow-document-section">
+        <h4>Session notes</h4>
+        <p className="flow-prose">{session.summary}</p>
+        <p className="flow-help">
+          A completed session describes this testing pass; it does not establish complete app
+          coverage.
+        </p>
+      </section>
+      {!!session.flowIds.length && (
+        <section className="flow-document-section">
+          <h4>Related flows</h4>
+          <div className="flow-related">
+            {session.flowIds.map((id) => {
+              const flow = flows.find((f) => f.id === id)
+              return flow ? (
+                <button
+                  type="button"
+                  className={repositoryButton}
+                  key={id}
+                  onClick={() => selectFlow(id)}
+                >
+                  {flow.title}
+                </button>
+              ) : (
+                <span key={id}>{id} · unavailable</span>
+              )
+            })}
+          </div>
+        </section>
+      )}
+      <section className="flow-document-section">
+        <h4>
+          Findings <span>{session.findings.length}</span>
+        </h4>
+        {session.findings.length ? (
+          <div className="flow-findings">
+            {session.findings.map((finding) => (
+              <details key={finding.id} className="flow-finding">
+                <summary>
+                  <AlertCircle size={14} aria-hidden />
+                  <strong>{finding.title}</strong>
+                  <span className="flow-severity" data-severity={finding.severity}>
+                    {finding.severity}
+                  </span>
+                </summary>
+                <div>
+                  <p className="flow-help">{finding.reproducibility}</p>
+                  <ol>
+                    {finding.steps.map((step, i) => (
+                      <li key={i}>{step}</li>
+                    ))}
+                  </ol>
+                  <dl>
+                    <dt>Expected</dt>
+                    <dd>{finding.expected}</dd>
+                    <dt>Actual</dt>
+                    <dd>{finding.actual}</dd>
+                  </dl>
+                </div>
+              </details>
+            ))}
+          </div>
+        ) : (
+          <p className="flow-help">
+            No findings were recorded. Check the experiments and limitations below for what was
+            actually exercised.
+          </p>
+        )}
+      </section>
+      <section className="flow-document-section">
+        <h4>
+          Experiments <span>{session.cases.length}</span>
+        </h4>
+        {session.cases.length ? (
+          <ul className="flow-experiments">
+            {session.cases.map((item, i) => (
+              <li key={i}>
+                <div>
+                  <strong>{item.title}</strong>
+                  <span className="flow-status" data-state={item.outcome}>
+                    {item.outcome}
+                  </span>
+                </div>
+                <p>{item.notes}</p>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="flow-help">
+            No experiments were executed. See the session notes for blockers.
+          </p>
+        )}
+      </section>
+    </>
+  )
+}
+
+export function RepositoryFlows({
+  repositoryId,
+  head,
+  prepareTask,
+  initialMode,
+  openFlows,
+}: {
+  repositoryId: string
+  head: string | null
+  prepareTask: (draft: RepositoryTaskDraft) => void
+  initialMode?: Mode
+  openFlows?: () => void
+}) {
+  const services = useRepositoryServices()
+  const [mode, setMode] = useRepositoryPreference(
+    repositoryId,
+    'flow-mode',
+    'flows' as Mode,
+    modePreference,
+  )
+  const [selection, setSelection] = useRepositoryPreference(
+    repositoryId,
+    'flow-selection',
+    '',
+    stringPreference,
+  )
+  useEffect(() => {
+    if (initialMode) setMode(initialMode)
+  }, [initialMode, repositoryId, setMode])
+  const [query, setQuery] = useRepositoryPreference(
+    repositoryId,
+    'flow-query',
+    '',
+    stringPreference,
+  )
+  const [resource, setResource] = useState<{ repositoryId: string; data: Catalog }>()
+  const [error, setError] = useState('')
+  const [loading, setLoading] = useState(true)
+  const [revision, setRevision] = useState(0)
+  const data = resource?.repositoryId === repositoryId ? resource.data : undefined
+  useEffect(() => {
+    let cancelled = false
+    setLoading(true)
+    setError('')
+    void services.flows
+      .list(repositoryId)
+      .then((data) => {
+        if (!cancelled) setResource({ repositoryId, data })
+      })
+      .catch((cause) => {
+        if (!cancelled) setError(repositoryError(cause, 'Could not read application flows.'))
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [repositoryId, services, revision])
+  const rows =
+    (mode === 'flows' ? data?.flows : data?.explorations)?.filter((entry) =>
+      `${entry.title} ${entry.platform} ${entry.status} ${'goal' in entry ? entry.goal : entry.charter}`
+        .toLowerCase()
+        .includes(query.trim().toLowerCase()),
+    ) ?? []
+  const selected = rows.find((entry) => `${mode}:${entry.id}` === selection) ?? rows[0]
+  const flow = selected && 'goal' in selected ? selected : undefined
+  const session = selected && 'charter' in selected ? selected : undefined
+  return (
+    <section className="flows-workspace" aria-label="Application flows and exploratory testing">
+      <header className="checks-section-heading">
+        <div>
+          <h2>Flows & exploration</h2>
+          <p>See how your app works. Find the places where it doesn’t.</p>
+        </div>
+        <div className="checks-heading-actions">
+          <IconButton
+            label="Refresh application flows"
+            disabled={loading}
+            onClick={() => setRevision((v) => v + 1)}
+          >
+            <RefreshCw size={14} aria-hidden />
+          </IconButton>
+          <button
+            type="button"
+            className={repositoryButton}
+            onClick={() => prepareTask(exploratoryTestingTask())}
+          >
+            <Shuffle size={13} aria-hidden />
+            Explore edge cases
+          </button>
+          <button
+            type="button"
+            className={repositoryButton + ' bg-primary-solid text-white'}
+            onClick={() => prepareTask(discoverFlowsTask())}
+          >
+            <Play size={13} aria-hidden />
+            Discover & record flows
+          </button>
+        </div>
+      </header>
+      <div className="flows-tools">
+        {!initialMode && (
+          <div className="checks-subtabs" aria-label="Flow views">
+            <button type="button" aria-pressed={mode === 'flows'} onClick={() => setMode('flows')}>
+              User flows <span>{data?.flows.length ?? '—'}</span>
+            </button>
+            <button
+              type="button"
+              aria-pressed={mode === 'explorations'}
+              onClick={() => setMode('explorations')}
+            >
+              Exploratory sessions <span>{data?.explorations.length ?? '—'}</span>
+            </button>
+          </div>
+        )}
+        <label className="input-group checks-search">
+          <Search size={13} aria-hidden />
+          <input
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Find a flow or session…"
+            aria-label="Find a flow or exploratory session"
+          />
+        </label>
+      </div>
+      {error && (
+        <p role="alert" className="checks-error">
+          {error}{' '}
+          <button type="button" onClick={() => setRevision((v) => v + 1)}>
+            Try again
+          </button>
+        </p>
+      )}
+      {data?.warnings.map((warning, i) => (
+        <p className="checks-notice" key={i}>
+          {warning}
+        </p>
+      ))}
+      {data && error && (
+        <p className="checks-notice">
+          Showing the last loaded report. Refresh to read current files.
+        </p>
+      )}
+      {loading && !data ? (
+        <div className="checks-loading" role="status" aria-label="Loading application flows">
+          <div />
+          <div />
+          <div />
+        </div>
+      ) : data && selected ? (
+        <div className="flows-layout">
+          <aside
+            className="flows-navigation"
+            aria-label={mode === 'flows' ? 'User flows' : 'Exploratory sessions'}
+          >
+            {rows.map((entry) => (
+              <button
+                type="button"
+                key={entry.id}
+                aria-pressed={entry.id === selected.id}
+                onClick={() => setSelection(`${mode}:${entry.id}`)}
+              >
+                <div>
+                  <strong>{entry.title}</strong>
+                  {entry.recording && <Play size={12} aria-label="Has recording" />}
+                </div>
+                <span>{entry.platform}</span>
+                <small data-state={entry.status}>
+                  {labels[entry.status]}
+                  {'findings' in entry && ` · ${entry.findings.length} findings`}
+                </small>
+              </button>
+            ))}
+          </aside>
+          <article className="flow-detail">
+            <Metadata entry={selected} head={head} />
+            <Recording
+              key={`${repositoryId}:${mode}:${selected.id}:${selected.recording?.file}:${selected.recording?.capturedAt}:${revision}`}
+              repositoryId={repositoryId}
+              kind={mode === 'flows' ? 'flow' : 'exploration'}
+              entryId={selected.id}
+              recording={selected.recording}
+            />
+            {flow && (
+              <FlowDetail
+                flow={flow}
+                explore={() => prepareTask(exploratoryTestingTask(flow.id))}
+              />
+            )}
+            {session && (
+              <ExplorationDetail
+                session={session}
+                flows={data.flows}
+                selectFlow={(id) => {
+                  setQuery('')
+                  setSelection(`flows:${id}`)
+                  setMode('flows')
+                  openFlows?.()
+                }}
+              />
+            )}
+          </article>
+        </div>
+      ) : (
+        data && (
+          <div className="checks-empty flows-empty">
+            <GitBranch size={30} strokeWidth={1.2} aria-hidden />
+            <h3>
+              {query.trim()
+                ? 'No matching flows or sessions'
+                : mode === 'flows'
+                  ? 'Every app has a story'
+                  : 'Go beyond the happy path'}
+            </h3>
+            <p>
+              {query.trim()
+                ? 'Try another search, or clear it to see everything.'
+                : mode === 'flows'
+                  ? 'Let Codex discover the journeys in your app, document each step, and record them in action.'
+                  : 'Ask Codex to try unusual inputs, interrupted actions, and unexpected paths. Findings and reproduction steps appear here.'}
+            </p>
+            {query.trim() ? (
+              <button type="button" onClick={() => setQuery('')}>
+                Clear search
+              </button>
+            ) : (
+              <button
+                type="button"
+                className={repositoryButton}
+                onClick={() =>
+                  prepareTask(mode === 'flows' ? discoverFlowsTask() : exploratoryTestingTask())
+                }
+              >
+                {mode === 'flows' ? 'Discover flows with Codex' : 'Start exploratory testing'}
+              </button>
+            )}
+          </div>
+        )
+      )}
+    </section>
+  )
+}

@@ -15,17 +15,9 @@ fn args(values: &[&str]) -> Vec<String> {
 }
 pub fn local_context(docker: &Path, cwd: &Path) -> Result<String> {
     let cancelled = AtomicBool::new(false);
-    let selected = process::invoke(
-        docker,
-        &args(&["context", "show"]),
-        cwd,
-        Duration::from_secs(8),
-        &cancelled,
-        |_| {},
-    )?;
-    let context = selected.text.trim();
-    if selected.code != 0
-        || context.is_empty()
+    let selected = crate::docker::check_context()?;
+    let context = selected.as_str();
+    if context.is_empty()
         || context.len() > 200
         || !context
             .bytes()
@@ -141,6 +133,7 @@ pub fn start(
     let mut random = [0; 16];
     getrandom::fill(&mut random).map_err(|_| "Could not create the run identifier.")?;
     let run = Run {
+        maestro: None,
         partial: false,
         id: random.iter().map(|b| format!("{b:02x}")).collect(),
         repository_id: repository,
@@ -173,6 +166,7 @@ pub fn start(
                 .into();
                 r.finished_at = Some(now());
                 r.message = Some(error.into());
+                r.log.push_str(&format!("\n{error}\n"));
             });
             cleanup_interrupted(&context, &task.id);
         }
@@ -194,7 +188,10 @@ fn execute(
         tempfile::tempdir().map_err(|_| "Could not prepare a private container snapshot.")?;
     let root = temp.path().join("source");
     fs::create_dir(&root).map_err(|_| "Could not prepare a private container snapshot.")?;
-    snapshot::copy(path, &root)?;
+    store.append(&run.id, "Preparing the container snapshot…\n");
+    snapshot::copy_for_build(path, &root, &config.dockerfile, |text| {
+        store.append(&run.id, text)
+    })?;
     drop(lease);
     let call = |values: &[String], timeout: Duration, report: bool| {
         let mut fixed = args(&["--context", context]);
@@ -215,7 +212,6 @@ fn execute(
     let build = call(
         &args(&[
             "build",
-            "--progress=plain",
             "--label",
             "com.inlark.check=true",
             "--tag",
@@ -448,5 +444,65 @@ pub fn cleanup_interrupted(context: &str, id: &str) {
         if label.code == 0 && label.text.trim() == "true" {
             let _ = call(args(&["--context", context, "image", "rm", &image]));
         }
+    }
+}
+
+#[cfg(test)]
+mod integration_tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires Docker and INLARK_CHECK_REPOSITORY pointing at a React checkout"]
+    fn react_doctor_runs_in_a_private_container_snapshot() {
+        let root = std::path::PathBuf::from(
+            std::env::var_os("INLARK_CHECK_REPOSITORY").expect("Set INLARK_CHECK_REPOSITORY"),
+        );
+        let config = super::super::defaults(&root);
+        let profile = config
+            .profiles
+            .iter()
+            .find(|p| p.id == "react-doctor")
+            .expect("React project")
+            .clone();
+        let docker = find_tool(Tool::Docker).unwrap();
+        let context = local_context(&docker, &root).unwrap();
+        let storage = tempfile::tempdir().unwrap();
+        let store = Store::new(storage.path().to_owned());
+        let mut random = [0; 16];
+        getrandom::fill(&mut random).unwrap();
+        let run = Run {
+            maestro: None,
+            partial: false,
+            id: random.iter().map(|b| format!("{b:02x}")).collect(),
+            repository_id: "integration".into(),
+            profile,
+            branch: None,
+            commit: None,
+            state: "preparing".into(),
+            started_at: now(),
+            finished_at: None,
+            exit_code: None,
+            log: String::new(),
+            message: None,
+            tests: vec![],
+            coverage: None,
+            docker_context: Some(context.clone()),
+        };
+        let cancel = store.reserve(run.clone()).unwrap();
+        let lease = fs::File::create(storage.path().join("snapshot.lock")).unwrap();
+        let result = execute(
+            &store, &run, &docker, &context, &root, &config, &cancel, lease,
+        );
+        let saved = store.list("integration").unwrap().remove(0);
+        println!("{}", saved.log);
+        assert!(result.is_ok(), "{result:?}");
+        assert!(
+            saved.exit_code.is_some(),
+            "React Doctor must actually execute"
+        );
+        assert!(
+            !saved.log.contains("unknown option"),
+            "Check profile flags must be supported"
+        );
     }
 }

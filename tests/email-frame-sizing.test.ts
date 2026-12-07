@@ -7,7 +7,7 @@ import {
 afterEach(() => vi.unstubAllGlobals())
 
 function reader(viewportValue?: string, mediaCondition?: string) {
-  let contentHeight = 240.25
+  let contentHeight = 240.75
   let width = 600
   let overflow = 0
   const jobs = new Map<number, FrameRequestCallback>()
@@ -20,7 +20,11 @@ function reader(viewportValue?: string, mediaCondition?: string) {
     }),
     cancelAnimationFrame: vi.fn((job: number) => jobs.delete(job)),
   }
-  const rootStyle = { setProperty: vi.fn() }
+  const properties = new Map<string, string>()
+  const rootStyle = {
+    setProperty: vi.fn((name: string, value: string) => properties.set(name, value)),
+    getPropertyValue: (name: string) => properties.get(name) ?? '',
+  }
   const viewportStyle = Object.assign(['min-height'], {
     getPropertyValue: () => viewportValue ?? '',
     getPropertyPriority: () => 'important',
@@ -30,6 +34,9 @@ function reader(viewportValue?: string, mediaCondition?: string) {
   })
   const body = {
     style: rootStyle,
+    get offsetHeight() {
+      return Math.round(contentHeight)
+    },
     get scrollHeight() {
       return overflow
     },
@@ -89,6 +96,7 @@ function reader(viewportValue?: string, mediaCondition?: string) {
     stop,
     disconnect,
     jobs,
+    rootOverflow: () => properties.get('overflow-y'),
     viewportValue: () => viewportValue,
     mediaCondition: () => condition,
     overflow: (value: number) => {
@@ -110,6 +118,44 @@ function reader(viewportValue?: string, mediaCondition?: string) {
 }
 
 describe('email frame sizing', () => {
+  it('reserves the actual horizontal scrollbar height without accumulating it', () => {
+    const r = reader()
+    Object.defineProperty(r.doc, 'defaultView', { value: { innerHeight: 200 } })
+    Object.defineProperty(r.doc.documentElement, 'clientHeight', { value: 184 })
+    r.content(180)
+    for (let i = 0; i < 10; i++) {
+      r.resize()
+      r.flush()
+    }
+    expect(r.frame.style.height).toBe('196px')
+    expect(r.write).toHaveBeenCalledTimes(2)
+    r.stop()
+  })
+  it('suppresses inner vertical scrollbars while fitting the email, and restores them at the cap', () => {
+    const r = reader()
+    expect(r.rootOverflow()).toBe('hidden')
+    r.content(50000)
+    r.resize()
+    r.flush()
+    expect(r.frame.style.height).toBe('30000px')
+    expect(r.rootOverflow()).toBe('auto')
+    r.content(500)
+    r.resize()
+    r.flush()
+    expect(r.frame.style.height).toBe('500px')
+    expect(r.rootOverflow()).toBe('hidden')
+    r.stop()
+  })
+
+  it('uses layout pixels when WebKit reports a scaled body rectangle', () => {
+    const r = reader()
+    r.content(600)
+    r.doc.body.getBoundingClientRect = () => ({ height: 450 }) as DOMRect
+    r.resize()
+    r.flush()
+    expect(r.frame.style.height).toBe('600px')
+    r.stop()
+  })
   it('normalizes height-dependent units in width media queries across repeated loads and resizes', () => {
     const r = reader(undefined, '(min-width:100vh) or (min-width:100vmin)')
     expect(r.mediaCondition()).toBe('(min-width:800px) or (min-width:600px)')

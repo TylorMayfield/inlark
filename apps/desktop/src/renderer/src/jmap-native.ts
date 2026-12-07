@@ -95,7 +95,7 @@ export function nativeGmail(invoke: Invoke): NativeGmailClient {
   return {
     ...client,
     openAppPasswordSettings: () =>
-      invoke<void>('open_external', { url: 'https://myaccount.google.com/apppasswords' }),
+      invoke<void>('open_mail_link', { url: 'https://myaccount.google.com/apppasswords' }),
     restore: () => invoke<NativeSession | null>('gmail_restore'),
     send: sendGmail(invoke),
     conversation: (accountId: string, emailId: string) =>

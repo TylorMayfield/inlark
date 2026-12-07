@@ -24,6 +24,8 @@ export interface CheckConfiguration {
   profiles: CheckProfile[]
 }
 export interface CheckEnvironment {
+  qaReports?: import('./repository-qa').QaReport[]
+  qaReportError?: string | null
   configuration: CheckConfiguration
   dockerAvailable: boolean
   dockerfileExists: boolean
@@ -62,6 +64,14 @@ export interface FeatureTestMapping {
   screens: string[]
 }
 export interface CheckRun {
+  maestro?: {
+    flowId: string | null
+    files: string[]
+    deviceId: string
+    platform?: 'ios' | 'android' | null
+    phase?: 'preparing' | 'building' | 'installing' | 'testing' | null
+    artifacts: import('./repository-qa').QaEvidence[]
+  } | null
   partial?: boolean
   id: string
   repositoryId: string
@@ -85,10 +95,40 @@ export interface RepositoryScreen {
   width: number
   height: number
   theme: string
+  deviceType?: 'desktop' | 'phone' | 'ipad' | 'tablet' | null
   capturedAt: string
   features: string[]
 }
 export interface RepositoryScreens {
   screens: RepositoryScreen[]
   warnings: string[]
+}
+
+export interface MaestroEnvironment {
+  installed: boolean
+  devices: { id: string; name: string; platform: 'ios' | 'android' }[]
+  scripts: { file: string; name: string; appId: string | null }[]
+  error: string | null
+  devicePlatforms?: ('ios' | 'android')[]
+}
+
+export interface MaestroDeviceRequest {
+  platform: 'ios' | 'android'
+  osVersion: string | null
+}
+
+export interface MaestroDeviceOutcome {
+  environment: MaestroEnvironment
+  deviceId: string | null
+  error: string | null
+}
+
+export interface MaestroAppRequest {
+  files: string[]
+  deviceId: string
+}
+
+export interface MaestroAppStatus {
+  apps: { appId: string; installed: boolean }[]
+  uncheckedFiles: string[]
 }

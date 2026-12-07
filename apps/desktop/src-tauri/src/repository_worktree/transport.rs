@@ -377,9 +377,6 @@ pub(super) fn push_to(
     if !git::valid_branch(branch) || git::current_branch(repo)? != branch {
         return Err("The selected branch changed. Review it before pushing.");
     }
-    if repository.default_branch.as_deref() == Some(branch) {
-        return Err("Create a working branch before pushing changes. The default branch is updated through a pull request.");
-    }
     let expected = Oid::from_str(expected_head).map_err(|_| "The reviewed commit is invalid.")?;
     if repo.head().ok().and_then(|head| head.target()) != Some(expected) {
         return Err("The local branch changed. Review its latest commit before pushing.");

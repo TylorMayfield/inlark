@@ -1,0 +1,62 @@
+.task-code-block {
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  margin: 16px 0;
+  background: var(--raised);
+}
+.task-code-language {
+  padding: 7px 13px;
+  border-bottom: 1px solid var(--border);
+  color: var(--muted);
+  font: 10px/1.5 var(--font-sans, sans-serif);
+}
+.repo-codex-prose .task-code-block pre {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 14px;
+  overflow: auto;
+  font-size: 12px;
+  line-height: 1.85;
+}
+.syntax-keyword {
+  color: #c5a6f5;
+}
+.syntax-string {
+  color: #9cceb0;
+}
+.syntax-number {
+  color: #e4b68d;
+}
+.syntax-type {
+  color: #e5cd90;
+}
+.syntax-function {
+  color: #98c8ed;
+}
+.syntax-comment {
+  color: var(--muted);
+  font-style: italic;
+}
+:root[data-theme='light'] .syntax-keyword,
+.light .syntax-keyword {
+  color: #7140a4;
+}
+:root[data-theme='light'] .syntax-string,
+.light .syntax-string {
+  color: #267044;
+}
+:root[data-theme='light'] .syntax-number,
+.light .syntax-number {
+  color: #9b511c;
+}
+:root[data-theme='light'] .syntax-type,
+.light .syntax-type {
+  color: #896016;
+}
+:root[data-theme='light'] .syntax-function,
+.light .syntax-function {
+  color: #23658c;
+}

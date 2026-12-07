@@ -1,4 +1,5 @@
-//! Deliberate Docker operations. No shell commands, arbitrary exec, or destructive cleanup.
+//! Deliberate Docker operations, pinned to the context displayed by the UI.
+pub mod storage;
 use crate::{
     local_process::{invoke_with_environment, Output, Workspace},
     local_tools::{find_tool, Tool},
@@ -93,6 +94,7 @@ pub fn overview() -> Result<Overview, &'static str> {
     overview_using(
         find_tool(Tool::Docker).is_some(),
         desktop_path().is_some(),
+        std::env::var_os("DOCKER_CONTEXT").is_none() && std::env::var_os("DOCKER_HOST").is_none(),
         &run,
     )
 }
@@ -100,6 +102,7 @@ pub fn overview() -> Result<Overview, &'static str> {
 fn overview_using(
     installed: bool,
     can_open_desktop: bool,
+    allow_local_fallback: bool,
     invoke: &impl Fn(&[&str], u64) -> Result<Output, &'static str>,
 ) -> Result<Overview, &'static str> {
     let mut result = Overview {
@@ -115,25 +118,8 @@ fn overview_using(
         result.message = Some("Install Docker to see and manage your containers here.");
         return Ok(result);
     }
-    let context = invoke(&["context", "show"], 5)?;
-    if context.success {
-        result.context = context
-            .stdout
-            .lines()
-            .next()
-            .filter(|s| s.len() <= 200)
-            .map(str::to_owned);
-    }
-    let context = result
-        .context
-        .as_deref()
-        .ok_or("Couldn’t identify your Docker context. Check Docker and refresh.")?;
-    let server = in_context_using(
-        invoke,
-        context,
-        &["version", "--format", "{{.Server.Version}}"],
-        8,
-    );
+    let (context, server) = connection_using(allow_local_fallback, invoke)?;
+    result.context = Some(context.clone());
     match server {
         Ok(server) if server.success => {
             result.server_version = server
@@ -150,7 +136,7 @@ fn overview_using(
     }
     let list = in_context_using(
         invoke,
-        context,
+        &context,
         &[
             "container",
             "ls",
@@ -167,6 +153,92 @@ fn overview_using(
     result.containers = parse_containers(&list.stdout)?;
     result.connected = true;
     Ok(result)
+}
+
+/// Checks and the container manager must resolve the same reachable local engine.
+pub(crate) fn check_context() -> Result<String, &'static str> {
+    let (context, server) = connection_using(
+        std::env::var_os("DOCKER_CONTEXT").is_none() && std::env::var_os("DOCKER_HOST").is_none(),
+        &run,
+    )?;
+    if !server.is_ok_and(|out| out.success) {
+        return Err(
+            "Can’t reach Docker. Start Docker Desktop or your Docker service, then try again.",
+        );
+    }
+    Ok(context)
+}
+
+fn connection_using(
+    allow_local_fallback: bool,
+    invoke: &impl Fn(&[&str], u64) -> Result<Output, &'static str>,
+) -> Result<(String, Result<Output, &'static str>), &'static str> {
+    let selected = invoke(&["context", "show"], 5)?;
+    let mut context = selected
+        .success
+        .then(|| selected.stdout.lines().next())
+        .flatten()
+        .filter(|s| !s.is_empty() && s.len() <= 200)
+        .ok_or("Couldn’t identify your Docker context. Check Docker and refresh.")?
+        .to_owned();
+    let mut server = in_context_using(
+        invoke,
+        &context,
+        &["version", "--format", "{{.Server.Version}}"],
+        8,
+    );
+    // Never change Docker’s global context or probe remote engines.
+    if allow_local_fallback && context == "default" && !server.as_ref().is_ok_and(|out| out.success)
+    {
+        if let Some((name, reachable)) = local_fallback(invoke) {
+            context = name;
+            server = Ok(reachable);
+        }
+    }
+    Ok((context, server))
+}
+
+fn local_fallback(
+    invoke: &impl Fn(&[&str], u64) -> Result<Output, &'static str>,
+) -> Option<(String, Output)> {
+    let contexts = invoke(&["context", "ls", "--format", "{{json .}}"], 5).ok()?;
+    if !contexts.success {
+        return None;
+    }
+    if contexts.stdout.lines().count() > 8 {
+        return None;
+    }
+    let mut reachable = None;
+    for line in contexts.stdout.lines().take(8) {
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        let Some(name) = value["Name"].as_str().filter(|name| *name != "default") else {
+            continue;
+        };
+        let Some(endpoint) = value["DockerEndpoint"].as_str() else {
+            continue;
+        };
+        if !endpoint.starts_with("unix:///") && !endpoint.starts_with("npipe:////./pipe/") {
+            continue;
+        }
+        let Ok(server) = in_context_using(
+            invoke,
+            name,
+            &["version", "--format", "{{.Server.Version}}"],
+            2,
+        ) else {
+            continue;
+        };
+        if server.success {
+            // Never guess which engine to manage when several are running.
+            if reachable.is_some() {
+                return None;
+            }
+            reachable = Some((name.to_owned(), server));
+        }
+    }
+    reachable
 }
 
 pub fn action(context: &str, id: &str, action: ContainerAction) -> Result<(), &'static str> {
@@ -276,7 +348,7 @@ mod tests {
                 stderr: String::new(),
             })
         };
-        let result = overview_using(true, true, &fake).unwrap();
+        let result = overview_using(true, true, true, &fake).unwrap();
         assert!(result.connected);
         assert_eq!(result.context.as_deref(), Some("dev+vm"));
         assert_eq!(result.containers[0].state, "exited");
@@ -296,9 +368,96 @@ mod tests {
                 stderr: String::new(),
             })
         };
-        let result = overview_using(true, true, &fake).unwrap();
+        let result = overview_using(true, true, true, &fake).unwrap();
         assert!(!result.connected);
         assert!(result.message.unwrap().contains("Can’t reach Docker"));
+    }
+
+    #[test]
+    fn discovers_a_local_engine_and_pins_the_container_list_to_it() {
+        let calls = std::cell::RefCell::new(Vec::new());
+        let fake = |args: &[&str], _: u64| {
+            calls.borrow_mut().push(args.join(" "));
+            let (success, stdout) = match args {
+                ["context", "show"] => (true, "default\n"),
+                ["context", "ls", ..] => (true, concat!(
+                    "{\"Name\":\"production\",\"DockerEndpoint\":\"ssh://production\"}\n",
+                    "{\"Name\":\"remote\",\"DockerEndpoint\":\"tcp://example.com:2376\"}\n",
+                    "{\"Name\":\"remote-pipe\",\"DockerEndpoint\":\"npipe:////server/pipe/docker_engine\"}\n",
+                    "{\"Name\":\"colima\",\"DockerEndpoint\":\"unix:///home/user/.colima/default/docker.sock\"}\n"
+                )),
+                ["--context", "default", ..] => (false, ""),
+                ["--context", "colima", "version", ..] => (true, "29.5.2\n"),
+                ["--context", "colima", "container", ..] => (true, ""),
+                _ => panic!("unexpected Docker command: {args:?}"),
+            };
+            Ok(Output {
+                success,
+                stdout: stdout.into(),
+                stderr: String::new(),
+            })
+        };
+        let result = overview_using(true, false, true, &fake).unwrap();
+        assert!(result.connected);
+        assert_eq!(result.context.as_deref(), Some("colima"));
+        assert_eq!(result.server_version.as_deref(), Some("29.5.2"));
+        assert_eq!(
+            calls.borrow().last().unwrap(),
+            "--context colima container ls --all --no-trunc --format {{json .}}"
+        );
+    }
+
+    #[test]
+    fn does_not_fall_back_from_explicit_connections() {
+        for (context, allow_fallback) in [("default", false), ("production", true)] {
+            let fake = |args: &[&str], _: u64| {
+                assert!(!args.starts_with(&["context", "ls"]));
+                Ok(Output {
+                    success: args == ["context", "show"],
+                    stdout: context.into(),
+                    stderr: String::new(),
+                })
+            };
+            assert!(
+                !overview_using(true, false, allow_fallback, &fake)
+                    .unwrap()
+                    .connected
+            );
+        }
+    }
+
+    #[test]
+    fn does_not_guess_between_multiple_running_local_engines() {
+        let fake = |args: &[&str], _: u64| {
+            Ok(Output {
+                success: true,
+                stdout: if args.starts_with(&["context", "ls"]) {
+                    concat!(
+                        "{\"Name\":\"colima\",\"DockerEndpoint\":\"unix:///colima.sock\"}\n",
+                        "{\"Name\":\"desktop-linux\",\"DockerEndpoint\":\"unix:///desktop.sock\"}\n"
+                    )
+                    .into()
+                } else {
+                    "29.5.2\n".into()
+                },
+                stderr: String::new(),
+            })
+        };
+        assert!(local_fallback(&fake).is_none());
+    }
+
+    #[test]
+    fn does_not_choose_an_engine_from_an_incomplete_context_scan() {
+        let fake = |args: &[&str], _: u64| {
+            assert!(args.starts_with(&["context", "ls"]));
+            Ok(Output {
+                success: true,
+                stdout: "{\"Name\":\"local\",\"DockerEndpoint\":\"unix:///docker.sock\"}\n"
+                    .repeat(9),
+                stderr: String::new(),
+            })
+        };
+        assert!(local_fallback(&fake).is_none());
     }
 
     #[test]

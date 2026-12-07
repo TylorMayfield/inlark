@@ -1,12 +1,13 @@
 import type { LocalRepositoryStatus, RepositoryTaskDraft } from '@inlark/core'
-import { Check, FileText, GitBranch, LoaderCircle, Plus, Search, Terminal } from '@inlark/ui/icons'
-import { useState } from 'react'
+import { ArrowLeft, GitBranch, Plus, Terminal } from '@inlark/ui/icons'
+import { useEffect, useRef, useState } from 'react'
 import type { useRepositoryTasks } from './useRepositoryTasks'
 import { repositoryButton } from './presentation'
 import { useRepositoryPreference, stringPreference } from './useRepositoryPreference'
-import { taskStateLabel } from './task-model'
 import { TaskConversation } from './TaskConversation'
+import { TaskOverview } from './TaskOverview'
 import './repository-tasks.css'
+import './task-overview.css'
 
 export function RepositoryTasks({
   controller,
@@ -15,6 +16,7 @@ export function RepositoryTasks({
   setDraft,
   reviewChanges,
   repositoryId,
+  target,
 }: {
   controller: ReturnType<typeof useRepositoryTasks>
   status: LocalRepositoryStatus
@@ -22,6 +24,7 @@ export function RepositoryTasks({
   setDraft: (draft: RepositoryTaskDraft | null) => void
   reviewChanges: () => void
   repositoryId: string
+  target?: { taskId?: string; sequence?: number }
 }) {
   const { tasks, busy, error } = controller
   const [selectedId, setSelectedId] = useRepositoryPreference(
@@ -30,90 +33,63 @@ export function RepositoryTasks({
     '',
     stringPreference,
   )
-  const [query, setQuery] = useState('')
-  const selected = tasks?.find((t) => t.id === selectedId) ?? tasks?.[0]
-  const visible = tasks?.filter((t) =>
-    `${t.title} ${t.prompt}`.toLowerCase().includes(query.toLowerCase()),
+  const [view, setView] = useRepositoryPreference<'list' | 'conversation'>(
+    repositoryId,
+    'task-view',
+    'list',
+    (value): value is 'list' | 'conversation' => value === 'list' || value === 'conversation',
   )
+  const [creating, setCreating] = useState(Boolean(draft))
+  const overview = useRef<HTMLElement>(null)
+  const listScroll = useRef(0)
+  const selected = tasks?.find((task) => task.id === selectedId)
+  useEffect(() => {
+    if (draft) setCreating(true)
+  }, [draft])
+  useEffect(() => {
+    if (target?.taskId) {
+      setSelectedId(target.taskId)
+      setCreating(false)
+      setView('conversation')
+    }
+  }, [target?.taskId, target?.sequence, setSelectedId, setView])
+  function open(id: string) {
+    listScroll.current =
+      overview.current?.querySelector('.repo-task-table-wrap')?.scrollTop ?? listScroll.current
+    setSelectedId(id)
+    setCreating(false)
+    setView('conversation')
+  }
+  function back() {
+    setCreating(false)
+    setView('list')
+    requestAnimationFrame(() => {
+      const list = overview.current?.querySelector('.repo-task-table-wrap')
+      if (list) list.scrollTop = listScroll.current
+      const row = Array.from(
+        overview.current?.querySelectorAll<HTMLButtonElement>('[data-task-id]') ?? [],
+      ).find((row) => row.dataset.taskId === selectedId)
+      ;(row ?? overview.current)?.focus({ preventScroll: true })
+    })
+  }
+  function create() {
+    listScroll.current =
+      overview.current?.querySelector('.repo-task-table-wrap')?.scrollTop ?? listScroll.current
+    setDraft(draft ?? { title: '', prompt: '' })
+    setCreating(true)
+  }
+  async function saveDraft(startNow: boolean) {
+    if (!draft || busy || !draft.title.trim() || !draft.prompt.trim()) return
+    if (startNow && (controller.running || status.operation)) return
+    const created = await controller.create(draft)
+    if (created) {
+      setDraft(null)
+      open(created.id)
+      if (startNow) await controller.start(created.id)
+    }
+  }
   return (
     <section className="repo-codex" aria-label="Repository Codex tasks">
-      <aside className="repo-codex-sidebar" aria-label="Tasks">
-        <header>
-          <h2>
-            Codex tasks <span>{tasks?.length ?? 0}</span>
-          </h2>
-          <button
-            type="button"
-            className="repo-codex-icon-button"
-            aria-label="New task"
-            title="New task"
-            disabled={busy}
-            onClick={() => setDraft({ title: '', prompt: '' })}
-          >
-            <Plus size={16} aria-hidden />
-          </button>
-        </header>
-        <label className="repo-codex-search">
-          <Search size={14} aria-hidden />
-          <input
-            aria-label="Search tasks"
-            placeholder="Find a task…"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-        </label>
-        <nav className="repo-codex-task-list" aria-label="Saved tasks">
-          {!tasks && (
-            <p className="repo-codex-list-note" role="status">
-              Loading tasks…
-            </p>
-          )}
-          {tasks?.length === 0 && (
-            <p className="repo-codex-list-note">Your conversations will appear here.</p>
-          )}
-          {!!tasks?.length && !visible?.length && (
-            <p className="repo-codex-list-note">No matching tasks.</p>
-          )}
-          {visible?.map((task) => (
-            <button
-              type="button"
-              key={task.id}
-              className="repo-codex-task-item"
-              aria-current={!draft && selected?.id === task.id ? 'true' : undefined}
-              onClick={() => {
-                setSelectedId(task.id)
-                setDraft(null)
-              }}
-            >
-              <span className="repo-codex-task-symbol" data-state={task.state}>
-                {task.state === 'running' ? (
-                  <LoaderCircle size={15} className="repo-codex-spinner" aria-hidden />
-                ) : task.state === 'completed' ? (
-                  <Check size={15} aria-hidden />
-                ) : (
-                  <Terminal size={15} aria-hidden />
-                )}
-              </span>
-              <span className="repo-codex-task-copy">
-                <strong>{task.title}</strong>
-                <span>
-                  {taskStateLabel(task.state)}
-                  <time>
-                    {new Date(task.createdAt).toLocaleDateString(undefined, {
-                      month: 'short',
-                      day: 'numeric',
-                    })}
-                  </time>
-                </span>
-              </span>
-            </button>
-          ))}
-        </nav>
-        <footer>
-          <GitBranch size={13} aria-hidden />
-          <span title={status.branch ?? ''}>{status.branch ?? 'Detached HEAD'}</span>
-        </footer>
-      </aside>
       <div className="repo-codex-main">
         {error && (
           <div role="alert" className="repo-codex-error">
@@ -123,22 +99,25 @@ export function RepositoryTasks({
             </button>
           </div>
         )}
-        {draft ? (
+        {creating && draft ? (
           <div className="repo-codex-new">
+            <button type="button" className="repo-task-back" onClick={back} disabled={busy}>
+              <ArrowLeft size={14} aria-hidden /> All tasks
+            </button>
             <div className="repo-codex-new-heading">
               <Terminal size={24} aria-hidden />
-              <h2>What are we working on?</h2>
-              <p>A focused task. A conversation you can come back to.</p>
+              <h2>{draft.summary ? draft.title : 'New task'}</h2>
+              <p>{draft.summary ?? 'Describe the outcome you want.'}</p>
+              <span className="repo-task-new-branch">
+                <GitBranch size={12} aria-hidden />
+                {status.branch ?? 'Detached HEAD'}
+              </span>
             </div>
             <form
               className="repo-codex-new-form"
-              onSubmit={async (e) => {
-                e.preventDefault()
-                const created = await controller.create(draft)
-                if (created) {
-                  setSelectedId(created.id)
-                  setDraft(null)
-                }
+              onSubmit={(event) => {
+                event.preventDefault()
+                void saveDraft(!!draft.summary)
               }}
             >
               <label>
@@ -151,68 +130,115 @@ export function RepositoryTasks({
                   value={draft.title}
                   placeholder="Give this task a name"
                   disabled={busy}
-                  onChange={(e) => setDraft({ ...draft, title: e.target.value })}
+                  onChange={(event) => setDraft({ ...draft, title: event.target.value })}
                 />
               </label>
-              <label>
-                Instructions
-                <textarea
-                  className="repo-worktree-input"
-                  required
-                  rows={7}
-                  maxLength={16000}
-                  value={draft.prompt}
-                  placeholder="Describe the change, ask a question, or share a problem…"
-                  disabled={busy}
-                  onChange={(e) => setDraft({ ...draft, prompt: e.target.value })}
-                />
-              </label>
+              {draft.summary ? (
+                <details className="repo-preset-instructions">
+                  <summary>Task instructions</summary>
+                  <label>
+                    Instructions
+                    <textarea
+                      className="repo-worktree-input"
+                      rows={7}
+                      maxLength={16000}
+                      value={draft.prompt}
+                      disabled={busy}
+                      onChange={(event) => setDraft({ ...draft, prompt: event.target.value })}
+                    />
+                  </label>
+                </details>
+              ) : (
+                <label>
+                  Instructions
+                  <textarea
+                    className="repo-worktree-input"
+                    required
+                    rows={7}
+                    maxLength={16000}
+                    value={draft.prompt}
+                    placeholder="Describe the change, ask a question, or share a problem…"
+                    disabled={busy}
+                    onChange={(event) => setDraft({ ...draft, prompt: event.target.value })}
+                  />
+                </label>
+              )}
               <div className="repo-codex-new-actions">
                 <button
                   type="button"
                   className={repositoryButton}
                   disabled={busy}
-                  onClick={() => setDraft(null)}
+                  onClick={() => {
+                    setDraft(null)
+                    back()
+                  }}
                 >
-                  Cancel
+                  Discard draft
                 </button>
+                {draft.summary && (
+                  <button
+                    type="button"
+                    onClick={() => void saveDraft(false)}
+                    className={repositoryButton}
+                    disabled={busy || !draft.title.trim() || !draft.prompt.trim()}
+                  >
+                    Save for later
+                  </button>
+                )}
                 <button
                   type="submit"
+                  name="action"
+                  value="start"
                   className="repo-codex-primary"
-                  disabled={busy || !draft.title.trim() || !draft.prompt.trim()}
+                  disabled={
+                    busy ||
+                    !draft.title.trim() ||
+                    !draft.prompt.trim() ||
+                    (!!draft.summary && (controller.running || !!status.operation))
+                  }
                 >
                   <Plus size={14} aria-hidden />
-                  {busy ? 'Creating…' : 'Create task'}
+                  {busy
+                    ? draft.summary
+                      ? 'Starting…'
+                      : 'Creating…'
+                    : draft.summary
+                      ? 'Start task'
+                      : 'Create task'}
                 </button>
               </div>
+              {draft.summary && (controller.running || status.operation) && (
+                <p className="repo-codex-blocker" role="status">
+                  {controller.running
+                    ? 'Another task is running. Save this task for later, or start it when that task finishes.'
+                    : 'Finish the current Git operation before starting. You can save this task for later.'}
+                </p>
+              )}
             </form>
           </div>
-        ) : selected ? (
+        ) : view === 'conversation' && selected ? (
           <TaskConversation
             key={`${repositoryId}:${selected.id}`}
             task={selected}
             status={status}
             controller={controller}
             reviewChanges={reviewChanges}
+            back={back}
           />
         ) : (
-          <div className="repo-codex-empty">
-            <Terminal size={30} aria-hidden />
-            <h2>Work through it with Codex</h2>
-            <p>Start a task, follow the work as it happens, and shape the result together.</p>
-            <button
-              type="button"
-              className="repo-codex-primary"
-              onClick={() => setDraft({ title: '', prompt: '' })}
-            >
-              <Plus size={14} aria-hidden />
-              New task
-            </button>
-            <div>
-              <FileText size={14} aria-hidden />
-              Conversations and activity are saved with your tasks.
-            </div>
-          </div>
+          <TaskOverview
+            hasDraft={Boolean(draft)}
+            repositoryId={repositoryId}
+            tasks={tasks ?? []}
+            loading={!tasks && !error}
+            error={Boolean(error)}
+            busy={busy}
+            status={status}
+            open={open}
+            create={create}
+            retry={() => void controller.refresh()}
+            root={overview}
+          />
         )}
       </div>
     </section>

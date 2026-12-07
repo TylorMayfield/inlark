@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { activeWorkspaceModule } from '../apps/desktop/src/renderer/src/native-mail/navigation/workspace-modules'
 import {
   homeIsActive,
   mailNavigation,
@@ -15,6 +16,58 @@ const home: MailNavigationState = {
 }
 
 describe('native mail navigation', () => {
+  it('switches to code without losing the mail location or leaving a reader open', () => {
+    const state = mailNavigation(
+      { ...home, landing: 'mail', folder: 'archive', page: 2, selected: 'old' },
+      { type: 'panel', panel: 'code' },
+    )
+    expect(state).toEqual({
+      ...home,
+      landing: 'mail',
+      folder: 'archive',
+      page: 2,
+      selected: '',
+      panel: 'code',
+    })
+    expect(activeWorkspaceModule(state.panel, false)).toBe('code')
+    const returned = mailNavigation(state, { type: 'close-panel' })
+    expect(returned.folder).toBe('archive')
+    expect(returned.page).toBe(2)
+    expect(activeWorkspaceModule(returned.panel, false)).toBe('mail')
+  })
+
+  it('keeps the code module when changing accounts and resets account-scoped mail state', () => {
+    const state = mailNavigation(
+      { ...home, panel: 'code', selected: 'old', page: 2 },
+      { type: 'account', id: 'work', codeAvailable: true },
+    )
+    expect(state).toEqual({
+      accountId: 'work',
+      folder: '',
+      page: 0,
+      selected: '',
+      landing: 'mail',
+      panel: 'code',
+    })
+  })
+
+  it('returns to mail when changing from Code to an account without project support', () => {
+    const state = mailNavigation(
+      { ...home, panel: 'code' },
+      { type: 'account', id: 'jmap', codeAvailable: false },
+    )
+    expect(state.panel).toBeNull()
+    expect(activeWorkspaceModule(state.panel, false)).toBe('mail')
+  })
+
+  it('derives one module from the active content, including calendar overlay and mail panels', () => {
+    expect(activeWorkspaceModule('code', true)).toBe('calendar')
+    expect(activeWorkspaceModule('code-projects', false)).toBe('code')
+    expect(activeWorkspaceModule('contacts', false)).toBe('contacts')
+    for (const panel of ['projects', 'drafts', 'scheduled', 'follow-ups', null] as const)
+      expect(activeWorkspaceModule(panel, false)).toBe('mail')
+  })
+
   it('switches panels without stacking screens or losing the Home landing', () => {
     let state = mailNavigation(home, { type: 'message', value: 'first' })
     state = mailNavigation(state, { type: 'panel', panel: 'contacts' })
@@ -25,6 +78,14 @@ describe('native mail navigation', () => {
     state = mailNavigation(state, { type: 'close-panel' })
     expect(homeIsActive(state)).toBe(true)
     expect(state.folder).toBe('inbox')
+  })
+  it('keeps global Tasks available when changing accounts and preserves the mail location', () => {
+    const state = mailNavigation({ ...home, folder: 'archive' }, { type: 'panel', panel: 'tasks' })
+    expect(activeWorkspaceModule(state.panel, false)).toBe('tasks')
+    expect(state.folder).toBe('archive')
+    const switched = mailNavigation(state, { type: 'account', id: 'jmap', codeAvailable: false })
+    expect(switched.panel).toBe('tasks')
+    expect(activeWorkspaceModule(switched.panel, true)).toBe('calendar')
   })
 
   it('starts a new mailbox at its first page with no previous reader or panel', () => {

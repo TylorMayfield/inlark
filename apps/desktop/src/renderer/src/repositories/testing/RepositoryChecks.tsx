@@ -1,9 +1,10 @@
 import type { LocalRepositoryStatus, RepositoryTaskDraft } from '@inlark/core'
 import { Box, Check, Play, RefreshCw, Settings, Square, Terminal, X } from '@inlark/ui/icons'
 import { IconButton } from '@inlark/ui'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { checkActive, elapsed, runState, setupTestTask } from './model'
-import { useRepositoryChecks } from './useRepositoryChecks'
+import { exploratoryTestingTask } from './flow-tasks'
+import type { useRepositoryChecks } from './useRepositoryChecks'
 import { TestConfiguration } from './TestConfiguration'
 import { RunResults } from './RunResults'
 import { repositoryButton } from '../presentation'
@@ -14,12 +15,17 @@ export function RepositoryChecks({
   repositoryId,
   status,
   prepareTask,
+  controller,
+  request,
+  requestHandled,
 }: {
   repositoryId: string
   status: LocalRepositoryStatus
   prepareTask: (draft: RepositoryTaskDraft) => void
+  controller: ReturnType<typeof useRepositoryChecks>
+  request?: { profileId: string; runId?: string; sequence: number }
+  requestHandled?: () => void
 }) {
-  const controller = useRepositoryChecks(repositoryId)
   const { environment, runs, error, busy } = controller
   const [profileId, setProfileId] = useRepositoryPreference(
     repositoryId,
@@ -31,9 +37,20 @@ export function RepositoryChecks({
   const [settings, setSettings] = useState(false)
   const profile =
     environment?.configuration.profiles.find((p) => p.id === profileId) ??
-    environment?.configuration.profiles[0]
-  const selected = runs?.find((r) => r.id === runId) ?? runs?.[0]
+    (!profileId ? environment?.configuration.profiles[0] : undefined)
+  const requestedRun = runs?.find((r) => r.id === runId)
+  const selected =
+    requestedRun && (!profile || requestedRun.profile.id === profile.id)
+      ? requestedRun
+      : runs?.find((r) => r.profile.id === profile?.id && r.branch === status.branch)
   const running = runs?.find((r) => checkActive(r.state))
+  useEffect(() => {
+    if (request) {
+      setProfileId(request.profileId)
+      setRunId(request.runId ?? '')
+      requestHandled?.()
+    }
+  }, [request, requestHandled, setProfileId, setRunId])
   async function start() {
     if (profile) {
       const next = await controller.start(profile.id)
@@ -44,10 +61,17 @@ export function RepositoryChecks({
     <section className="checks-workspace" aria-label="Repository tests">
       <header className="checks-section-heading">
         <div>
-          <h2>Tests & diagnostics</h2>
+          <h2>Container checks</h2>
           <p>Run checks in Docker. Keep the results, coverage, and history together.</p>
         </div>
         <div className="checks-heading-actions">
+          <button
+            type="button"
+            className={repositoryButton}
+            onClick={() => prepareTask(exploratoryTestingTask())}
+          >
+            Explore with Codex
+          </button>
           <IconButton
             label="Refresh test results"
             onClick={() => void controller.refresh()}
@@ -86,7 +110,7 @@ export function RepositoryChecks({
               onClick={() => void start()}
             >
               <Play size={12} aria-hidden />
-              {busy ? 'Starting…' : 'Run check'}
+              {busy ? 'Starting…' : profile ? `Run ${profile.name}` : 'Choose a check'}
             </button>
           )}
         </div>
@@ -167,7 +191,14 @@ export function RepositoryChecks({
                       className="checks-profile"
                       key={item.id}
                       aria-pressed={profile?.id === item.id}
-                      onClick={() => setProfileId(item.id)}
+                      onClick={() => {
+                        setProfileId(item.id)
+                        setRunId(
+                          runs?.find(
+                            (run) => run.profile.id === item.id && run.branch === status.branch,
+                          )?.id ?? '',
+                        )
+                      }}
                     >
                       <Terminal size={14} aria-hidden />
                       <span>
@@ -206,7 +237,10 @@ export function RepositoryChecks({
                       className="checks-history-item"
                       key={run.id}
                       aria-pressed={selected?.id === run.id}
-                      onClick={() => setRunId(run.id)}
+                      onClick={() => {
+                        setProfileId(run.profile.id)
+                        setRunId(run.id)
+                      }}
                     >
                       <span className="checks-history-name">
                         {run.profile.name}

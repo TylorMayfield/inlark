@@ -3,7 +3,18 @@
 use super::*;
 use std::{collections::HashSet, time::Duration};
 
-const BACKOFF: [Duration; 2] = [Duration::from_millis(300), Duration::from_millis(900)];
+// Give Gmail time to recover or publish a completed move before surfacing a failure.
+// The caller runs on a blocking worker; the UI keeps its optimistic change pending.
+// Keep the prepared identities across every reconnect; never rediscover a thread.
+const BACKOFF: [Duration; 7] = [
+    Duration::from_millis(300),
+    Duration::from_millis(900),
+    Duration::from_secs(2),
+    Duration::from_secs(5),
+    Duration::from_secs(10),
+    Duration::from_secs(30),
+    Duration::from_secs(60),
+];
 const RECOVERY_READ: &str = "Gmail could not check the pending message change.";
 const RECOVERY_PENDING: &str = "Gmail is still processing the message change.";
 
@@ -78,6 +89,13 @@ pub(super) fn act(
         |imap, command| store_for_session(state, &credentials, imap, command),
         std::thread::sleep,
     )
+    .map_err(|error| {
+        if retryable(error) {
+            "Gmail couldn’t confirm this change after retrying in the background. Refresh mail to check its status."
+        } else {
+            error
+        }
+    })
 }
 
 struct Request {
@@ -316,7 +334,7 @@ mod tests {
             ),
             Err(RECOVERY_READ)
         );
-        assert_eq!(attempts, 3);
+        assert_eq!(attempts, BACKOFF.len() + 1);
         assert_eq!(pauses, BACKOFF);
     }
 
@@ -340,6 +358,10 @@ mod tests {
             "[NOPERM] Permission denied",
             "[OVERQUOTA] Storage full",
             "Policy rejected",
+            "[ALERT] Permission denied",
+            "[READ-ONLY] Folder is read-only",
+            "[TRYCREATE] Destination does not exist",
+            "[LIMIT] At most 32 flags in one mailbox supported",
         ] {
             let (mut imap, commands) = fixture(&format!("a2 NO {rejection}\r\n"));
             let mut attempts = 0;
@@ -370,6 +392,11 @@ mod tests {
             "a1 NO [UNAVAILABLE] Temporary backend failure\r\n",
             "a1 NO [INUSE] Temporarily locked\r\n",
             "a1 NO [serverbug] Temporary processing failure\r\n",
+            "a1 NO Temporary system problem. Please try again later.\r\n",
+            "a1 NO Temporary policy service unavailable. Please try again later.\r\n",
+            "a1 NO [ALERT] Too many simultaneous connections. (Failure)\r\n",
+            "a1 NO [THROTTLED] Try again later\r\n",
+            "* BYE Too many simultaneous connections\r\n",
         ] {
             let (first, first_commands) = client_fixture(first_response);
             let (second, second_commands) = client_fixture(
@@ -403,11 +430,23 @@ mod tests {
             assert_eq!(wire(&second_commands).matches("UID STORE").count(), 1);
         }
 
-        let (client, commands) =
-            client_fixture("a1 NO [AUTHENTICATIONFAILED] Rejected credentials\r\n");
-        let result = super::super::super::finish_imap_login(client, &credentials);
-        assert!(!retryable(result.err().unwrap()));
-        assert_eq!(wire(&commands).matches("LOGIN").count(), 1);
+        for rejection in [
+            "[AUTHENTICATIONFAILED] Rejected credentials",
+            "[AUTHORIZATIONFAILED] Access denied",
+            "[EXPIRED] Password expired",
+            "[CONTACTADMIN] Account suspended",
+            "[ALERT] Invalid credentials (Failure)",
+            "[ALERT] Application-specific password required",
+            "[ALERT] Please log in via your web browser: https://support.google.com/mail/accounts/answer/78754 (Failure)",
+            "[ALERT] Please log in using your web browser: https://support.google.com/mail/accounts/answer/78754 (Failure)",
+            "IMAP access is disabled",
+            "Account policy rejected sign-in",
+        ] {
+            let (client, commands) = client_fixture(&format!("a1 NO {rejection}\r\n"));
+            let result = super::super::super::finish_imap_login(client, &credentials);
+            assert!(!retryable(result.err().unwrap()), "{rejection}");
+            assert_eq!(wire(&commands).matches("LOGIN").count(), 1);
+        }
     }
 
     #[test]
@@ -449,7 +488,7 @@ mod tests {
     }
 
     #[test]
-    fn whole_operation_retries_a_move_that_did_not_reach_gmail() {
+    fn delayed_trash_confirmation_recovers_on_the_last_background_retry_without_replaying() {
         let (first, first_commands) = fixture(
             "* CAPABILITY IMAP4rev1 X-GM-EXT-1 MOVE\r\na2 OK CAPABILITY\r\n\
              * LIST (\\Trash) \"/\" \"[Gmail]/Trash\"\r\na3 OK LIST\r\n\
@@ -457,12 +496,29 @@ mod tests {
              * SEARCH 501\r\na5 OK SEARCH\r\n\
              * 1 FETCH (UID 501 FLAGS () X-GM-THRID 900 X-GM-MSGID 8001)\r\na6 OK FETCH\r\n",
         );
-        let (second, second_commands) = fixture(
+        // Source removal is visible before Trash's index catches up.
+        let delayed = "* OK [UIDVALIDITY 42]\r\na2 OK [READ-WRITE] SELECT\r\n\
+             * SEARCH\r\na3 OK SEARCH\r\n\
+             * OK [UIDVALIDITY 77]\r\na4 OK [READ-ONLY] EXAMINE\r\n\
+             * SEARCH\r\na5 OK SEARCH\r\n";
+        let mut sessions = vec![first];
+        let mut recovery_commands = Vec::new();
+        for _ in 0..BACKOFF.len() - 1 {
+            let (session, commands) = fixture(delayed);
+            sessions.push(session);
+            recovery_commands.push(commands);
+        }
+        let (last, last_commands) = fixture(
             "* OK [UIDVALIDITY 42]\r\na2 OK [READ-WRITE] SELECT\r\n\
-             * SEARCH 501\r\na3 OK SEARCH\r\na4 OK MOVE\r\n\
-             * SEARCH\r\na5 OK SEARCH\r\n",
+             * SEARCH\r\na3 OK SEARCH\r\n\
+             * OK [UIDVALIDITY 77]\r\na4 OK [READ-ONLY] EXAMINE\r\n\
+             * SEARCH 901\r\na5 OK SEARCH\r\n\
+             * 1 FETCH (UID 901 FLAGS () X-GM-THRID 900 X-GM-MSGID 8001)\r\na6 OK FETCH\r\n",
         );
-        let mut sessions = [first, second].into_iter();
+        sessions.push(last);
+        recovery_commands.push(last_commands);
+        let mut sessions = sessions.into_iter();
+        let mut pauses = Vec::new();
         assert_eq!(
             run(
                 Request {
@@ -470,19 +526,66 @@ mod tests {
                     validity: 42,
                     uid: 501,
                     action: Action::Trash,
-                    conversation: false
+                    conversation: false,
                 },
                 || Ok(sessions.next().expect("Unexpected extra connection")),
                 || Ok(()),
                 store,
-                |_| {},
+                |duration| pauses.push(duration),
             ),
             Ok(())
         );
         assert!(sessions.next().is_none());
+        assert_eq!(pauses, BACKOFF);
         assert_eq!(wire(&first_commands).matches("UID MOVE").count(), 1);
-        assert_eq!(wire(&second_commands).matches("UID MOVE").count(), 1);
-        assert!(wire(&second_commands).contains("UID MOVE 501 \"[Gmail]/Trash\""));
+        for commands in recovery_commands {
+            assert!(!wire(&commands).contains("UID MOVE"));
+            assert!(wire(&commands).contains("UID SEARCH X-GM-MSGID 8001"));
+        }
+    }
+
+    #[test]
+    fn whole_operation_retries_a_move_that_did_not_reach_gmail() {
+        for rejection in [
+            "",
+            "a7 NO Temporary system problem. Please try again later.\r\n",
+            "a7 NO [ALERT] Too many simultaneous connections. (Failure)\r\n",
+            "a7 NO [UNAVAILABLE] Backend temporarily unavailable\r\n",
+        ] {
+            let (first, first_commands) = fixture(&format!(
+            "* CAPABILITY IMAP4rev1 X-GM-EXT-1 MOVE\r\na2 OK CAPABILITY\r\n\
+             * LIST (\\Trash) \"/\" \"[Gmail]/Trash\"\r\na3 OK LIST\r\n\
+             * OK [UIDVALIDITY 42]\r\na4 OK [READ-WRITE] SELECT\r\n\
+             * SEARCH 501\r\na5 OK SEARCH\r\n\
+             * 1 FETCH (UID 501 FLAGS () X-GM-THRID 900 X-GM-MSGID 8001)\r\na6 OK FETCH\r\n{rejection}",
+        ));
+            let (second, second_commands) = fixture(
+                "* OK [UIDVALIDITY 42]\r\na2 OK [READ-WRITE] SELECT\r\n\
+             * SEARCH 501\r\na3 OK SEARCH\r\na4 OK MOVE\r\n\
+             * SEARCH\r\na5 OK SEARCH\r\n",
+            );
+            let mut sessions = [first, second].into_iter();
+            assert_eq!(
+                run(
+                    Request {
+                        name: "INBOX".into(),
+                        validity: 42,
+                        uid: 501,
+                        action: Action::Trash,
+                        conversation: false
+                    },
+                    || Ok(sessions.next().expect("Unexpected extra connection")),
+                    || Ok(()),
+                    store,
+                    |_| {},
+                ),
+                Ok(())
+            );
+            assert!(sessions.next().is_none());
+            assert_eq!(wire(&first_commands).matches("UID MOVE").count(), 1);
+            assert_eq!(wire(&second_commands).matches("UID MOVE").count(), 1);
+            assert!(wire(&second_commands).contains("UID MOVE 501 \"[Gmail]/Trash\""));
+        }
     }
 
     #[test]
@@ -618,7 +721,12 @@ mod tests {
                 google: None,
             });
             let state = GmailState::default();
-            state.0.lock().unwrap().credentials.insert(credentials.account_id.clone(), credentials.clone());
+            state
+                .0
+                .lock()
+                .unwrap()
+                .credentials
+                .insert(credentials.account_id.clone(), credentials.clone());
             let mut writes = 0;
             let result = quietly_retry(
                 || {
@@ -629,14 +737,19 @@ mod tests {
                 |_| {
                     state.0.lock().unwrap().credentials.remove("account");
                     if replacement {
-                      state.0.lock().unwrap().credentials.insert("account".into(), {
-                        Arc::new(CredentialsOnly {
-                            account_id: "account".into(),
-                            username: "fixture@example.test".into(),
-                            password: "replacement".into(),
-                            google: None,
-                        })
-                      });
+                        state
+                            .0
+                            .lock()
+                            .unwrap()
+                            .credentials
+                            .insert("account".into(), {
+                                Arc::new(CredentialsOnly {
+                                    account_id: "account".into(),
+                                    username: "fixture@example.test".into(),
+                                    password: "replacement".into(),
+                                    google: None,
+                                })
+                            });
                     }
                 },
             );

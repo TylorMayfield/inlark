@@ -1,0 +1,106 @@
+.docker-loading-tabs {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  height: 41px;
+  border-bottom: 1px solid var(--border);
+}
+.docker-loading-tabs .loading-line {
+  width: 76px;
+  height: 12px;
+}
+.docker-loading-summary {
+  display: flex;
+  align-items: center;
+  height: 16px;
+  margin-top: 20px;
+}
+.docker-loading-summary .loading-line {
+  width: 136px;
+  height: 8px;
+}
+.docker-loading-search {
+  display: flex;
+  align-items: center;
+  height: 36px;
+  margin: 20px 0;
+  padding: 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+}
+.docker-loading-search .loading-line {
+  width: 160px;
+}
+.docker-loading-list {
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.docker-loading-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  min-height: 76px;
+  border-top: 1px solid var(--border);
+}
+.docker-loading-row:first-child {
+  border-top: 0;
+}
+.docker-loading-container {
+  align-items: flex-start;
+  min-height: 138px;
+  padding: 16px;
+}
+.docker-loading-icon {
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+}
+.docker-loading-copy {
+  display: grid;
+  gap: 10px;
+  flex: 1;
+  min-width: 100px;
+  padding-top: 3px;
+}
+.docker-loading-copy .loading-line:first-child {
+  height: 11px;
+}
+.docker-loading-copy .loading-line:last-child {
+  height: 8px;
+}
+.docker-loading-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.docker-loading-actions .loading-line {
+  width: 58px;
+  height: 30px;
+  border-radius: 6px;
+}
+.docker-loading-container .docker-loading-actions {
+  flex-basis: 100%;
+  margin-top: 12px;
+}
+.docker-loading .loading-line {
+  animation: docker-loading-breathe 1800ms ease-in-out infinite alternate;
+}
+@keyframes docker-loading-breathe {
+  from {
+    opacity: 0.5;
+  }
+  to {
+    opacity: 0.85;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .docker-loading .loading-line,
+  .docker-loading .loading-state-shape {
+    animation: none;
+  }
+}

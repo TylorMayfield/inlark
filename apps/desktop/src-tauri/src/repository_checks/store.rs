@@ -21,6 +21,12 @@ pub struct Store {
     pub(crate) worker: Mutex<Option<(String, Arc<AtomicBool>)>>,
 }
 impl Store {
+    pub fn artifact_root(&self) -> PathBuf {
+        self.file
+            .parent()
+            .unwrap_or_else(|| std::path::Path::new("."))
+            .join("repository-artifacts")
+    }
     pub fn new(profile: PathBuf) -> Self {
         Self {
             file: profile.join("repository-checks-v1.json"),
@@ -128,7 +134,32 @@ impl Store {
             temp.persist(&self.file)
                 .map_err(|_| "Could not save test history. Previous results were kept.")?;
         }
+        let expired: Vec<_> = guard
+            .runs
+            .iter()
+            .filter(|run| run.maestro.is_some() && !next.runs.iter().any(|kept| kept.id == run.id))
+            .map(|run| run.id.clone())
+            .collect();
         *guard = next;
+        drop(guard);
+        let root = self.artifact_root();
+        let parent = root.join(".inlark/qa/media");
+        let ordinary = [
+            root.join(".inlark"),
+            root.join(".inlark/qa"),
+            parent.clone(),
+        ]
+        .iter()
+        .all(|path| {
+            fs::symlink_metadata(path).is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink())
+        });
+        if ordinary {
+            for id in expired {
+                if id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    let _ = fs::remove_dir_all(parent.join(id));
+                }
+            }
+        }
         Ok(result)
     }
     pub fn configuration(&self, repository: &str) -> Result<Option<Configuration>> {
@@ -160,7 +191,7 @@ impl Store {
             .lock()
             .map_err(|_| "A check is already starting.")?;
         if worker.is_some() {
-            return Err("A container check is already running. Stop it or wait for it to finish.");
+            return Err("A check is already running. Stop it or wait for it to finish.");
         }
         self.access(true, |r| {
             while r.runs.len() >= 40 {

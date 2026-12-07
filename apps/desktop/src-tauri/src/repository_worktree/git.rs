@@ -323,7 +323,7 @@ pub(super) fn status(repo: &Repository, path: &Path) -> Result<Status> {
     })
 }
 
-fn safe_path(root: &Path, path: &str) -> Result<()> {
+pub(super) fn safe_path(root: &Path, path: &str) -> Result<()> {
     let relative = Path::new(path);
     if path.is_empty() || path.len() > 4096 || path.contains('\0')
         || relative.components().any(|component| !matches!(component, Component::Normal(name) if !name.to_string_lossy().eq_ignore_ascii_case(".git"))) {
@@ -405,10 +405,11 @@ pub(super) fn diff(repo: &Repository, root: &Path, path: &str, staged: bool) -> 
         patch,
         binary,
         truncated,
+        images: super::images::preview(repo, root, &diff, staged),
     })
 }
 
-fn require_idle(repo: &Repository) -> Result<()> {
+pub(super) fn require_idle(repo: &Repository) -> Result<()> {
     if repo.state() != RepositoryState::Clean {
         return Err("Finish the current merge or rebase with your Git tools, then refresh.");
     }

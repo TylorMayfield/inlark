@@ -52,3 +52,18 @@ pub async fn codex_plan_mail(
     let state = state.inner().clone();
     alongside(move || state.plan_mail(prompt, provider, today)).await
 }
+
+#[tauri::command]
+pub async fn codex_task_run(
+    state: State<'_, Arc<CodexHook>>,
+    revenuecat: State<'_, Arc<inlark_tauri_preview::revenuecat::RevenueCat>>,
+    prompt: String,
+) -> Result<String> {
+    crate::codex_hook::validate_prompt(&prompt)?;
+    if !state.enabled()? {
+        return Err("Enable Codex in Settings first.");
+    }
+    let context = revenuecat.assistant_context().await;
+    let state = state.inner().clone();
+    alongside(move || state.run_task(prompt, context)).await
+}

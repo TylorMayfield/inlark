@@ -2,7 +2,7 @@
 use inlark_tauri_preview::{
     github::{GitHub, PullRequest, PullRequestDraft, PullRequestOutcome},
     repositories::{Repository, RepositoryReference},
-    repository_worktree::{CloneProgress, Commit, FileDiff, Result, Status, Worktrees},
+    repository_worktree::{CloneProgress, Commit, CommitSnapshot, FileDiff, Result, Status, Worktrees},
 };
 use std::{path::PathBuf, sync::Arc};
 use tauri::State;
@@ -144,6 +144,23 @@ pub async fn repository_commit(
 ) -> Result<Status> {
     let local = local.inner().clone();
     run(move || local.commit(&repository_id, commit)).await
+}
+
+#[tauri::command]
+pub async fn repository_generate_commit_message(
+    local: Local<'_>,
+    codex: State<'_, Arc<crate::codex_hook::CodexHook>>,
+    repository_id: String,
+    snapshot: CommitSnapshot,
+) -> Result<String> {
+    let local = local.inner().clone();
+    let codex = codex.inner().clone();
+    run(move || {
+        let context = local.commit_context(&repository_id, &snapshot)?;
+        let message = codex.generate_commit_message(context)?;
+        local.verify_commit_snapshot(&repository_id, &snapshot)?;
+        Ok(message)
+    }).await
 }
 
 #[tauri::command]

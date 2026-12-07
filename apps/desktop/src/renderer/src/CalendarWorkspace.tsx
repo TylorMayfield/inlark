@@ -1,12 +1,10 @@
 import { CalendarSubscriptions, type useCalendarSubscriptions } from './CalendarSubscriptions'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { Calendar, ChevronLeft, ChevronRight, X } from '@inlark/ui/icons'
+import { Calendar, Check, ChevronLeft, ChevronRight, Sparkles, X } from '@inlark/ui/icons'
 import { ContextMenuTarget } from '@inlark/ui'
 import { copyContextText } from './ContextMenus'
 import {
-  calendarKey,
   dateKey,
-  decodeCalendar,
   eventsOn,
   localDate,
   maxEvents,
@@ -17,6 +15,11 @@ import {
 } from './calendar'
 import './calendar.css'
 import { calendarConnectionStatus } from './calendar-connection'
+import { useLocalCalendar } from './use-local-calendar'
+import { useWorkspaceTasks } from './tasks/useWorkspaceTasks'
+import { tasksOn, type CalendarRequest } from './calendar-tasks'
+import { CalendarTasks } from './CalendarTasks'
+import { useWorkspacePlanner } from './planning/runtime'
 
 const month = new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' })
 const dayLabel = new Intl.DateTimeFormat(undefined, {
@@ -41,28 +44,22 @@ function eventTime(event: CalendarEvent) {
   return `${shortDay.format(localDate(event.date))}, ${formatTime(event.start)} – ${shortDay.format(localDate(event.endDate))}, ${formatTime(event.end)}`
 }
 
-type Store = { raw: string | null; events: CalendarEvent[]; blocked: boolean }
-function readStore(): Store {
-  try {
-    const raw = localStorage.getItem(calendarKey)
-    return { raw, events: decodeCalendar(raw), blocked: false }
-  } catch {
-    return { raw: null, events: [], blocked: true }
-  }
-}
-
 export function CalendarWorkspace({
   close,
   sync,
   googleAccount,
   embedded = false,
   active = true,
+  request,
+  openTask,
 }: {
   close: () => void
   sync: ReturnType<typeof useCalendarSubscriptions>
   googleAccount?: string
   embedded?: boolean
   active?: boolean
+  request?: CalendarRequest
+  openTask?: (id: string) => void
 }) {
   const [showSubscriptions, setShowSubscriptions] = useState(false)
   const [googleSetup, setGoogleSetup] = useState(false)
@@ -72,13 +69,17 @@ export function CalendarWorkspace({
   const [today, setToday] = useState(dateKey)
   const [selected, select] = useState(today)
   const [mode, setMode] = useState<'month' | 'week'>('month')
-  const [store, setStore] = useState(readStore)
+  const { calendar, ...store } = useLocalCalendar()
+  const workspaceTasks = useWorkspaceTasks()
+  const planner = useWorkspacePlanner()
   const [editor, setEditor] = useState<CalendarEvent>()
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [status, setStatus] = useState('')
   const [error, setError] = useState('')
   const [conflict, setConflict] = useState(false)
   const editingRef = useRef(false)
+  const editingRaw = useRef<string | null>(null)
+  const handledRequest = useRef<number | undefined>(undefined)
   const heading = useRef<HTMLHeadingElement>(null)
   const editTitle = useRef<HTMLInputElement>(null)
   const agenda = useRef<HTMLElement>(null)
@@ -86,25 +87,29 @@ export function CalendarWorkspace({
   useEffect(() => {
     const refreshDay = () => setToday(dateKey())
     const timer = window.setInterval(refreshDay, 60000)
-    function refreshStorage(event: StorageEvent) {
-      if (event.key !== null && event.key !== calendarKey) return
-      if (editingRef.current) {
-        setConflict(true)
-        setError('Another window changed Calendar. Close this editor to load the latest events.')
-        return
-      }
-      setStore(readStore())
-      setConflict(false)
-      setError('')
-      setStatus('Calendar changed in another window. Showing its latest saved events.')
-    }
-    window.addEventListener('storage', refreshStorage)
     return () => {
       window.clearInterval(timer)
-      window.removeEventListener('storage', refreshStorage)
     }
   }, [])
   const editing = !!editor
+  useEffect(() => {
+    if (editingRef.current && store.raw !== editingRaw.current) {
+      setConflict(true)
+      setError(
+        'Calendar changed while you were editing. Close this editor to load the latest events.',
+      )
+    }
+  }, [store.raw])
+  useEffect(() => {
+    if (!active || !request || handledRequest.current === request.sequence) return
+    if (editing) {
+      setError('Save or close the current event editor to continue to the requested task.')
+      return
+    }
+    handledRequest.current = request.sequence
+    chooseDay(request.date)
+    if (request.event) begin(request.event)
+  }, [active, request?.sequence, editing])
   useEffect(() => {
     if (active) heading.current?.focus()
   }, [active])
@@ -116,6 +121,8 @@ export function CalendarWorkspace({
   const events = [...store.events.map((event) => ({ ...event, source: '' })), ...sync.events]
   const eventLists = days.map((day) => eventsOn(events, day))
   const selectedEvents = eventsOn(events, selected)
+  const taskLists = days.map((day) => tasksOn(workspaceTasks.tasks ?? [], day))
+  const selectedTasks = tasksOn(workspaceTasks.tasks ?? [], selected)
   const external = selectedEvents.find((event) => event.id === externalId && event.source)
   function chooseDay(day: string) {
     setExternalId('')
@@ -132,6 +139,7 @@ export function CalendarWorkspace({
     setShowSubscriptions(false)
     setExternalId('')
     editingRef.current = true
+    editingRaw.current = store.raw
     opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
     setError('')
     setConfirmDelete(false)
@@ -153,7 +161,7 @@ export function CalendarWorkspace({
   function endEditing() {
     editingRef.current = false
     if (conflict) {
-      setStore(readStore())
+      calendar.refresh()
       setConflict(false)
       setStatus('Showing the latest saved events.')
     }
@@ -168,19 +176,16 @@ export function CalendarWorkspace({
   function save(next: CalendarEvent[], label: string) {
     if (store.blocked || conflict) return false
     try {
-      if (localStorage.getItem(calendarKey) !== store.raw) {
-        setConflict(true)
-        setError('Another window changed Calendar. Close this editor to load the latest events.')
-        return false
-      }
-      const raw = JSON.stringify(next)
-      localStorage.setItem(calendarKey, raw)
-      setStore({ raw, events: next, blocked: false })
+      calendar.save(next, editingRef.current ? editingRaw.current : store.raw)
       setStatus(label)
       endEditing()
       return true
-    } catch {
-      setError('Could not save to this device. Your saved events were not changed.')
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : 'Could not save to this device. Your saved events were not changed.',
+      )
       return false
     }
   }
@@ -222,24 +227,35 @@ export function CalendarWorkspace({
           disabled={editing}
           title={editing ? 'Save or close the event editor first' : undefined}
         >
-          <ChevronLeft size={16} aria-hidden /> Mail
+          <ChevronLeft size={16} aria-hidden /> Back
         </button>
         <h1 ref={heading} tabIndex={-1}>
           <Calendar size={18} aria-hidden /> Calendar
         </h1>
-        <button
-          type="button"
-          className="cal-button cal-local"
-          aria-expanded={showSubscriptions}
-          disabled={editing || sync.busy}
-          onClick={() => {
-            setExternalId('')
-            setGoogleSetup(false)
-            setShowSubscriptions(!showSubscriptions)
-          }}
-        >
-          Calendars{sync.feeds.length ? ' · ' + sync.feeds.length : ''}
-        </button>
+        <div className="cal-top-actions">
+          <button
+            type="button"
+            className="cal-button"
+            disabled={editing || !planner}
+            onClick={() => planner?.open({ date: selected, events })}
+          >
+            <Sparkles size={13} aria-hidden />
+            Create with Codex
+          </button>
+          <button
+            type="button"
+            className="cal-button cal-local"
+            aria-expanded={showSubscriptions}
+            disabled={editing || sync.busy}
+            onClick={() => {
+              setExternalId('')
+              setGoogleSetup(false)
+              setShowSubscriptions(!showSubscriptions)
+            }}
+          >
+            Calendars{sync.feeds.length ? ' · ' + sync.feeds.length : ''}
+          </button>
+        </div>
       </header>
       <div className={`cal-sync-bar cal-sync-${connection.tone}`}>
         <div className="cal-sync-copy" role="status">
@@ -321,6 +337,29 @@ export function CalendarWorkspace({
           <div className={`cal-grid cal-${mode}`}>
             {days.map((day, index) => {
               const list = eventLists[index]
+              const taskList = taskLists[index]
+              const chips = [
+                ...list.slice(0, 1).map((event) => ({ ...event, task: false })),
+                ...taskList.slice(0, 1).map((task) => ({
+                  id: task.id,
+                  title: task.title,
+                  allDay: true,
+                  source: '',
+                  start: '',
+                  date: task.due,
+                  task: true,
+                })),
+                ...list.slice(1).map((event) => ({ ...event, task: false })),
+                ...taskList.slice(1).map((task) => ({
+                  id: task.id,
+                  title: task.title,
+                  allDay: true,
+                  source: '',
+                  start: '',
+                  date: task.due,
+                  task: true,
+                })),
+              ]
               const visible = mode === 'week' ? 5 : 2
               return (
                 <ContextMenuTarget
@@ -356,26 +395,27 @@ export function CalendarWorkspace({
                     type="button"
                     key={day}
                     className={`cal-cell ${day.slice(0, 7) !== selected.slice(0, 7) && mode === 'month' ? 'cal-adjacent' : ''}`}
-                    aria-label={`${dayLabel.format(localDate(day))}, ${list.length} ${list.length === 1 ? 'event' : 'events'}`}
+                    aria-label={`${dayLabel.format(localDate(day))}, ${list.length} ${list.length === 1 ? 'event' : 'events'}, ${taskList.length} ${taskList.length === 1 ? 'task' : 'tasks'}`}
                     aria-pressed={day === selected}
                     aria-current={day === today ? 'date' : undefined}
                     onClick={() => chooseDay(day)}
                   >
                     <span className="cal-number">{localDate(day).getDate()}</span>
                     <span className="cal-events" aria-hidden>
-                      {list.slice(0, visible).map((item) => (
+                      {chips.slice(0, visible).map((item) => (
                         <span
-                          className={`cal-chip ${item.allDay ? 'cal-all-day' : ''} ${item.source ? 'cal-subscribed-chip' : ''}`}
-                          key={item.id}
+                          className={`cal-chip ${item.allDay ? 'cal-all-day' : ''} ${item.source ? 'cal-subscribed-chip' : ''} ${item.task ? 'cal-task-chip' : ''}`}
+                          key={`${item.task ? 'task' : 'event'}:${item.id}`}
                         >
+                          {item.task && <Check size={10} aria-hidden />}
                           {!item.allDay && item.date === day && mode === 'week' && (
                             <small>{formatTime(item.start)} </small>
                           )}
-                          {item.title}
+                          <span className="cal-chip-title">{item.title}</span>
                         </span>
                       ))}
-                      {list.length > visible && (
-                        <span className="cal-overflow">+{list.length - visible} more</span>
+                      {chips.length > visible && (
+                        <span className="cal-overflow">+{chips.length - visible} more</span>
                       )}
                     </span>
                   </button>
@@ -413,6 +453,14 @@ export function CalendarWorkspace({
             <p className="sr-only" role="status">
               {status}
             </p>
+            {!editing && (
+              <CalendarTasks
+                date={selected}
+                tasks={selectedTasks}
+                disabled={false}
+                openTask={openTask}
+              />
+            )}
             {store.blocked && (
               <p className="cal-error" role="alert">
                 Saved events could not be read. Nothing was overwritten.
@@ -619,6 +667,18 @@ export function CalendarWorkspace({
                           <span className="cal-source">{item.source} · Read-only</span>
                         )}
                       </button>
+                      {item.taskId &&
+                        openTask &&
+                        workspaceTasks.tasks?.some((task) => task.id === item.taskId) && (
+                          <button
+                            type="button"
+                            className="cal-linked-task"
+                            onClick={() => openTask(item.taskId!)}
+                          >
+                            <Check size={12} aria-hidden />
+                            Open linked task
+                          </button>
+                        )}
                       {external?.id === item.id && (
                         <div className="cal-feed-notes">{item.notes || 'No event notes.'}</div>
                       )}

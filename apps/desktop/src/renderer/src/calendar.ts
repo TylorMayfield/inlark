@@ -11,6 +11,7 @@ export type CalendarEvent = {
   end: string
   location: string
   notes: string
+  taskId?: string
 }
 
 export function dateKey(value = new Date()) {
@@ -90,6 +91,8 @@ export function decodeCalendar(raw: string | null): CalendarEvent[] {
       ) ||
       !event.id ||
       event.id.length > 64 ||
+      (event.taskId !== undefined &&
+        (typeof event.taskId !== 'string' || !event.taskId || event.taskId.length > 64)) ||
       ids.has(event.id) ||
       validateEvent(event)
     )

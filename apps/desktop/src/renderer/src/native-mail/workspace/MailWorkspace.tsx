@@ -25,12 +25,15 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from 'react'
+import { CodeLanding, codeHomeView, type CodeHomeView } from '../../CodeLanding'
 import { ContactsDirectory } from '../../ContactsDirectory'
 import { GmailDraftsPanel } from '../../GmailDraftsPanel'
 import { Home } from '../../Home'
 import { MailActivityStatus } from '../../MailActivityStatus'
 import { nativeMessageMenu, type MessageRowActions } from '../../NativeMessageRow'
-import { ProjectLinkDialog, ProjectsPanel } from '../../Projects'
+import { ProjectLinkDialog, ProjectsPanel, projectCommands } from '../../Projects'
+import { codeRepositories, isCodeLocation, type CodeLocation } from '../../CodeProjects'
+import { useRepositoryPreference } from '../../repositories/useRepositoryPreference'
 import { SenderCleanupDialog, SenderCleanupPanel, useSenderCleanup } from '../../SenderCleanup'
 import { CodexEmailBridge, makeCodexEmailContext } from '../../codex-email'
 import { useCodexControls } from '../../CodexControls'
@@ -62,6 +65,8 @@ import { useMessageFocus } from '../inbox/useMessageFocus'
 import { MailSidebar } from '../navigation/MailSidebar'
 import type { MailPanel } from '../navigation/navigation-state'
 import { useMailNavigation } from '../navigation/useMailNavigation'
+import { precacheNativeMessages, queryRecentNativeMessages } from '../precache'
+import { useMailPreloadCount } from '../preload-count'
 import { useMailShortcuts } from '../navigation/useMailShortcuts'
 import { NativeReader } from '../reader/NativeReader'
 import type { ReaderToolbarAction } from '../reader/ReaderToolbar'
@@ -99,6 +104,10 @@ import { ScheduledOutbox } from '../scheduled/ScheduledOutbox'
 import { SettingsScreen, type SettingsSection } from '../settings/SettingsScreen'
 import { useUnsubscribe } from '../use-unsubscribe'
 import { useCodexMailbox } from '../use-codex-mailbox'
+import { useWorkspaceTasks } from '../../tasks/useWorkspaceTasks'
+import { TasksWorkspace, type TaskCodeTarget } from '../../tasks/TasksWorkspace'
+import type { TaskFilter } from '../../tasks/model'
+import type { CalendarRequest } from '../../calendar-tasks'
 
 type Provider = NativeMailProvider
 const pageSize = 30
@@ -121,14 +130,14 @@ export function MailWorkspace({
   updateSession?: (session: NativeSession | null) => void
   clientForProvider?: (provider: Provider) => NativeJmap
   calendarOpen: boolean
-  openCalendar: () => void
-  calendarContent?: ReactNode
+  openCalendar: (request?: CalendarRequest) => void
+  calendarContent?: (navigation: { openTask: (id: string) => void }) => ReactNode
   onNavigateMail?: () => void
 }) {
   const mailCache = useNativeMailCache()
   const services = useNativeMailServices()
   const { gmail, drafts: gmailDrafts, followUp: gmailFollowUp } = services
-  const navigation = useMailNavigation(session)
+  const navigation = useMailNavigation(session, defaultProvider)
   const selectedAccount =
     session.accounts.find((item) => item.id === navigation.state.accountId) ??
     session.accounts.find((item) => item.id === session.primaryAccountId) ??
@@ -140,8 +149,28 @@ export function MailWorkspace({
   const { setPage, selectMessage: setSelected } = navigation
   const showOutbox = panel === 'scheduled'
   const showFollowUps = panel === 'follow-ups'
-  const showProjects = panel === 'projects'
+  const showRevenue = panel === 'revenue'
+  const showCode = panel === 'code' || panel === 'qa' || panel === 'revenue'
+  const showQa = panel === 'qa'
+  const showProjects = panel === 'projects' || panel === 'code-projects'
   const showContacts = panel === 'contacts'
+  const showTasks = panel === 'tasks'
+  const workspaceTasks = useWorkspaceTasks()
+  const [taskOpenRequest, setTaskOpenRequest] = useState<{ id: string; sequence: number }>()
+  function openTaskFromCalendar(id: string) {
+    setTaskOpenRequest({ id, sequence: Date.now() })
+    setTaskFilter(
+      workspaceTasks.tasks?.find((task) => task.id === id)?.completedAt ? 'completed' : 'all',
+    )
+    openPanel('tasks')
+  }
+  const [taskFilter, setTaskFilter] = useRepositoryPreference<TaskFilter>(
+    'workspace-tasks',
+    'filter',
+    'all',
+    (value): value is TaskFilter =>
+      ['all', 'codex', 'repeating', 'completed'].includes(value as string),
+  )
   const showDrafts = panel === 'drafts'
   const messageList = useRef<HTMLDivElement>(null)
   const [inboxMode, setInboxMode] = useState<SmartMode>('classic')
@@ -191,6 +220,91 @@ export function MailWorkspace({
   const settingsTrigger = useRef<HTMLButtonElement>(null)
   const [activeProject, setActiveProject] = useState('')
   const [projectRevision, setProjectRevision] = useState(0)
+  const directoryKey = ['project-directory', accountId, projectRevision] as const
+  const projectDirectory = useCachedRemote(
+    directoryKey,
+    () => projectCommands.list(accountId),
+    provider === 'gmail' && !disconnecting,
+  )
+  const [codeLocation, setCodeLocation] = useRepositoryPreference<CodeLocation | null>(
+    accountId,
+    'active-repository',
+    null,
+    isCodeLocation,
+  )
+  const [qaScopeRequest, setQaScopeRequest] = useState<{ repositoryId: string; sequence: number }>()
+  const [pendingTaskCode, setPendingTaskCode] = useState<TaskCodeTarget | null>(null)
+  const [codeView, setCodeView] = useRepositoryPreference<CodeHomeView>(
+    accountId,
+    'code-landing',
+    'overview',
+    codeHomeView,
+  )
+  const [sidebarCollapsed, setSidebarCollapsed] = useRepositoryPreference<boolean>(
+    'workspace',
+    'sidebar-collapsed',
+    false,
+    (value): value is boolean => typeof value === 'boolean',
+  )
+  function selectCode(location: CodeLocation | null) {
+    setCodeLocation(location)
+    setCodeView('overview')
+    openPanel('code')
+  }
+  function openTaskCode(target: TaskCodeTarget) {
+    if (target.accountId && target.accountId !== accountId) {
+      if (!session.accounts.some((account) => account.id === target.accountId))
+        return 'Reconnect the linked account in Settings to open this repository.'
+      setPendingTaskCode(target)
+      switchAccount(target.accountId)
+      return
+    }
+    if (target.section === 'qa') openQa(target.repositoryId)
+    else
+      selectCode({
+        projectId: target.projectId,
+        repositoryId: target.repositoryId,
+        section: target.section,
+        taskId: target.taskId,
+        sequence: Date.now(),
+      })
+  }
+  useEffect(() => {
+    if (pendingTaskCode && pendingTaskCode.accountId === accountId) {
+      openTaskCode(pendingTaskCode)
+      setPendingTaskCode(null)
+    }
+  }, [accountId, pendingTaskCode])
+  function openQa(repositoryId: string) {
+    setCodeLocation(null)
+    setCodeView('qa')
+    setQaScopeRequest({ repositoryId, sequence: Date.now() })
+    openPanel('code')
+  }
+  function returnToMail() {
+    onNavigateMail?.()
+    closeMessage()
+    navigation.closePanel()
+  }
+  const codeNavigation = {
+    landingView: codeView,
+    projects: projectDirectory.value?.projects ?? [],
+    active: codeRepositories(projectDirectory.value?.projects ?? []).some(
+      ({ project, repository }) =>
+        project.id === codeLocation?.projectId && repository.id === codeLocation.repositoryId,
+    )
+      ? codeLocation
+      : null,
+    select: selectCode,
+    openQa,
+    manage: () => openPanel('code-projects'),
+    managing: panel === 'code-projects',
+    loading: provider === 'gmail' && !projectDirectory.value && !projectDirectory.error,
+    error: projectDirectory.error,
+    retry: () => {
+      void mailCache.client.invalidateQueries({ queryKey: directoryKey })
+    },
+  }
   const [draftRevision, setDraftRevision] = useState(0)
   const [draftSupportRevision, setDraftSupportRevision] = useState(0)
   const [editingFollowUp, setEditingFollowUp] = useState('')
@@ -208,12 +322,37 @@ export function MailWorkspace({
   const folders = folderResult.value ?? []
   const inboxFolder = folders.find((item) => item.role === 'inbox')
   const homeActive = navigation.homeActive
+  const preloadCount = useMailPreloadCount()
+  const recentListLimit = Math.max(pageSize, preloadCount)
   const homeList = useCachedRemote<NativeList>(
-    nativeMailKeys.list(provider, accountId, inboxFolder?.id ?? '', 0, pageSize, ''),
-    () => client.query(accountId, inboxFolder!.id, 0, pageSize),
-    homeActive && !!inboxFolder && !disconnecting,
+    nativeMailKeys.list(provider, accountId, inboxFolder?.id ?? '', 0, recentListLimit, ''),
+    () => queryRecentNativeMessages(client, accountId, inboxFolder!.id, recentListLimit),
+    !!inboxFolder && !disconnecting,
     true,
   )
+  useEffect(() => {
+    if (disconnecting || !homeList.value || preloadCount === 0) return
+    const controller = new AbortController()
+    void precacheNativeMessages({
+      cache: mailCache,
+      client,
+      provider,
+      accountId,
+      messages: homeList.value.emails,
+      signal: controller.signal,
+      limit: preloadCount,
+    })
+    return () => controller.abort()
+  }, [
+    mailCache,
+    client,
+    provider,
+    accountId,
+    homeList.value,
+    homeList.updatedAt,
+    disconnecting,
+    preloadCount,
+  ])
   const folderId = chooseFolder(folders, folder)
   const gmailScope = gmailSearchFolder(folders, folderId)
   const gmailSearching = provider === 'gmail' && !!search
@@ -361,7 +500,12 @@ export function MailWorkspace({
     : gmailDraftFolder?.id === folderId
       ? 'Gmail drafts'
       : (activeFolder?.name ?? 'Mailbox')
-  const canArchive = !showProjects && queryFolder === folderId && activeFolder?.role === 'inbox'
+  const canArchive =
+    !showCode &&
+    !showQa &&
+    !showProjects &&
+    queryFolder === folderId &&
+    activeFolder?.role === 'inbox'
   const canUseSmart = provider === 'gmail' && activeFolder?.role === 'inbox' && !search
   const rowUnsubscribe = (item: NativeMessage) =>
     rowActions && item.unsubscribe?.host ? (
@@ -393,7 +537,11 @@ export function MailWorkspace({
     smartMode,
     homeActive,
     showProjects,
+    showCode,
+    showQa,
+    showRevenue,
     showContacts,
+    showTasks,
     showDrafts,
     showOutbox,
     showFollowUps,
@@ -405,7 +553,7 @@ export function MailWorkspace({
     scope: selectionScope,
     entries: selectableEntries,
     list: messageList,
-    pending: pendingChanges.length > 0,
+    isPending: (item) => mailCache.changes.isBusy(accountId, item),
     disconnecting,
     disconnectingNow,
     keyboardDisabled: compose || calendarOpen,
@@ -440,7 +588,7 @@ export function MailWorkspace({
   const rowActions: MessageRowActions | undefined =
     provider === 'gmail' && account?.isReadOnly === false
       ? {
-          busy: bulkBusy || disconnecting,
+          busy: disconnecting,
           isBusy: (item) => mailCache.changes.isBusy(accountId, item),
           canArchive,
           canTrash: activeFolder?.role !== 'trash',
@@ -465,8 +613,6 @@ export function MailWorkspace({
         {
           ...rowActions,
           busy:
-            bulkBusy ||
-            mailActionBusy ||
             disconnecting ||
             checkedEntries.some((entry) => mailCache.changes.isBusy(accountId, entry)),
           run: (action) =>
@@ -543,6 +689,16 @@ export function MailWorkspace({
       setSearchOpen(true)
     },
     compose: startCompose,
+    trash:
+      rowActions?.canTrash && !disconnecting
+        ? (focusedId) => {
+            if (checkedEntries.length) void changeSelection('trash')
+            else {
+              const item = entries.find((entry) => entry.id === (focusedId || selected))
+              void changeMessage('trash', item)
+            }
+          }
+        : undefined,
     codex: !compose && !disconnecting ? codexControls?.open : undefined,
   })
 
@@ -626,7 +782,13 @@ export function MailWorkspace({
     if (panel === 'scheduled' || panel === 'follow-ups') {
       switchFolder(inboxFolder?.id ?? '')
     }
-    if (panel === 'projects') {
+    if (
+      panel === 'projects' ||
+      panel === 'code' ||
+      panel === 'code-projects' ||
+      panel === 'qa' ||
+      panel === 'tasks'
+    ) {
       clearSearch()
       setSearchOpen(false)
     }
@@ -849,9 +1011,8 @@ export function MailWorkspace({
     : []
   const readerActionDisabled =
     disconnecting ||
-    bulkBusy ||
     account?.isReadOnly !== false ||
-    (!!message.value && mailCache.changes.isBusy(accountId, message.value))
+    (!!message.value && mailCache.changes.isBusy(accountId, selectedItem ?? message.value))
   const followUpEditorId = 'reader-follow-up-editor'
   const readerToolbarActions: ReaderToolbarAction[] =
     provider === 'gmail' && message.value
@@ -993,14 +1154,19 @@ export function MailWorkspace({
         hidden={settingsOpen}
         inert={settingsOpen}
         style={settingsOpen ? { display: 'none' } : undefined}
-        className="grid min-h-0 flex-1 grid-cols-[clamp(150px,15.3vw,218px)_minmax(0,1fr)] gap-1 pr-1.5 py-1.5"
+        className={`grid min-h-0 flex-1 ${sidebarCollapsed ? 'grid-cols-[48px_minmax(0,1fr)]' : 'grid-cols-[clamp(230px,19vw,270px)_minmax(0,1fr)]'} gap-1 pr-1.5 py-1.5`}
       >
         <MailSidebar
           session={session}
           provider={provider}
+          collapsed={sidebarCollapsed}
+          toggleCollapsed={() => setSidebarCollapsed((value) => !value)}
+          code={codeNavigation}
+          tasks={{ items: workspaceTasks.tasks ?? [], filter: taskFilter, select: setTaskFilter }}
           view={{ accountId, folderId, homeActive, panel, calendarOpen }}
           folderResult={folderResult}
           actions={{
+            mail: returnToMail,
             compose: startCompose,
             folder: switchFolder,
             panel: openPanel,
@@ -1033,7 +1199,7 @@ export function MailWorkspace({
             style={!calendarOpen ? { display: 'none' } : undefined}
             className="min-h-0 min-w-0"
           >
-            {calendarContent}
+            {calendarContent({ openTask: openTaskFromCalendar })}
           </div>
         )}
         <div
@@ -1050,7 +1216,7 @@ export function MailWorkspace({
                   item,
                   provider === 'gmail' && account?.isReadOnly === false
                     ? {
-                        busy: bulkBusy || disconnecting,
+                        busy: disconnecting,
                         isBusy: (message) => mailCache.changes.isBusy(accountId, message),
                         canArchive: !!inboxFolder,
                         canTrash: true,
@@ -1140,6 +1306,31 @@ export function MailWorkspace({
               }}
               close={() => navigation.closePanel()}
             />
+          ) : showTasks ? (
+            <TasksWorkspace
+              {...workspaceTasks}
+              accountId={accountId}
+              projects={projectDirectory.value?.projects ?? []}
+              filter={taskFilter}
+              setFilter={setTaskFilter}
+              openCode={openTaskCode}
+              openCalendar={openCalendar}
+              openRequest={taskOpenRequest}
+            />
+          ) : showCode ? (
+            <CodeLanding
+              {...codeNavigation}
+              accountId={accountId}
+              view={showRevenue ? 'revenue' : showQa ? 'qa' : codeView}
+              changeView={(view) => {
+                setCodeLocation(null)
+                setCodeView(view)
+                openPanel('code')
+              }}
+              settings={() => openSettings('integrations')}
+              scopeRequest={qaScopeRequest}
+              scopeHandled={() => setQaScopeRequest(undefined)}
+            />
           ) : showContacts ? (
             <ContactsDirectory
               gmailAccountId={provider === 'gmail' ? accountId : undefined}
@@ -1161,6 +1352,7 @@ export function MailWorkspace({
               {showProjects && (
                 <ProjectsPanel
                   key={accountId}
+                  scope={panel === 'code-projects' ? 'code' : 'mail'}
                   revision={projectRevision}
                   accountId={accountId}
                   activeId={activeProject}
@@ -1170,6 +1362,14 @@ export function MailWorkspace({
                   }}
                   onOpen={chooseMessage}
                   onWorkspaceOpen={closeMessage}
+                  onDirectoryChange={(directory) => {
+                    void mailCache.client
+                      .cancelQueries({ queryKey: directoryKey, exact: true })
+                      .then(() => mailCache.client.setQueryData(directoryKey, directory))
+                  }}
+                  onRepositoryOpen={(projectId, repositoryId) =>
+                    selectCode({ projectId, repositoryId })
+                  }
                   openIntegrations={() => openSettings('integrations')}
                 />
               )}
@@ -1442,6 +1642,9 @@ export function MailWorkspace({
           folderId &&
           (!homeActive || readerOpen) &&
           !showProjects &&
+          !showRevenue &&
+          !showCode &&
+          !showQa &&
           !showContacts &&
           !showDrafts &&
           !showOutbox &&

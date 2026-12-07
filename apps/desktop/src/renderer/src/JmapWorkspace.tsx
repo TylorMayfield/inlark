@@ -19,24 +19,43 @@ import { MailWorkspace } from './native-mail/workspace/MailWorkspace'
 import type { CloneProgress, RepositoryServices } from './repositories/contracts'
 import { RepositoryProvider } from './repositories/runtime'
 import { createRepositoryServices } from './repositories/services'
+import type { RevenueCatServices } from './revenuecat/contracts'
+import { createRevenueCatServices } from './revenuecat/services'
+import { RevenueCatProvider } from './revenuecat/runtime'
+import { WorkspaceTasksProvider } from './tasks/useWorkspaceTasks'
+import { WorkspacePlannerProvider } from './planning/runtime'
+import type { CalendarRequest } from './calendar-tasks'
+
+const revenueCatServices = createRevenueCatServices(invoke, isTauri())
 
 const nativeServices = createNativeMailServices(invoke)
-const repositoryServices = createRepositoryServices(invoke, isTauri(), (receive) => {
-  const channel = new Channel<CloneProgress>()
-  channel.onmessage = receive
-  return channel
-})
+const repositoryServices = createRepositoryServices(
+  invoke,
+  isTauri(),
+  (receive) => {
+    const channel = new Channel<CloneProgress>()
+    channel.onmessage = receive
+    return channel
+  },
+  (receive) => {
+    const channel = new Channel<string>()
+    channel.onmessage = receive
+    return channel
+  },
+)
 
 export function JmapWorkspace({
   back,
   client,
   services: suppliedServices = nativeServices,
   repositories = repositoryServices,
+  revenuecat = revenueCatServices,
 }: {
   back: () => void
   client?: NativeJmap
   services?: NativeMailServices
   repositories?: RepositoryServices
+  revenuecat?: RevenueCatServices
 }) {
   const services = useMemo(
     () => (client ? { ...suppliedServices, jmap: client } : suppliedServices),
@@ -81,6 +100,7 @@ export function JmapWorkspace({
   const [offlineContacts, setOfflineContacts] = useState(false)
   const [calendarOpen, setCalendarOpen] = useState(false)
   const [calendarVisited, setCalendarVisited] = useState(false)
+  const [calendarRequest, setCalendarRequest] = useState<CalendarRequest>()
   const calendarSync = useCalendarSubscriptions()
   const calendarOpener = useRef<HTMLElement | null>(null)
   const [provider, setProvider] = useState<MailProvider>(client ? 'jmap' : 'gmail')
@@ -117,7 +137,8 @@ export function JmapWorkspace({
     }
   }, [mailCache])
   const active = client ?? (provider === 'gmail' ? gmail : jmap)
-  const openCalendar = () => {
+  const openCalendar = (request?: CalendarRequest) => {
+    if (request) setCalendarRequest(request)
     if (calendarOpen) return
     calendarOpener.current =
       document.activeElement instanceof HTMLElement ? document.activeElement : null
@@ -129,66 +150,86 @@ export function JmapWorkspace({
     requestAnimationFrame(() => calendarOpener.current?.focus())
   }
   return (
-    <RepositoryProvider services={repositories}>
-      <NativeMailProvider services={services} cache={mailCache}>
-        <div className="h-full min-h-0 flex-1">
-          <div
-            className="h-full min-h-0"
-            hidden={calendarOpen && !session}
-            inert={calendarOpen && !session}
+    <RevenueCatProvider services={revenuecat}>
+      <RepositoryProvider services={repositories}>
+        <WorkspaceTasksProvider>
+          <WorkspacePlannerProvider
+            viewCalendar={(date) => openCalendar({ date, sequence: Date.now() })}
           >
-            {restoring || (session && !cacheReady) ? (
-              <WorkspaceLoading />
-            ) : session ? (
-              <MailWorkspace
-                client={active}
-                clientForProvider={(kind) => (kind === 'jmap' && client ? client : services[kind])}
-                session={session}
-                provider={provider}
-                updateSession={setSession}
-                leave={() => {
-                  setCacheReady(false)
-                  setSession(null)
-                }}
-                calendarOpen={calendarOpen}
-                openCalendar={openCalendar}
-                onNavigateMail={() => setCalendarOpen(false)}
-                calendarContent={
-                  calendarVisited ? (
-                    <CalendarWorkspace
-                      embedded
-                      active={calendarOpen}
-                      close={closeCalendar}
-                      sync={calendarSync}
-                      googleAccount={provider === 'gmail' ? session.accounts[0]?.name : undefined}
+            <NativeMailProvider services={services} cache={mailCache}>
+              <div className="h-full min-h-0 flex-1">
+                <div
+                  className="h-full min-h-0"
+                  hidden={calendarOpen && !session}
+                  inert={calendarOpen && !session}
+                >
+                  {restoring || (session && !cacheReady) ? (
+                    <WorkspaceLoading />
+                  ) : session ? (
+                    <MailWorkspace
+                      client={active}
+                      clientForProvider={(kind) =>
+                        kind === 'jmap' && client ? client : services[kind]
+                      }
+                      session={session}
+                      provider={provider}
+                      updateSession={setSession}
+                      leave={() => {
+                        setCacheReady(false)
+                        setSession(null)
+                      }}
+                      calendarOpen={calendarOpen}
+                      openCalendar={openCalendar}
+                      onNavigateMail={() => setCalendarOpen(false)}
+                      calendarContent={({ openTask }) =>
+                        calendarVisited ? (
+                          <CalendarWorkspace
+                            embedded
+                            active={calendarOpen}
+                            close={closeCalendar}
+                            sync={calendarSync}
+                            request={calendarRequest}
+                            openTask={openTask}
+                            googleAccount={
+                              provider === 'gmail' ? session.accounts[0]?.name : undefined
+                            }
+                          />
+                        ) : undefined
+                      }
                     />
-                  ) : undefined
-                }
-              />
-            ) : offlineContacts && !client ? (
-              <main className="grid h-full min-h-0 bg-background pt-[var(--titlebar-height)]">
-                <ContactsDirectory close={() => setOfflineContacts(false)} />
-              </main>
-            ) : (
-              <AccountOnboarding
-                canConnect={isTauri() || Boolean(client)}
-                client={active}
-                provider={provider}
-                setProvider={client ? undefined : setProvider}
-                complete={(connected) => setSession(mergeMailSession(null, connected, provider))}
-                back={back}
-                contacts={client ? undefined : () => setOfflineContacts(true)}
-                calendar={client ? undefined : openCalendar}
-                restoreError={restoreError}
-                retryRestore={() => setRestoreRevision((value) => value + 1)}
-              />
-            )}
-          </div>
-          {calendarOpen && !session && (
-            <CalendarWorkspace close={closeCalendar} sync={calendarSync} />
-          )}
-        </div>
-      </NativeMailProvider>
-    </RepositoryProvider>
+                  ) : offlineContacts && !client ? (
+                    <main className="grid h-full min-h-0 bg-background pt-[var(--titlebar-height)]">
+                      <ContactsDirectory close={() => setOfflineContacts(false)} />
+                    </main>
+                  ) : (
+                    <AccountOnboarding
+                      canConnect={isTauri() || Boolean(client)}
+                      client={active}
+                      provider={provider}
+                      setProvider={client ? undefined : setProvider}
+                      complete={(connected) =>
+                        setSession(mergeMailSession(null, connected, provider))
+                      }
+                      back={back}
+                      contacts={client ? undefined : () => setOfflineContacts(true)}
+                      calendar={client ? undefined : openCalendar}
+                      restoreError={restoreError}
+                      retryRestore={() => setRestoreRevision((value) => value + 1)}
+                    />
+                  )}
+                </div>
+                {calendarOpen && !session && (
+                  <CalendarWorkspace
+                    close={closeCalendar}
+                    sync={calendarSync}
+                    request={calendarRequest}
+                  />
+                )}
+              </div>
+            </NativeMailProvider>
+          </WorkspacePlannerProvider>
+        </WorkspaceTasksProvider>
+      </RepositoryProvider>
+    </RevenueCatProvider>
   )
 }

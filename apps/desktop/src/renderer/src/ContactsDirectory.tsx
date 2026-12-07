@@ -27,7 +27,7 @@ const button =
   'rounded-md border border-border-strong bg-surface px-3 py-1.5 text-xs font-medium hover:bg-hover focus-visible:outline-2 disabled:opacity-40'
 const primary = button + ' border-primary/45 text-primary'
 const input =
-  'min-w-0 w-full rounded-md border border-border-strong bg-surface px-2.5 py-1.5 text-sm text-foreground focus-visible:outline-2'
+  'min-w-0 w-full rounded-md border border-border-strong bg-field px-2.75 py-2 text-[13px] text-foreground'
 const subtle = 'text-xs text-muted'
 const control =
   'rounded-md p-1.5 text-muted hover:bg-hover focus-visible:outline-2 disabled:opacity-40'
@@ -705,15 +705,10 @@ function ContactsBook({
       ) : (
         <div className="grid min-h-0 flex-1 grid-rows-[minmax(100px,30%)_minmax(0,1fr)] md:grid-cols-[minmax(190px,0.54fr)_minmax(0,1fr)] md:grid-rows-1">
           <div className="flex min-h-0 min-w-0 flex-col border-b border-border-strong md:border-r md:border-b-0">
-            <label className="relative block p-3">
-              <Search
-                size={15}
-                className="pointer-events-none absolute top-5 left-5 text-muted"
-                aria-hidden
-              />
+            <label className="input-group m-3">
+              <Search size={15} aria-hidden />
               <span className="sr-only">Search contacts</span>
               <input
-                className={input + ' pl-8'}
                 type="search"
                 ref={searchRef}
                 placeholder="Find a contact"

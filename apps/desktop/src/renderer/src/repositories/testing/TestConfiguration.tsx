@@ -10,12 +10,14 @@ export function TestConfiguration({
   busy,
   save,
   close,
+  closeLabel = 'Back to tests',
 }: {
   repositoryId: string
   value: CheckConfiguration
   busy: boolean
   save: (value: CheckConfiguration) => Promise<unknown>
   close: () => void
+  closeLabel?: string
 }) {
   const [draft, setDraft] = useRepositoryPreference<CheckConfiguration>(
     repositoryId,
@@ -52,7 +54,7 @@ export function TestConfiguration({
           </p>
         </div>
         <button type="button" className={repositoryButton} onClick={close}>
-          Back to tests
+          {closeLabel}
         </button>
       </header>
       <div className="checks-setting-basics">

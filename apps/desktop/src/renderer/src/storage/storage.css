@@ -14,8 +14,7 @@
   cursor: default;
   opacity: 0.45;
 }
-.storage-settings button:focus-visible,
-.storage-settings input:focus-visible {
+.storage-settings button:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 3px;
 }
@@ -132,24 +131,7 @@
   margin-bottom: 8px;
 }
 .storage-path-form > div {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  border: 1px solid var(--border-strong);
-  border-radius: 7px;
   padding: 4px 4px 4px 12px;
-}
-.storage-path-form input {
-  min-width: 0;
-  flex: 1;
-  background: transparent;
-  border: 0;
-  color: var(--text-strong);
-  padding: 4px 0;
-  outline-offset: 0;
-}
-.storage-path-form input::placeholder {
-  color: var(--faint);
 }
 .storage-path-form .storage-button {
   background: var(--surface);

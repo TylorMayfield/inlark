@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
   bulkMailResult,
-  mailChangeCheckDetail,
+  mailChangeErrorDetail,
   runMailBatch,
   selectionActions,
 } from '../apps/desktop/src/renderer/src/native-mail-selection'
@@ -40,32 +40,41 @@ describe('native inbox bulk actions', () => {
     )
     expect(visited.sort()).toEqual(['a', 'b', 'c', 'd'])
     expect(result.failed).toEqual(new Set(['b']))
+    expect(result.errors.get('b')).toEqual(new Error('Not confirmed'))
     expect(result.succeeded).toEqual(new Set(['a', 'c', 'd']))
     expect(progress.mock.calls.map(([completed]) => completed)).toEqual([1, 2, 3, 4])
     expect(bulkMailResult('trash', result.succeeded.size, result.failed.size)).toBe(
-      '3 conversations moved to Trash. Move to Trash paused for 1 conversation.',
+      '3 conversations moved to Trash. Couldn’t move 1 conversation to Trash.',
     )
   })
 
-  it('explains a paused Trash result without claiming the remaining conversation stayed put', () => {
+  it('reports confirmed moves separately from changes Gmail could not confirm', () => {
     expect(bulkMailResult('trash', 8, 1)).toBe(
-      '8 conversations moved to Trash. Move to Trash paused for 1 conversation.',
+      '8 conversations moved to Trash. Couldn’t move 1 conversation to Trash.',
     )
-    expect(mailChangeCheckDetail('trash', 1)).toBe(
-      'This may already be in Trash. Refresh mail to check before trying again.',
-    )
-    expect(bulkMailResult('trash', 0, 2)).toBe('Move to Trash paused for 2 conversations.')
-    expect(mailChangeCheckDetail('trash', 2)).toContain('These may already be in Trash.')
+    expect(bulkMailResult('trash', 0, 2)).toBe('Couldn’t move 2 conversations to Trash.')
     expect(bulkMailResult('trash', 1, 0)).toBe('1 conversation moved to Trash.')
   })
 
   it('names the requested change for single messages and other bulk actions', () => {
-    expect(bulkMailResult('read', 0, 1, 'message')).toBe('Mark as read paused for 1 message.')
+    expect(bulkMailResult('read', 0, 1, 'message')).toBe('Couldn’t mark 1 message as read.')
     expect(bulkMailResult('archive', 1, 2)).toBe(
-      '1 conversation archived. Archive paused for 2 conversations.',
+      '1 conversation archived. Couldn’t archive 2 conversations.',
     )
-    expect(bulkMailResult('unstar', 0, 2)).toBe('Remove star paused for 2 conversations.')
-    expect(mailChangeCheckDetail('unread', 1)).toContain('already be marked as unread')
+    expect(bulkMailResult('unstar', 0, 2)).toBe('Couldn’t unstar 2 conversations.')
+  })
+
+  it('preserves real provider errors, including native IPC string rejections', () => {
+    expect(
+      mailChangeErrorDetail([
+        'This Gmail folder is read-only. No messages were changed.',
+        new Error('Connect your Gmail account first.'),
+        'Connect your Gmail account first.',
+      ]),
+    ).toBe(
+      'This Gmail folder is read-only. No messages were changed. Connect your Gmail account first.',
+    )
+    expect(mailChangeErrorDetail([undefined, {}, ' '])).toBe('Gmail couldn’t confirm this change.')
   })
 
   it('bounds concurrent work and serializes rows belonging to the same conversation', async () => {
@@ -91,7 +100,11 @@ describe('native inbox bulk actions', () => {
 
   it('handles an empty selection without invoking a mutation', async () => {
     const run = vi.fn()
-    expect(await runMailBatch([], run)).toEqual({ succeeded: new Set(), failed: new Set() })
+    expect(await runMailBatch([], run)).toEqual({
+      succeeded: new Set(),
+      failed: new Set(),
+      errors: new Map(),
+    })
     expect(run).not.toHaveBeenCalled()
   })
 })

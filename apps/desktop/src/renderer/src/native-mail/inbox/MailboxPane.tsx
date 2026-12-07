@@ -110,10 +110,6 @@ export function MailboxPane({
     row: rowSelection,
   } = selection
   const entries = list.value?.emails ?? []
-  const selectableEntries =
-    smartMode === 'classic'
-      ? inboxGroups.flatMap(([, entries]) => entries)
-      : smart.flatMap(([, entries]) => entries)
   const gmailSearching = provider === 'gmail' && !!search
   const auxiliary = inbox.auxiliary
   const tabs = [
@@ -236,7 +232,7 @@ export function MailboxPane({
         <>
           <NativeSelectionBar
             count={checkedEntries.length}
-            total={selectableEntries.length}
+            total={selection.total}
             busy={selection.disabled}
             writable={!!listRowActions}
             canArchive={canArchive}

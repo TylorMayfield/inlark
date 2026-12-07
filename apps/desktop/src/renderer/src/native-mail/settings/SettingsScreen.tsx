@@ -17,10 +17,11 @@ import {
   Plus,
   Terminal,
 } from '@inlark/ui/icons'
-import { useId, useLayoutEffect, useRef, type ReactNode } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { LocalToolsSettings } from '../../local-tools/LocalToolsSettings'
 import { DockerManager } from '../../docker/DockerManager'
 import { RepositorySettings } from '../../repositories/RepositorySettings'
+import { RevenueCatSettings } from '../../revenuecat/RevenueCatSettings'
 import { StorageSettings } from '../../storage/StorageSettings'
 import type { NativeMailProvider, NativeSession } from '../contracts'
 import './settings.css'
@@ -61,9 +62,9 @@ const sections = [
   {
     id: 'docker',
     group: 'Workspace',
-    label: 'Containers',
+    label: 'Docker',
     icon: Box,
-    description: 'Your Docker containers, with room to breathe.',
+    description: 'Manage containers, images, and the space they use.',
   },
   {
     id: 'shortcuts',
@@ -107,6 +108,7 @@ export function SettingsScreen({
   selectAccount?: (id: string) => void
   connectingAccount?: boolean
 }) {
+  const [dockerStatus, setDockerStatus] = useState<boolean | null>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   const content = useRef<HTMLDivElement>(null)
   const accountsHeading = useId()
@@ -153,7 +155,7 @@ export function SettingsScreen({
           <h1>Settings</h1>
           <SidebarItem type="button" onClick={close} disabled={connectingAccount}>
             <ArrowLeft size={14} strokeWidth={1.65} aria-hidden />
-            <span>Back to mail</span>
+            <span>Back to workspace</span>
             <kbd>Esc</kbd>
           </SidebarItem>
         </div>
@@ -202,6 +204,26 @@ export function SettingsScreen({
           <header className="native-settings-heading">
             <h2 ref={heading} tabIndex={-1}>
               {current?.label}
+              {section === 'docker' && (
+                <span
+                  role="img"
+                  aria-label={
+                    dockerStatus === null
+                      ? 'Checking Docker status'
+                      : dockerStatus
+                        ? 'Docker is running'
+                        : 'Docker is offline'
+                  }
+                  title={
+                    dockerStatus === null
+                      ? 'Checking Docker status'
+                      : dockerStatus
+                        ? 'Docker is running'
+                        : 'Docker is offline'
+                  }
+                  className={`ml-2.5 inline-block size-2 align-middle rounded-full ${dockerStatus === null ? 'bg-faint' : dockerStatus ? 'bg-success' : 'bg-danger'}`}
+                />
+              )}
             </h2>
             <p>{current?.description}</p>
           </header>
@@ -289,9 +311,16 @@ export function SettingsScreen({
             <ReadingSettings />
           </Tabs.Panel>
           {cleanup && <Tabs.Panel value="cleanup">{cleanup}</Tabs.Panel>}
-          {section === 'integrations' && <RepositorySettings />}
+          {section === 'integrations' && (
+            <div className="grid gap-5">
+              <RepositorySettings />
+              <RevenueCatSettings />
+            </div>
+          )}
           {section === 'tools' && <LocalToolsSettings manageDocker={() => navigate('docker')} />}
-          {section === 'docker' && <DockerManager tools={() => navigate('tools')} />}
+          {section === 'docker' && (
+            <DockerManager tools={() => navigate('tools')} onStatusChange={setDockerStatus} />
+          )}
           {section === 'shortcuts' && (
             <div className="native-settings-shortcuts">
               {shortcutGroups.map(({ label, items }) => (

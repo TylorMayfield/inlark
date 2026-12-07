@@ -12,9 +12,19 @@ pub struct Screen {
     pub width: u32,
     pub height: u32,
     pub theme: String,
+    #[serde(default)]
+    pub device_type: Option<DeviceType>,
     pub captured_at: String,
     #[serde(default)]
     pub features: Vec<String>,
+}
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum DeviceType {
+    Desktop,
+    Phone,
+    Ipad,
+    Tablet,
 }
 #[derive(Serialize)]
 pub struct Gallery {

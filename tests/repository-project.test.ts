@@ -59,10 +59,15 @@ describe('repository project transport', () => {
       ['repository_dependencies_saved', { repositoryId: '123' }],
       ['repository_tasks', { repositoryId: '123' }],
       ['repository_task_create', { repositoryId: '123', draft }],
-      ['repository_task_start', { repositoryId: '123', taskId: 'task-1' }],
+      ['repository_task_start', { repositoryId: '123', taskId: 'task-1', images: [] }],
       [
         'repository_task_reply',
-        { repositoryId: '123', taskId: 'task-1', message: 'Please also check keyboard focus' },
+        {
+          repositoryId: '123',
+          taskId: 'task-1',
+          message: 'Please also check keyboard focus',
+          images: [],
+        },
       ],
     ])
   })

@@ -11,6 +11,7 @@ export function useMailShortcuts(options: {
   closeSettings: () => void
   search: () => void
   compose: () => void
+  trash?: (focusedId?: string) => void
   codex?: () => void
 }) {
   const current = useRef(options)
@@ -20,7 +21,7 @@ export function useMailShortcuts(options: {
   useEffect(() => {
     function keydown(event: KeyboardEvent) {
       const state = current.current
-      if (state.calendarOpen || event.defaultPrevented) return
+      if (state.calendarOpen || event.defaultPrevented || event.isComposing) return
       if (
         event.target instanceof Element &&
         event.target.closest('dialog, [role="dialog"], [role="menu"]')
@@ -59,12 +60,23 @@ export function useMailShortcuts(options: {
       }
       if (!state.canNavigateList || modified || event.altKey || event.shiftKey) return
       const key = event.key.toLowerCase()
-      if (key !== 'j' && key !== 'k') return
       if (
         event.target instanceof Element &&
         event.target.closest('input, textarea, select, [contenteditable]')
       )
         return
+      if (key === 'delete' || key === 'backspace') {
+        if (event.repeat || !state.trash) return
+        const focusedRow = document.activeElement?.closest('.native-mail-row')
+        const focusedId =
+          focusedRow && state.list.current?.contains(focusedRow)
+            ? focusedRow.querySelector<HTMLElement>('[data-mail-row]')?.dataset.mailRow
+            : undefined
+        event.preventDefault()
+        state.trash(focusedId)
+        return
+      }
+      if (key !== 'j' && key !== 'k') return
       const rows = Array.from(
         state.list.current?.querySelectorAll<HTMLButtonElement>('[data-mail-row]') ?? [],
       )

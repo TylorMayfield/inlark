@@ -10,6 +10,7 @@ pub fn entry(role: &str, text: &str) -> Entry {
         detail: None,
         state: None,
         created_at: now(),
+        images: vec![],
     }
 }
 fn rand_id() -> String {
@@ -139,8 +140,23 @@ pub fn apply(task: &mut Task, line: &str) -> bool {
         });
     let mut next = entry(role, &text);
     next.id = id.clone();
-    next.detail = detail.map(|d| d.chars().take(6_000).collect());
-    next.state = Some(state.to_owned());
+    next.detail = detail.map(|d| {
+        let mut text: String = d.chars().take(6_000).collect();
+        if d.chars().count() > 6_000 {
+            text.push_str("\n… Output truncated.");
+        }
+        text
+    });
+    next.state = Some(
+        if item_type == "command_execution"
+            && item["exit_code"].as_i64().is_some_and(|code| code != 0)
+        {
+            "failed"
+        } else {
+            state
+        }
+        .to_owned(),
+    );
     if let Some(existing) = task.entries.iter_mut().find(|e| e.id == id) {
         next.created_at = existing.created_at;
         *existing = next;

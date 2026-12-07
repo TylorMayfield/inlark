@@ -71,6 +71,131 @@ fn snapshot_excludes_private_ignored_and_external_files() {
     }
 }
 #[test]
+fn snapshot_applies_docker_exclusions_before_size_limits() {
+    let root = tempfile::tempdir().unwrap();
+    let destination = tempfile::tempdir().unwrap();
+    git2::Repository::init(root.path()).unwrap();
+    fs::create_dir(root.path().join("deploy")).unwrap();
+    fs::File::create(root.path().join("deploy/android-prod.aab"))
+        .unwrap()
+        .set_len(80 * 1024 * 1024)
+        .unwrap();
+    fs::write(
+        root.path().join(".dockerignore"),
+        "deploy\n!deploy/notes.txt\n",
+    )
+    .unwrap();
+    fs::write(root.path().join("deploy/notes.txt"), "keep").unwrap();
+    fs::write(root.path().join("package.json"), "{}").unwrap();
+    snapshot::copy(root.path(), destination.path()).unwrap();
+    assert!(!destination.path().join("deploy/android-prod.aab").exists());
+    assert!(destination.path().join("deploy/notes.txt").exists());
+    assert!(destination.path().join("package.json").exists());
+    fs::write(root.path().join(".dockerignore"), "").unwrap();
+    let mut log = String::new();
+    assert!(
+        snapshot::copy_for_build(root.path(), destination.path(), "Dockerfile", |s| log
+            .push_str(s))
+        .is_err()
+    );
+    assert!(log.contains("deploy/android-prod.aab"));
+}
+
+#[test]
+fn docker_patterns_are_rooted_and_support_recursive_globs_and_exceptions() {
+    let root = tempfile::tempdir().unwrap();
+    fs::write(
+        root.path().join(".dockerignore"),
+        "# comment\n/deploy/\n**/*.aab\n!deploy/keep.aab\n./temp/../cache\n",
+    )
+    .unwrap();
+    let rules = dockerignore::Rules::load(root.path(), "Dockerfile").unwrap();
+    for path in [
+        "deploy/large.bin",
+        "one/two/app.aab",
+        "app.aab",
+        "cache/file",
+    ] {
+        assert!(rules.excludes(path), "{path}");
+    }
+    for path in ["src/deploy/file", "deploy/keep.aab", "src/app.ts"] {
+        assert!(!rules.excludes(path), "{path}");
+    }
+    fs::write(root.path().join("Dockerfile.dockerignore"), "other\n").unwrap();
+    let rules = dockerignore::Rules::load(root.path(), "Dockerfile").unwrap();
+    assert!(!rules.excludes("deploy/large.bin"));
+    assert!(rules.excludes("other/file"));
+}
+
+#[test]
+fn docker_patterns_use_go_classes_escapes_and_embedded_recursive_wildcards() {
+    let root = tempfile::tempdir().unwrap();
+    for (pattern, included, excluded) in [
+        ("**.aab", "app.ts", "nested/app.aab"),
+        ("foo**", "bar/file", "foobar/file"),
+        ("[^x].txt", "x.txt", "a.txt"),
+        #[cfg(not(windows))]
+        (r"\*.txt", "a.txt", "*.txt"),
+        ("[!x].txt", "a.txt", "!.txt"),
+        ("../file", "file", "../file"),
+        #[cfg(not(windows))]
+        (r"[a\-z].txt", "m.txt", "-.txt"),
+    ] {
+        fs::write(root.path().join(".dockerignore"), pattern).unwrap();
+        let rules = dockerignore::Rules::load(root.path(), "Dockerfile").unwrap();
+        assert!(!rules.excludes(included), "{pattern}: {included}");
+        assert!(rules.excludes(excluded), "{pattern}: {excluded}");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_docker_patterns_normalize_backslash_separators() {
+    let root = tempfile::tempdir().unwrap();
+    fs::write(
+        root.path().join(".dockerignore"),
+        "deploy\\\nrelease\\*.aab\n",
+    )
+    .unwrap();
+    let rules = dockerignore::Rules::load(root.path(), "Dockerfile").unwrap();
+    assert!(rules.excludes("deploy/app.aab"));
+    assert!(rules.excludes("release/app.aab"));
+    assert!(!rules.excludes("release/app.ts"));
+}
+
+#[test]
+fn dockerfile_specific_exclusions_keep_build_instructions_and_privacy_rules() {
+    let root = tempfile::tempdir().unwrap();
+    let destination = tempfile::tempdir().unwrap();
+    git2::Repository::init(root.path()).unwrap();
+    fs::create_dir(root.path().join(".inlark")).unwrap();
+    fs::write(root.path().join(".inlark/Dockerfile.tests"), "FROM node:24").unwrap();
+    fs::write(
+        root.path().join(".inlark/Dockerfile.tests.dockerignore"),
+        "**\n!package.json\n!.env\n",
+    )
+    .unwrap();
+    fs::write(root.path().join("package.json"), "{}").unwrap();
+    fs::write(root.path().join(".env"), "secret").unwrap();
+    snapshot::copy_for_build(
+        root.path(),
+        destination.path(),
+        ".inlark/Dockerfile.tests",
+        |_| {},
+    )
+    .unwrap();
+    assert!(destination.path().join(".inlark/Dockerfile.tests").exists());
+    assert!(destination.path().join("package.json").exists());
+    assert!(!destination.path().join(".env").exists());
+    let ignore = fs::read_to_string(
+        destination
+            .path()
+            .join(".inlark/Dockerfile.tests.dockerignore"),
+    )
+    .unwrap();
+    assert!(ignore.ends_with("**/.pypirc\n"));
+}
+#[test]
 fn docker_run_has_no_host_mounts_and_has_resource_boundaries() {
     let args = runner::container_args("inlark-check-abc", "inlark-check:abc", &profile(), false);
     for flag in [
@@ -99,6 +224,7 @@ fn history_survives_restart_and_marks_incomplete_runs_interrupted() {
     let root = tempfile::tempdir().unwrap();
     let store = Store::new(root.path().to_owned());
     let run = Run {
+        maestro: None,
         partial: false,
         id: "abc".into(),
         repository_id: "one".into(),
@@ -164,6 +290,38 @@ fn gallery_rejects_external_images_and_svg() {
 }
 
 #[test]
+fn gallery_preserves_devices_and_reads_legacy_manifests() {
+    let root = tempfile::tempdir().unwrap();
+    fs::create_dir_all(root.path().join(".inlark/screens")).unwrap();
+    let mut row = serde_json::json!({"id":"home","title":"Home","route":"/","file":".inlark/screens/home.png","width":2048,"height":2732,"theme":"dark","capturedAt":"2026-12-06","features":[]});
+    let path = root.path().join(".inlark/screens/manifest.json");
+    let write = |row: &serde_json::Value| {
+        fs::write(
+            &path,
+            serde_json::to_vec(&serde_json::json!({"version":1,"screens":[row]})).unwrap(),
+        )
+        .unwrap();
+    };
+    write(&row);
+    assert_eq!(
+        screens::list(root.path()).unwrap().screens[0].device_type,
+        None
+    );
+    for device in ["desktop", "phone", "ipad", "tablet"] {
+        row["deviceType"] = serde_json::json!(device);
+        write(&row);
+        let gallery = screens::list(root.path()).unwrap();
+        assert_eq!(
+            serde_json::to_value(&gallery.screens[0]).unwrap()["deviceType"],
+            device
+        );
+    }
+    row["deviceType"] = serde_json::json!("unknown");
+    write(&row);
+    assert!(screens::list(root.path()).is_err());
+}
+
+#[test]
 #[cfg(unix)]
 fn failed_checks_cannot_reuse_reports_from_the_host_or_image() {
     let root = tempfile::tempdir().unwrap();
@@ -195,6 +353,7 @@ fn verbose_history_prunes_by_bytes_and_preserves_the_new_run() {
     let store = Store::new(root.path().to_owned());
     for index in 0..12 {
         let run = Run {
+            maestro: None,
             partial: false,
             id: format!("run-{index}"),
             repository_id: "one".into(),
@@ -285,6 +444,7 @@ fn shortened_reports_preserve_an_incomplete_evidence_marker() {
         })
         .collect();
     let run = Run {
+        maestro: None,
         partial: false,
         id: "large".into(),
         repository_id: "one".into(),
@@ -315,6 +475,7 @@ fn cancellation_during_cleanup_cannot_overwrite_a_terminal_result() {
     let root = tempfile::tempdir().unwrap();
     let store = Store::new(root.path().to_owned());
     let run = Run {
+        maestro: None,
         partial: false,
         id: "finished".into(),
         repository_id: "one".into(),

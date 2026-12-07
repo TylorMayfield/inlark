@@ -1,0 +1,433 @@
+.repo-task-overview {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.repo-task-overview:focus-visible,
+.repo-codex-conversation-header h2:focus {
+  outline: none;
+}
+.repo-task-overview-heading {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 24px 28px 20px;
+}
+.repo-task-overview-heading h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+.repo-task-overview-heading h2 span {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.repo-task-overview-toolbar {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 0 28px 16px;
+}
+.repo-task-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px;
+  margin-right: auto;
+}
+.repo-task-filters button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  border-radius: 5px;
+  padding: 6px 9px;
+  font-size: 11px;
+  white-space: nowrap;
+  color: var(--secondary);
+}
+.repo-task-filters button:hover,
+.repo-task-activity-toggle:hover,
+.repo-task-back:hover {
+  background: var(--hover);
+  color: var(--text-strong);
+}
+.repo-task-filters button[aria-pressed='true'] {
+  background: var(--selected);
+  color: var(--text-strong);
+}
+.repo-task-filters button span {
+  font-size: 10px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.repo-task-search {
+  min-width: 140px;
+  width: 220px;
+}
+.repo-task-table-wrap {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+}
+.repo-task-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  text-align: left;
+}
+.repo-task-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 10px 12px;
+  background: var(--sidebar);
+  border-block: 1px solid var(--border);
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--secondary);
+}
+.repo-task-table th:first-child {
+  width: auto;
+  padding-left: 28px;
+}
+.repo-task-table th:nth-child(2) {
+  width: 17%;
+}
+.repo-task-table th:nth-child(3) {
+  width: 16%;
+}
+.repo-task-table th:nth-child(4) {
+  width: 16%;
+}
+.repo-task-table th:last-child {
+  width: 44px;
+}
+.repo-task-table td {
+  padding: 17px 12px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: middle;
+}
+.repo-task-table td:first-child {
+  padding-left: 28px;
+}
+.repo-task-table td:last-child {
+  padding-right: 16px;
+}
+.repo-task-table tbody tr {
+  cursor: pointer;
+  transition: background-color 150ms ease-out;
+}
+.repo-task-table tbody tr:hover,
+.repo-task-table tbody tr:focus-within {
+  background: var(--hover);
+}
+.repo-task-title-cell {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+}
+.repo-task-title-cell > div {
+  min-width: 0;
+  flex: 1;
+}
+.repo-task-status-icon {
+  color: var(--secondary);
+  flex: none;
+  padding-top: 2px;
+}
+.repo-task-status-icon[data-state='running'],
+.repo-task-status[data-state='running'] {
+  color: var(--accent);
+}
+.repo-task-status-icon[data-state='failed'],
+.repo-task-status-icon[data-state='interrupted'],
+.repo-task-status[data-state='failed'],
+.repo-task-status[data-state='interrupted'] {
+  color: var(--red);
+}
+.repo-task-status-icon[data-state='completed'] {
+  color: var(--green);
+}
+.repo-task-open {
+  display: block;
+  width: 100%;
+  padding: 0;
+  text-align: left;
+  font-size: 12px;
+  line-height: 1.6;
+  font-weight: 500;
+  color: var(--text-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.repo-task-title-cell p {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--secondary);
+  font-size: 11px;
+  margin-top: 4px;
+  line-height: 1.5;
+}
+.repo-task-status,
+.repo-task-branch,
+.repo-task-table time {
+  font-size: 11px;
+  color: var(--secondary);
+}
+.repo-task-status {
+  display: inline-flex;
+  line-height: 1.5;
+}
+.repo-task-follow-up,
+.repo-task-other-checkout {
+  display: block;
+  margin-top: 5px;
+  font-size: 10px;
+  color: var(--secondary);
+}
+.repo-task-follow-up {
+  color: var(--accent);
+}
+.repo-task-branch {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: center;
+  gap: 5px;
+}
+.repo-task-branch svg {
+  flex: none;
+}
+.repo-task-branch span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.repo-task-table time {
+  font-variant-numeric: tabular-nums;
+}
+.repo-task-row-arrow {
+  color: var(--muted);
+}
+.repo-task-overview-footer {
+  display: flex;
+  flex-wrap: wrap;
+  flex: none;
+  align-items: center;
+  gap: 16px;
+  padding: 12px 28px;
+  border-top: 1px solid var(--border);
+  color: var(--secondary);
+  font-size: 10px;
+}
+.repo-task-overview-footer > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.repo-task-running-note {
+  margin-left: auto;
+}
+.repo-task-overview-empty {
+  display: flex;
+  min-height: 240px;
+  height: 100%;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  padding: 32px;
+  text-align: center;
+}
+.repo-task-overview-empty > svg {
+  color: var(--secondary);
+  margin-bottom: 16px;
+}
+.repo-task-overview-empty h3 {
+  font-size: 14px;
+  font-weight: 600;
+}
+.repo-task-overview-empty p {
+  max-width: 300px;
+  margin: 8px 0 20px;
+  line-height: 1.7;
+  color: var(--secondary);
+}
+.repo-task-reset {
+  padding: 8px 12px;
+  color: var(--secondary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.repo-task-loading {
+  padding: 0 28px;
+}
+.repo-task-skeleton {
+  display: grid;
+  grid-template-columns: 3fr 1fr 1fr;
+  gap: 32px;
+  padding: 28px 0;
+  border-bottom: 1px solid var(--border);
+}
+.repo-task-skeleton i {
+  height: 12px;
+  border-radius: 3px;
+  background: var(--selected);
+  animation: repo-task-loading 1.5s ease-in-out infinite alternate;
+}
+.repo-task-skeleton i:first-child {
+  max-width: 280px;
+}
+@keyframes repo-task-loading {
+  to {
+    opacity: 0.4;
+  }
+}
+.repo-task-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 12px -6px;
+  padding: 4px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  color: var(--secondary);
+}
+.repo-task-conversation-actions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.repo-task-activity-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 9px;
+  border-radius: 5px;
+  font-size: 11px;
+  color: var(--secondary);
+}
+.repo-task-activity-toggle[aria-pressed='true'] {
+  background: var(--selected);
+  color: var(--text-strong);
+}
+.repo-task-new-branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 12px;
+  color: var(--secondary);
+  font-size: 11px;
+}
+.repo-codex-new > .repo-task-back {
+  margin-bottom: 24px;
+}
+.repo-task-overview :is(button, input) {
+  transition:
+    background-color 150ms ease-out,
+    color 150ms ease-out;
+}
+.repo-task-overview .repo-codex-primary {
+  white-space: nowrap;
+}
+@container (max-width: 720px) {
+  .repo-task-overview-heading {
+    padding: 20px 20px 16px;
+  }
+  .repo-task-overview-toolbar {
+    padding-inline: 20px;
+  }
+  .repo-task-search {
+    width: 100%;
+  }
+  .repo-task-table th:nth-child(3),
+  .repo-task-table td:nth-child(3) {
+    display: none;
+  }
+  .repo-task-table th:first-child {
+    width: auto;
+  }
+  .repo-task-table th:nth-child(2) {
+    width: 23%;
+  }
+  .repo-task-table th:nth-child(4) {
+    width: 22%;
+  }
+  .repo-task-table th:first-child,
+  .repo-task-table td:first-child {
+    padding-left: 20px;
+  }
+  .repo-task-table th,
+  .repo-task-table td {
+    padding-inline: 8px;
+  }
+  .repo-task-overview-footer {
+    padding-inline: 20px;
+  }
+  .repo-task-conversation-actions {
+    gap: 4px;
+  }
+}
+@container (max-width: 480px) {
+  .repo-task-table th:nth-child(4),
+  .repo-task-table td:nth-child(4) {
+    display: none;
+  }
+  .repo-task-table th:first-child {
+    width: auto;
+  }
+  .repo-task-table th:nth-child(2) {
+    width: 32%;
+  }
+  .repo-task-filters {
+    gap: 0;
+  }
+  .repo-task-filters button {
+    padding-inline: 7px;
+    font-size: 10px;
+  }
+  .repo-task-running-note {
+    display: none !important;
+  }
+  .repo-codex-conversation-header {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .repo-task-conversation-actions {
+    justify-content: flex-end;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .repo-task-skeleton i {
+    animation: none;
+  }
+  .repo-task-overview :is(button, input),
+  .repo-task-table tbody tr {
+    transition: none;
+  }
+}
+
+.repo-codex-conversation-header {
+  padding-block: 14px;
+}
+.repo-codex-conversation-header .repo-task-back {
+  margin-bottom: 6px;
+}

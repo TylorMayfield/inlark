@@ -64,6 +64,8 @@ pub struct Coverage {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Run {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub maestro: Option<super::maestro::RunDetails>,
     #[serde(default)]
     pub partial: bool,
     pub id: String,

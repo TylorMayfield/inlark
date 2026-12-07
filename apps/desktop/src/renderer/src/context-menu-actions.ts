@@ -1,4 +1,5 @@
 import type { Conversation, MutationTarget } from '@inlark/core'
+import { mailLink } from './mail-links'
 
 /** Never let a selection elsewhere redirect an action on the clicked conversation. */
 export function conversationContextTargets(
@@ -16,13 +17,5 @@ export function conversationContextTargets(
 }
 
 export function contextWebLink(value: string | null | undefined): string | null {
-  if (!value) return null
-  try {
-    const url = new URL(value)
-    return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password
-      ? url.href
-      : null
-  } catch {
-    return null
-  }
+  return value ? mailLink(value) : null
 }

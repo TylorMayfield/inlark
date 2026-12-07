@@ -1,6 +1,7 @@
 use crate::{
     codex_hook::CodexHook,
     repository_dependencies::{self, Report},
+    repository_task_images::{Image, Input},
     repository_tasks::{self, Draft, Store, Task},
 };
 use inlark_tauri_preview::repository_worktree::{Result, Worktrees};
@@ -65,6 +66,7 @@ pub async fn repository_task_start(
     codex: State<'_, Arc<CodexHook>>,
     repository_id: String,
     task_id: String,
+    images: Option<Vec<Image>>,
 ) -> Result<()> {
     if !codex.enabled()? {
         return Err("Enable Codex in Settings before running a task.");
@@ -73,7 +75,9 @@ pub async fn repository_task_start(
     let tasks = tasks.inner().clone();
     let worker = tasks.clone();
     let checkout = local.clone();
-    let (task, lease) = run(move || tasks.begin(&repository_id, &task_id, &local)).await?;
+    let (task, lease) =
+        run(move || tasks.begin(&repository_id, &task_id, images.unwrap_or_default(), &local))
+            .await?;
     launch(worker, checkout, task, lease);
     Ok(())
 }
@@ -95,6 +99,7 @@ pub async fn repository_task_reply(
     repository_id: String,
     task_id: String,
     message: String,
+    images: Option<Vec<Image>>,
 ) -> Result<()> {
     if !codex.enabled()? {
         return Err("Enable Codex in Settings before replying to a task.");
@@ -103,10 +108,38 @@ pub async fn repository_task_reply(
     let tasks = tasks.inner().clone();
     let worker = tasks.clone();
     let checkout = local.clone();
-    if let Some((task, lease)) =
-        run(move || tasks.reply(&repository_id, &task_id, &message, &local)).await?
+    if let Some((task, lease)) = run(move || {
+        tasks.reply(
+            &repository_id,
+            &task_id,
+            &message,
+            images.unwrap_or_default(),
+            &local,
+        )
+    })
+    .await?
     {
         launch(worker, checkout, task, lease);
     }
     Ok(())
+}
+#[tauri::command]
+pub async fn repository_task_attach_image(
+    tasks: Tasks<'_>,
+    repository_id: String,
+    task_id: String,
+    image: Input,
+) -> Result<Image> {
+    let tasks = tasks.inner().clone();
+    run(move || tasks.attach_image(&repository_id, &task_id, image)).await
+}
+#[tauri::command]
+pub async fn repository_task_image(
+    tasks: Tasks<'_>,
+    repository_id: String,
+    task_id: String,
+    image_id: String,
+) -> Result<String> {
+    let tasks = tasks.inner().clone();
+    run(move || tasks.image(&repository_id, &task_id, &image_id)).await
 }

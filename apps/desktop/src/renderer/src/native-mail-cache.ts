@@ -6,7 +6,8 @@ import {
   projectNativeChange,
   type NativeMessageChange,
 } from './native-mail-changes'
-import type { NativeBody, NativeConversation, NativeFolder } from './jmap-native'
+import type { NativeBody, NativeConversation, NativeFolder, NativeList } from './jmap-native'
+import { defaultMailPreloadCount, mailPreloadCount } from './native-mail/preload-count'
 
 type Provider = 'gmail' | 'jmap'
 export const nativeMailScope = (provider: Provider, accountId: string) =>
@@ -33,6 +34,7 @@ export const nativeMailKeys = {
 export const nativeMailRefreshInterval = 60_000
 const maxAge = 7 * 86400_000
 const maxQueries = 80
+const queryLimit = () => maxQueries + Math.max(0, mailPreloadCount() - defaultMailPreloadCount)
 const maxBytes = 25_000_000
 type Snapshot = { version: 1; state: DehydratedState }
 export interface NativeMailStorage {
@@ -135,7 +137,7 @@ export class NativeMailCache {
           // A restored mailbox is immediately readable, but always checked in the background.
           hydrate(this.client, {
             mutations: [],
-            queries: queries.slice(0, maxQueries).map((query) => ({
+            queries: queries.slice(0, queryLimit()).map((query) => ({
               ...query,
               state: { ...query.state, isInvalidated: true },
             })),
@@ -159,21 +161,37 @@ export class NativeMailCache {
       nativeMailKeys.folders('gmail', accountId),
     )
     const inboxId = folders?.find((folder) => folder.role === 'inbox')?.id
+    const preloadCount = mailPreloadCount()
+    const inboxPages = this.client.getQueryCache().findAll({
+      queryKey: nativeMailScope('gmail', accountId),
+      predicate: ({ queryKey: key, state }) =>
+        key[3] === 'list' && key[4] === inboxId && key[5] === 0 && key[7] === '' && !!state.data,
+    })
+    // Prefer the current preload window over the separate 30-message inbox view.
+    inboxPages.sort(
+      (a, b) =>
+        Number(b.queryKey[6] === Math.max(30, preloadCount)) -
+          Number(a.queryKey[6] === Math.max(30, preloadCount)) ||
+        b.state.dataUpdatedAt - a.state.dataUpdatedAt,
+    )
+    const recentInbox = inboxPages[0]?.state.data as NativeList | undefined
+    const recentIds = new Set(recentInbox?.emails.slice(0, preloadCount).map((mail) => mail.id))
     const priority = (key: readonly unknown[]) => {
       // Folder metadata unlocks every cached view; the first Inbox page unlocks startup.
       if (key[3] === 'folders') return 0
       if (key[3] === 'list') {
         if (key[4] === inboxId && key[5] === 0 && key[7] === '') return 1
-        return 2
+        return 3
       }
-      return 3
+      if (key[3] === 'message' && recentIds.has(String(key[4]))) return 2
+      return 4
     }
     state.queries.sort(
       (a, b) =>
         priority(a.queryKey) - priority(b.queryKey) ||
         b.state.dataUpdatedAt - a.state.dataUpdatedAt,
     )
-    state.queries = state.queries.slice(0, maxQueries).map((query) => ({
+    state.queries = state.queries.slice(0, queryLimit()).map((query) => ({
       ...query,
       // A failed refresh must not make the last good messages disappear after restart.
       state: { ...query.state, error: null, status: 'success', fetchStatus: 'idle' },

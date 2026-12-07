@@ -49,7 +49,17 @@ pub fn excluded(path: &str) -> bool {
     })
 }
 /// Only versioned and ordinary unignored files enter a build. No host folders are mounted.
+#[cfg(test)]
 pub fn copy(root: &Path, destination: &Path) -> Result<()> {
+    copy_for_build(root, destination, "Dockerfile", |_| {})
+}
+pub fn copy_for_build(
+    root: &Path,
+    destination: &Path,
+    dockerfile: &str,
+    mut log: impl FnMut(&str),
+) -> Result<()> {
+    let ignores = super::dockerignore::Rules::load(root, dockerfile)?;
     let repo =
         git2::Repository::open(root).map_err(|_| "Open a Git checkout before running checks.")?;
     let mut paths = BTreeSet::new();
@@ -81,6 +91,14 @@ pub fn copy(root: &Path, destination: &Path) -> Result<()> {
         if excluded(&path) {
             continue;
         }
+        // Build instructions and ignore rules must still reach Docker even if excluded.
+        if path != dockerfile
+            && path != ignores.file
+            && path != ".dockerignore"
+            && ignores.excludes(&path)
+        {
+            continue;
+        }
         if !relative(&path, false) {
             return Err("A repository file has an unsupported path.");
         }
@@ -96,6 +114,7 @@ pub fn copy(root: &Path, destination: &Path) -> Result<()> {
         }
         let original = inside(root, &path)?;
         if info.len() > 32 * 1024 * 1024 {
+            log(&format!("Cannot prepare snapshot: {path} is {:.1} MB (32 MB per-file limit). Exclude build artifacts in the Docker ignore file.\n", info.len() as f64 / (1024.0 * 1024.0)));
             return Err("A repository file is larger than the 32 MB test snapshot limit.");
         }
         total = total.saturating_add(info.len());
@@ -110,7 +129,7 @@ pub fn copy(root: &Path, destination: &Path) -> Result<()> {
             .map_err(|_| "Could not copy a repository file into the test snapshot.")?;
     }
     // Docker must apply the same exclusions even when a repository's ignore file is permissive.
-    let ignore = destination.join(".dockerignore");
+    let ignore = destination.join(&ignores.file);
     let existing = fs::read_to_string(&ignore).unwrap_or_default();
     fs::write(ignore, format!("{existing}\n.git\n**/node_modules\n**/.env\n**/.env.*\n!**/.env.example\n**/.npmrc\n**/.netrc\n**/.pypirc\n")).map_err(|_| "Could not prepare Docker exclusions.")?;
     Ok(())

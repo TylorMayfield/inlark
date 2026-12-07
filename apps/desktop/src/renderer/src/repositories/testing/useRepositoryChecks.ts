@@ -40,6 +40,7 @@ export function useRepositoryChecks(repositoryId: string) {
     const failed = [env, history].find((r) => r.status === 'rejected')
     if (failed?.status === 'rejected')
       setError(repositoryError(failed.reason, 'Could not load project checks. Try refreshing.'))
+    else setError('')
   }, [repositoryId, services])
   useEffect(() => {
     active.current = true

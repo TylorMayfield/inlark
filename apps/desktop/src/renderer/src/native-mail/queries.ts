@@ -10,6 +10,7 @@ export type CachedRemoteResult<T> = {
   error: boolean
   errorMessage?: string
   fetching: boolean
+  updatedAt: number
 }
 
 export function useCachedRemote<T>(
@@ -34,6 +35,7 @@ export function useCachedRemote<T>(
     errorMessage:
       typeof error === 'string' ? error : error instanceof Error ? error.message : undefined,
     fetching: query.isFetching,
+    updatedAt: query.dataUpdatedAt,
   }
 }
 

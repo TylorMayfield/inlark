@@ -20,6 +20,7 @@ mod subscription_commands;
 mod subscription_store;
 
 mod github_commands;
+mod revenuecat_commands;
 mod gmail_cleanup_commands;
 mod gmail_commands;
 mod gmail_drafts;
@@ -35,6 +36,7 @@ mod repository_commands;
 mod repository_dependencies;
 mod repository_tasks;
 mod repository_task_events;
+mod repository_task_images;
 mod repository_checks;
 mod repository_check_commands;
 mod repository_project_commands;
@@ -129,10 +131,13 @@ fn main() {
             codex_commands::codex_set_enabled,
             codex_commands::codex_status,
             codex_commands::codex_run,
+            codex_commands::codex_task_run,
             codex_commands::codex_plan_mail,
             local_tool_commands::local_tools_status,
             local_tool_commands::local_tool_manage,
             docker_commands::docker_overview,
+            docker_commands::docker_resources,
+            docker_commands::docker_remove,
             docker_commands::docker_container_action,
             docker_commands::docker_container_logs,
             docker_commands::docker_open_desktop,
@@ -155,6 +160,15 @@ fn main() {
             project_commands::projects_link,
             project_commands::projects_open,
             project_commands::projects_link_repository,
+            revenuecat_commands::revenuecat_connected,
+            revenuecat_commands::revenuecat_connect,
+            revenuecat_commands::revenuecat_disconnect,
+            revenuecat_commands::revenuecat_projects,
+            revenuecat_commands::revenuecat_overview,
+            revenuecat_commands::revenuecat_apps,
+            revenuecat_commands::revenuecat_products,
+            revenuecat_commands::revenuecat_customers,
+            revenuecat_commands::revenuecat_subscriptions,
             github_commands::github_connection,
             github_commands::github_connect,
             github_commands::github_disconnect,
@@ -167,6 +181,7 @@ fn main() {
             repository_commands::repository_diff,
             repository_commands::repository_stage,
             repository_commands::repository_commit,
+            repository_commands::repository_generate_commit_message,
             repository_commands::repository_create_branch,
             repository_commands::repository_switch_branch,
             repository_commands::repository_fetch,
@@ -184,11 +199,21 @@ fn main() {
             repository_check_commands::repository_check_cancel,
             repository_check_commands::repository_check_scaffold,
             repository_check_commands::repository_screens,
+            repository_check_commands::repository_flows,
+            repository_check_commands::repository_flow_video,
+            repository_check_commands::repository_qa_evidence,
+            repository_check_commands::repository_maestro_environment,
+            repository_check_commands::repository_maestro_apps,
+            repository_check_commands::repository_maestro_install_app,
+            repository_check_commands::repository_maestro_start,
+            repository_check_commands::repository_maestro_create_device,
             repository_check_commands::repository_screen_image,
             repository_project_commands::repository_tasks,
             repository_project_commands::repository_task_create,
             repository_project_commands::repository_task_start,
             repository_project_commands::repository_task_reply,
+            repository_project_commands::repository_task_attach_image,
+            repository_project_commands::repository_task_image,
             subscription_commands::gmail_subscriptions_list,
             subscription_commands::gmail_subscriptions_scan,
             subscription_commands::gmail_subscriptions_unsubscribe,
@@ -254,6 +279,7 @@ fn main() {
             app.manage(contacts::Store::new(profile.clone()));
             app.manage(projects::Store::new(profile.clone()));
             app.manage(std::sync::Arc::new(github::GitHub::new(&profile)?));
+            app.manage(std::sync::Arc::new(inlark_tauri_preview::revenuecat::RevenueCat::new(&profile)?));
             app.manage(std::sync::Arc::new(inlark_tauri_preview::repository_worktree::Worktrees::new(&profile)));
             app.manage(std::sync::Arc::new(repository_tasks::Store::new(profile.clone())));
             app.manage(std::sync::Arc::new(repository_dependencies::Cache::new(profile.clone())));

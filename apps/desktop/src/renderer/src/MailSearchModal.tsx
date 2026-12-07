@@ -56,7 +56,7 @@ export function MailSearchModal({
           onSubmit()
         }}
       >
-        <div className="flex items-center gap-3 rounded-lg border border-border-strong bg-background px-3.5 text-muted focus-within:border-primary-solid focus-within:shadow-[0_0_0_3px_var(--accent-tint)]">
+        <div className="input-group gap-3 rounded-lg px-3.5">
           <Search size={18} aria-hidden />
           <input
             ref={field}
@@ -68,7 +68,7 @@ export function MailSearchModal({
             value={value}
             maxLength={250}
             onChange={(event) => onChange(event.target.value)}
-            className="min-w-0 flex-1 border-0 bg-transparent py-3.5 px-0 text-[14px] text-foreground focus-visible:outline-none"
+            className="py-3.5 text-[14px]"
           />
         </div>
         {children}

@@ -1,0 +1,41 @@
+<!doctype html>
+<html>
+  <head>
+    <style>
+      html,
+      body {
+        width: 100% !important;
+        height: 100% !important;
+        margin: 0;
+        padding: 0;
+      }
+      .desktop {
+        height: 1915.666667px;
+        background: #eef1ff;
+      }
+      .mobile {
+        display: none;
+        height: 3088px;
+        background: #f1eeff;
+      }
+      @media (max-width: 599px) {
+        .desktop {
+          display: none;
+        }
+        .mobile {
+          display: block;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <table width="100%">
+      <tr>
+        <td>
+          <div class="desktop">Desktop newsletter at the 600px breakpoint</div>
+          <div class="mobile">Mobile newsletter below the 600px breakpoint</div>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>

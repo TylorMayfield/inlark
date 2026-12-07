@@ -1,0 +1,109 @@
+.workspace-planner-dialog {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.workspace-planner-dialog .modal-heading {
+  flex: none;
+}
+.workspace-planner-dialog .tasks-generator {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.workspace-planner-dialog .tasks-generator > form,
+.workspace-planner-dialog .tasks-generator-footer {
+  flex: none;
+}
+.workspace-planner-dialog .tasks-proposals {
+  min-height: 80px;
+  max-height: min(300px, 32vh);
+  flex: 1 1 auto;
+}
+.workspace-planner-dialog .tasks-error {
+  flex: none;
+  max-height: 80px;
+  overflow: auto;
+}
+.plan-item-kind {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 10px;
+  margin-bottom: 8px;
+}
+.plan-item-kind > span {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--green);
+}
+.plan-event-fields {
+  margin: 12px 0 0 23px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.plan-event-fields > div {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 10px;
+}
+.plan-event-fields label:not(.plan-all-day) {
+  display: grid;
+  gap: 5px;
+}
+.plan-event-fields input:not([type='checkbox']) {
+  width: 100%;
+  min-width: 0;
+  padding: 7px 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  background: var(--raised);
+  color: var(--text);
+}
+.plan-all-day {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.plan-all-day input {
+  accent-color: var(--accent);
+}
+.plan-event-fields p {
+  margin-top: 8px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.8;
+}
+.plan-event-fields .plan-conflict {
+  padding: 8px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  color: var(--red);
+}
+.plan-task-context {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 11px;
+  margin-top: 8px;
+}
+.plan-success {
+  display: grid;
+  gap: 20px;
+  padding-top: 5px;
+  color: var(--secondary);
+  font-size: 12px;
+}
+.plan-success > svg {
+  color: var(--green);
+}
+.plan-success > div {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}

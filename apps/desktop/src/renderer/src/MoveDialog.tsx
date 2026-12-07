@@ -83,15 +83,7 @@ export function MoveDialog({
       )}
       {choosable && (
         <>
-          <div
-            className={cn(
-              'folder-search flex items-center gap-2 h-9 mb-2 py-0 px-2.75 text-muted bg-field border border-solid',
-              'border-border-strong rounded-[7px] transition-[border-color,box-shadow] duration-120 ease-[ease]',
-              'focus-within:border-primary-solid focus-within:shadow-[0_0_0_3px_var(--accent-tint)] [&_input]:h-full',
-              '[&_input]:p-0 [&_input]:text-[12px] [&_input]:bg-none [&_input]:bg-transparent [&_input]:border-0',
-              '[&_input:focus-visible]:outline-none',
-            )}
-          >
+          <div className="input-group folder-search mb-2">
             <Search size={14} />
             <input
               autoFocus

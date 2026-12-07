@@ -45,6 +45,152 @@
   color: var(--muted);
   font-size: 11px;
 }
+.cal-top-actions {
+  display: flex;
+  align-items: center;
+  justify-self: end;
+  gap: 8px;
+}
+.cal-top-actions > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.cal-chip.cal-task-chip {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--accent);
+  border: 1px dashed color-mix(in srgb, var(--accent) 35%, transparent);
+  background: var(--accent-tint);
+}
+.cal-task-chip .cal-chip-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cal-task-chip svg {
+  flex: none;
+}
+.cal-tasks {
+  padding: 14px 14px 16px;
+  margin: 0 0 8px;
+  border-bottom: 1px solid var(--border);
+}
+.cal-tasks > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+.cal-tasks h3 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--secondary);
+}
+.cal-tasks h3 > span {
+  color: var(--muted);
+  font-size: 10px;
+}
+.cal-tasks > ul {
+  display: grid;
+  gap: 12px;
+  list-style: none;
+  padding: 0;
+}
+.cal-task > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.cal-task-title {
+  min-width: 0;
+  flex: 1;
+  text-align: left;
+  font-size: 11px;
+  font-weight: 450;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  color: var(--text);
+}
+button.cal-task-title:hover {
+  color: var(--accent);
+}
+.cal-task > label {
+  display: block;
+  margin: 5px 0 0 24px;
+}
+.cal-task > label > input {
+  width: 130px;
+  padding: 3px 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  color: var(--muted);
+  background: var(--raised);
+  font-size: 10px;
+}
+.cal-task .tasks-check {
+  width: 15px;
+  height: 15px;
+}
+.cal-task .tasks-check svg {
+  opacity: 0;
+}
+.cal-task .tasks-check:hover svg,
+.cal-task .tasks-check:focus-visible svg {
+  opacity: 1;
+}
+.cal-task-empty {
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.7;
+  padding: 5px 0;
+}
+.cal-task-notice {
+  margin-top: 10px;
+  color: var(--green);
+  font-size: 10px;
+  line-height: 1.8;
+}
+.cal-task-create > input {
+  width: 100%;
+  padding: 8px;
+  color: var(--text);
+  background: var(--raised);
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  font-size: 11px;
+}
+.cal-task-create > div {
+  display: flex;
+  justify-content: flex-end;
+  gap: 5px;
+  margin: 8px 0 14px;
+}
+.cal-linked-task {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: 4px 12px 10px;
+  color: var(--accent);
+  font-size: 10px;
+}
+@container (max-width: 740px) {
+  .cal-top {
+    grid-template-columns: auto 1fr;
+  }
+  .cal-top h1 {
+    justify-self: end;
+  }
+  .cal-top-actions {
+    grid-column: 1 / -1;
+    justify-self: stretch;
+    justify-content: flex-end;
+  }
+}
 .cal-sync-bar {
   display: flex;
   align-items: center;
@@ -147,8 +293,7 @@
 .cal-button:focus-visible,
 .cal-settings-link:focus-visible,
 .cal-cell:focus-visible,
-.cal-event:focus-visible,
-.cal-form :is(input, textarea):focus-visible {
+.cal-event:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
@@ -321,12 +466,12 @@
 .cal-form :is(input:not([type='checkbox']), textarea) {
   width: 100%;
   min-width: 0;
-  min-height: 29px;
+  min-height: 36px;
   resize: vertical;
   border: 1px solid var(--border-strong);
   border-radius: 6px;
-  background: var(--surface);
-  padding: 4px 6px;
+  background: var(--field);
+  padding: 8px 11px;
   color: var(--text);
 }
 .cal-fields {

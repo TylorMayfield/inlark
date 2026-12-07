@@ -278,63 +278,69 @@
 }
 
 .reply-assist-panel {
-  padding: 12px 14px;
-  border: 1px solid var(--border-strong);
-  border-radius: 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
   background: var(--surface);
+  overflow: hidden;
+  animation: reply-assist-enter 160ms ease-out both;
 }
 
-.reply-assist-panel header,
-.reply-assist-panel header > span,
-.reply-assist-actions {
+.reply-assist-prompt {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
+  min-height: 42px;
+  padding: 6px 8px 6px 12px;
 }
 
-.reply-assist-panel header {
-  justify-content: space-between;
-  margin: -4px -4px 8px 0;
-  font-weight: 500;
-  color: var(--text);
+.reply-assist-panel:focus-within {
+  border-color: var(--border-strong);
 }
 
-.reply-assist-panel header svg {
-  color: var(--muted);
-}
-
-.reply-assist-panel label {
-  display: block;
-  margin-bottom: 8px;
-  font-size: 11px;
+.reply-assist-mark {
+  flex-shrink: 0;
   color: var(--muted);
 }
 
 .native-compose-writing .reply-assist textarea {
   display: block;
-  min-height: 68px;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
+  flex: 1;
+  width: 0;
+  min-height: 24px;
+  max-height: 104px;
+  padding: 2px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   font-size: 12px;
-  line-height: 1.6;
-  resize: vertical;
+  line-height: 20px;
+  resize: none;
 }
 
-.native-compose-writing .reply-assist textarea:focus {
-  border-color: var(--accent-solid);
-  outline: 2px solid var(--accent-solid);
-  outline-offset: 2px;
+.reply-assist .reply-assist-generate {
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  background: var(--text);
+  color: var(--surface);
+}
+
+.reply-assist .reply-assist-generate:disabled {
+  background: var(--hover);
+  color: var(--muted);
 }
 
 .reply-assist-actions {
-  justify-content: space-between;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
   flex-wrap: wrap;
+  gap: 6px;
   margin-top: 10px;
 }
 
-.reply-assist-actions > .button:last-child {
-  margin-left: auto;
+.reply-assist-actions > :first-child {
+  margin-right: auto;
 }
 
 .reply-assist-note {
@@ -344,25 +350,144 @@
 }
 
 .reply-assist [role='alert'] {
-  margin-top: 10px;
+  margin: 0;
+  padding: 8px 12px;
+  border-top: 1px solid var(--border);
   color: var(--red);
 }
 
-.reply-assist-result {
-  margin-top: 12px;
-  padding-top: 12px;
+.reply-assist-progress {
+  padding: 10px 12px 12px;
   border-top: 1px solid var(--border);
+  animation: reply-assist-enter 160ms ease-out both;
+}
+
+.reply-assist-thinking {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.reply-assist-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 12px;
+}
+
+.reply-assist-dots i {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: reply-assist-think 1200ms ease-in-out infinite;
+}
+
+.reply-assist-dots i:nth-child(2) {
+  animation-delay: 140ms;
+}
+.reply-assist-dots i:nth-child(3) {
+  animation-delay: 280ms;
+}
+
+.reply-assist-panel[data-working] .reply-assist-mark {
+  animation: reply-assist-breathe 1800ms ease-in-out infinite;
+}
+
+.reply-assist-strokes {
+  display: grid;
+  gap: 8px;
+  margin-top: 13px;
+}
+
+.reply-assist-strokes i {
+  display: block;
+  width: 92%;
+  height: 5px;
+  border-radius: 3px;
+  background: linear-gradient(100deg, var(--hover) 20%, var(--border-strong) 45%, var(--hover) 70%);
+  background-size: 240% 100%;
+  animation: reply-assist-write 1800ms ease-in-out infinite;
+}
+
+.reply-assist-strokes i:nth-child(2) {
+  width: 80%;
+  animation-delay: 120ms;
+}
+.reply-assist-strokes i:nth-child(3) {
+  width: 56%;
+  animation-delay: 240ms;
+}
+
+.reply-assist-result {
+  padding: 12px;
+  border-top: 1px solid var(--border);
+  animation: reply-assist-enter 220ms ease-out both;
 }
 
 .reply-assist-preview {
-  max-height: 240px;
+  max-height: 220px;
   margin: 0;
   overflow: auto;
   color: var(--text);
   font-size: 13px;
-  line-height: 1.75;
+  line-height: 1.7;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+@keyframes reply-assist-enter {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes reply-assist-think {
+  0%,
+  65%,
+  100% {
+    opacity: 0.3;
+    transform: translateY(0);
+  }
+  30% {
+    opacity: 0.9;
+    transform: translateY(-2px);
+  }
+}
+
+@keyframes reply-assist-breathe {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes reply-assist-write {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reply-assist *,
+  .reply-assist *::before,
+  .reply-assist *::after {
+    animation: none !important;
+    transition: none !important;
+  }
 }
 
 .reply-conversation > section:first-of-type {

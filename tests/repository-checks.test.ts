@@ -92,6 +92,16 @@ describe('repository checks', () => {
     expect(captureScreensTask().prompt).toContain('do not generate or fabricate screenshots')
     expect(captureScreensTask().prompt).toContain('.inlark/screens/manifest.json')
     expect(captureScreensTask().prompt).toContain('actually captured')
+    expect(captureScreensTask().prompt).toContain('"deviceType":"desktop"')
+    expect(captureScreensTask().prompt).toContain('device-specific orientation support')
+    expect(captureScreensTask().prompt).toContain(
+      'do not present a browser rendering as a native capture',
+    )
+    for (const task of [setupTestTask(), captureScreensTask()]) {
+      expect(task.prompt).toContain('Prefer Maestro for iOS, Android, React Native, and Expo')
+      expect(task.prompt).toContain('Its container scan action remains Docker-only')
+      expect(task.prompt).toContain('Do not bypass the task sandbox to access a device')
+    }
   })
   it('validates restored settings instead of trusting arbitrary browser data', () => {
     expect(configurationPreference({ profiles: ['invalid'] })).toBe(false)

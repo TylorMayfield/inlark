@@ -16,7 +16,7 @@ export type Project = {
   items: ProjectItem[]
   repositories?: Repository[]
 }
-type Directory = { projects: Project[] }
+export type Directory = { projects: Project[] }
 type Edit =
   | { kind: 'create'; id: string; name: string }
   | { kind: 'rename'; projectId: string; name: string }
@@ -55,15 +55,21 @@ export function ProjectsPanel({
   onOpen,
   openIntegrations,
   onWorkspaceOpen,
+  onRepositoryOpen,
+  onDirectoryChange,
   commands = projectCommands,
+  scope = 'mail',
 }: {
   accountId: string
+  scope?: 'mail' | 'code'
   revision?: number
   activeId: string
   onSelect: (id: string) => void
   onOpen: (emailId: string) => void
   openIntegrations?: () => void
   onWorkspaceOpen?: () => void
+  onRepositoryOpen?: (projectId: string, repositoryId: string) => void
+  onDirectoryChange?: (directory: Directory) => void
   commands?: typeof projectCommands
 }) {
   const [workspace, setWorkspace] = useRepositoryPreference<{
@@ -105,7 +111,9 @@ export function ProjectsPanel({
     }
   }, [])
   const projects = directory?.projects ?? []
-  const project = projects.find((p) => p.id === (workspace?.projectId ?? activeId)) ?? projects[0]
+  const project =
+    projects.find((p) => p.id === ((!onRepositoryOpen && workspace?.projectId) || activeId)) ??
+    projects[0]
 
   useEffect(() => {
     let alive = true
@@ -129,6 +137,7 @@ export function ProjectsPanel({
     try {
       const next = await commands.edit(accountId, edit)
       setDirectory(next)
+      onDirectoryChange?.(next)
       if (edit.kind === 'create') onSelect(edit.id)
       if (edit.kind === 'delete') onSelect('')
       setMode(undefined)
@@ -159,7 +168,10 @@ export function ProjectsPanel({
     setBusy(true)
     try {
       const next = await commands.linkRepository(accountId, project.id, reference)
-      if (mounted.current) setDirectory(next)
+      if (mounted.current) {
+        setDirectory(next)
+        onDirectoryChange?.(next)
+      }
     } finally {
       if (mounted.current) setBusy(false)
     }
@@ -169,7 +181,7 @@ export function ProjectsPanel({
     workspace?.projectId === project?.id
       ? project?.repositories?.find((repository) => repository.id === workspace.repositoryId)
       : undefined
-  if (activeRepository)
+  if (activeRepository && !onRepositoryOpen)
     return (
       <RepositoryWorkspace
         key={activeRepository.id}
@@ -190,14 +202,18 @@ export function ProjectsPanel({
     <section
       ref={panelRoot}
       tabIndex={-1}
-      aria-label="Projects"
+      aria-label={scope === 'code' ? 'Manage code projects' : 'Projects'}
       className="flex min-h-0 min-w-0 flex-col overflow-auto"
     >
       <header className="flex items-start justify-between gap-4 border-b border-border-strong px-5 py-4">
         <div>
-          <h2 className="text-lg font-semibold">Projects</h2>
+          <h2 className="text-lg font-semibold">
+            {scope === 'code' ? 'Manage code projects' : 'Projects'}
+          </h2>
           <p className="mt-1 text-xs text-muted">
-            Keep conversations about the same work together.
+            {scope === 'code'
+              ? 'Organize your repositories into projects.'
+              : 'Keep conversations about the same work together.'}
           </p>
         </div>
         <button
@@ -274,7 +290,9 @@ export function ProjectsPanel({
           <Folder size={22} className="text-muted" aria-hidden />
           <p className="text-sm font-medium">No projects yet</p>
           <p className="text-xs text-muted">
-            Create a project, then use Link to project in a conversation.
+            {scope === 'code'
+              ? 'Create a project, then link a repository.'
+              : 'Create a project, then use Link to project in a conversation.'}
           </p>
         </div>
       ) : project ? (
@@ -335,7 +353,9 @@ export function ProjectsPanel({
                 >
                   <Folder size={14} className="shrink-0" aria-hidden />
                   <span className="min-w-0 flex-1 truncate">{item.name}</span>
-                  <span className="tabular-nums">{item.items.length}</span>
+                  <span className="tabular-nums">
+                    {scope === 'code' ? (item.repositories?.length ?? 0) : item.items.length}
+                  </span>
                 </button>
               </ContextMenuTarget>
             ))}
@@ -345,8 +365,9 @@ export function ProjectsPanel({
               <div className="min-w-0">
                 <h3 className="truncate text-base font-semibold">{project.name}</h3>
                 <p className="text-xs text-muted">
-                  {project.items.length} linked{' '}
-                  {project.items.length === 1 ? 'conversation' : 'conversations'}
+                  {scope === 'code'
+                    ? `${project.repositories?.length ?? 0} linked repositories`
+                    : `${project.items.length} linked ${project.items.length === 1 ? 'conversation' : 'conversations'}`}
                 </p>
               </div>
               <div className="flex gap-1.5">
@@ -379,7 +400,7 @@ export function ProjectsPanel({
                 className="mb-3 grid gap-2 rounded-md border border-border-strong px-3 py-2"
               >
                 <p className="text-xs text-muted">
-                  Delete this project and its links? Your emails stay in Gmail.
+                  Delete this project and its links? Emails and local repository files are kept.
                 </p>
                 <div className="flex gap-2">
                   <button
@@ -406,6 +427,10 @@ export function ProjectsPanel({
               repositories={project.repositories ?? []}
               disabled={busy}
               openWorkspace={(repository) => {
+                if (onRepositoryOpen) {
+                  onRepositoryOpen(project.id, repository.id)
+                  return
+                }
                 onWorkspaceOpen?.()
                 setWorkspace({ projectId: project.id, repositoryId: repository.id })
               }}
@@ -422,68 +447,72 @@ export function ProjectsPanel({
                 })
               }
             />
-            <h4 className="mb-3 text-[12px] font-medium text-secondary">Conversations</h4>
-            {!project.items.length ? (
-              <p className="text-xs text-muted">No conversations linked yet.</p>
-            ) : (
-              <ul className="divide-y divide-border-strong rounded-md border border-border-strong">
-                {project.items.map((item) => (
-                  <ContextMenuTarget
-                    key={item.threadKey}
-                    label="Linked conversation actions"
-                    items={[
-                      {
-                        label: 'Open conversation',
-                        icon: <Mail size={14} />,
-                        disabled: busy,
-                        onSelect: () => open(item),
-                      },
-                      {
-                        label: 'Copy subject',
-                        onSelect: () => copyContextText(item.subject || '(No subject)'),
-                      },
-                      {
-                        label: 'Unlink from project',
-                        icon: <Link2 size={14} />,
-                        disabled: busy,
-                        onSelect: () =>
-                          change({
-                            kind: 'unlink',
-                            projectId: project.id,
-                            threadKey: item.threadKey,
-                          }),
-                      },
-                    ]}
-                  >
-                    <li className="flex min-w-0 items-center gap-1 px-2">
-                      <button
-                        type="button"
-                        className="flex min-w-0 flex-1 items-center gap-2 rounded px-2 py-2.5 text-left text-sm hover:bg-hover focus-visible:outline-2"
-                        disabled={busy}
-                        onClick={() => void open(item)}
+            {scope === 'mail' && (
+              <>
+                <h4 className="mb-3 text-[12px] font-medium text-secondary">Conversations</h4>
+                {!project.items.length ? (
+                  <p className="text-xs text-muted">No conversations linked yet.</p>
+                ) : (
+                  <ul className="divide-y divide-border-strong rounded-md border border-border-strong">
+                    {project.items.map((item) => (
+                      <ContextMenuTarget
+                        key={item.threadKey}
+                        label="Linked conversation actions"
+                        items={[
+                          {
+                            label: 'Open conversation',
+                            icon: <Mail size={14} />,
+                            disabled: busy,
+                            onSelect: () => open(item),
+                          },
+                          {
+                            label: 'Copy subject',
+                            onSelect: () => copyContextText(item.subject || '(No subject)'),
+                          },
+                          {
+                            label: 'Unlink from project',
+                            icon: <Link2 size={14} />,
+                            disabled: busy,
+                            onSelect: () =>
+                              change({
+                                kind: 'unlink',
+                                projectId: project.id,
+                                threadKey: item.threadKey,
+                              }),
+                          },
+                        ]}
                       >
-                        <Mail size={14} className="shrink-0 text-muted" aria-hidden />
-                        <span className="truncate">{item.subject || '(No subject)'}</span>
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={'Unlink ' + (item.subject || 'conversation')}
-                        disabled={busy}
-                        className="shrink-0 rounded-md px-2 py-1.5 text-xs text-muted hover:bg-hover focus-visible:outline-2"
-                        onClick={() =>
-                          void change({
-                            kind: 'unlink',
-                            projectId: project.id,
-                            threadKey: item.threadKey,
-                          })
-                        }
-                      >
-                        Unlink
-                      </button>
-                    </li>
-                  </ContextMenuTarget>
-                ))}
-              </ul>
+                        <li className="flex min-w-0 items-center gap-1 px-2">
+                          <button
+                            type="button"
+                            className="flex min-w-0 flex-1 items-center gap-2 rounded px-2 py-2.5 text-left text-sm hover:bg-hover focus-visible:outline-2"
+                            disabled={busy}
+                            onClick={() => void open(item)}
+                          >
+                            <Mail size={14} className="shrink-0 text-muted" aria-hidden />
+                            <span className="truncate">{item.subject || '(No subject)'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={'Unlink ' + (item.subject || 'conversation')}
+                            disabled={busy}
+                            className="shrink-0 rounded-md px-2 py-1.5 text-xs text-muted hover:bg-hover focus-visible:outline-2"
+                            onClick={() =>
+                              void change({
+                                kind: 'unlink',
+                                projectId: project.id,
+                                threadKey: item.threadKey,
+                              })
+                            }
+                          >
+                            Unlink
+                          </button>
+                        </li>
+                      </ContextMenuTarget>
+                    ))}
+                  </ul>
+                )}
+              </>
             )}
           </div>
         </div>

@@ -4,7 +4,7 @@ import { nativeMailScope } from '../../native-mail-cache'
 import type { NativeMessageChange } from '../../native-mail-changes'
 import {
   bulkMailResult,
-  mailChangeCheckDetail,
+  mailChangeErrorDetail,
   runMailBatch,
   type BulkMailAction,
 } from '../../native-mail-selection'
@@ -61,8 +61,6 @@ export function useMailActions({
       provider !== 'gmail' ||
       !writable ||
       disconnectingNow.current ||
-      selection.isBusy() ||
-      mailCache.changes.getSnapshot().length > 0 ||
       (action === 'archive' && !canArchive) ||
       (action === 'trash' && activeFolder?.role === 'trash')
     )
@@ -137,17 +135,17 @@ export function useMailActions({
         state: result.failed.size ? 'error' : 'success',
         text: bulkMailResult(action, result.succeeded.size, result.failed.size),
         detail: result.failed.size
-          ? mailChangeCheckDetail(action, result.failed.size)
+          ? mailChangeErrorDetail(result.errors.values())
           : 'Confirmed by Gmail.',
         affectedSubjects: targets
           .filter((item) => result.failed.has(item.id))
           .map((item) => item.subject || '(No subject)'),
       })
-    } catch {
+    } catch (error) {
       mailCache.activity.finish(activityId, {
         state: 'error',
-        text: 'Mail updates paused.',
-        detail: mailChangeCheckDetail(action, targets.length),
+        text: bulkMailResult(action, 0, targets.length),
+        detail: mailChangeErrorDetail([error]),
         affectedSubjects: targets.map((item) => item.subject || '(No subject)'),
       })
     } finally {
@@ -164,8 +162,7 @@ export function useMailActions({
       (!row && !selected) ||
       provider !== 'gmail' ||
       !writable ||
-      disconnectingNow.current ||
-      selection.isBusy()
+      disconnectingNow.current
     )
       return
     const mutationFolder = originFolder ?? queryFolder
@@ -258,11 +255,11 @@ export function useMailActions({
                   ? 'Marked as read.'
                   : 'Marked as unread.',
       })
-    } catch {
+    } catch (error) {
       mailCache.activity.finish(activityId, {
         state: 'error',
         text: bulkMailResult(resultAction, 0, 1, grouped ? 'conversation' : 'message'),
-        detail: mailChangeCheckDetail(resultAction, 1),
+        detail: mailChangeErrorDetail([error]),
       })
     } finally {
       mailCache.changes.end(pendingId)

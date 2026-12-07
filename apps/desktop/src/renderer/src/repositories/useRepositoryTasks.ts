@@ -1,4 +1,4 @@
-import type { RepositoryTask, RepositoryTaskDraft } from '@inlark/core'
+import type { RepositoryTask, RepositoryTaskDraft, RepositoryTaskImage } from '@inlark/core'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useRepositoryServices } from './runtime'
 import { repositoryError } from './presentation'
@@ -68,8 +68,9 @@ export function useRepositoryTasks(repositoryId: string) {
       })
       return ok ? created : undefined
     },
-    reply: (id: string, message: string) =>
-      perform(() => services.reply(repositoryId, id, message)),
-    start: (id: string) => perform(() => services.start(repositoryId, id)),
+    reply: (id: string, message: string, images: RepositoryTaskImage[] = []) =>
+      perform(() => services.reply(repositoryId, id, message, images)),
+    start: (id: string, images: RepositoryTaskImage[] = []) =>
+      perform(() => services.start(repositoryId, id, images)),
   }
 }

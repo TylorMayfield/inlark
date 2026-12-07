@@ -33,8 +33,6 @@ export function taskBlocker(
     return 'Return to this task’s original folder and branch to continue.'
   if (!status.branch || status.operation)
     return 'Finish the current Git operation before continuing.'
-  if (task.state === 'queued' && status.changes.length)
-    return 'Commit local changes before starting this task.'
   if (running && task.state !== 'running')
     return 'Another task is working. You can continue here when it finishes.'
   return ''

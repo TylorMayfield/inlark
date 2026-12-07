@@ -1,11 +1,14 @@
 //! Local Git worktrees. Persistence, Git operations and network transport have separate owners.
 mod git;
+mod commit_message;
+mod images;
 mod index;
 mod persistence;
 mod progress;
 mod transport;
 
 pub use progress::{CloneProgress, CloneStage};
+pub use commit_message::{CommitContext, CommitSnapshot};
 
 use crate::repositories::{Repository, RepositoryReference};
 use serde::{Deserialize, Serialize};
@@ -90,6 +93,7 @@ pub struct FileDiff {
     pub patch: String,
     pub binary: bool,
     pub truncated: bool,
+    pub images: Option<images::ImageDiff>,
 }
 
 pub struct Worktrees {
@@ -143,20 +147,16 @@ impl Worktrees {
         })
     }
 
+    /// Tasks work on the existing checkout, including any uncommitted changes.
     pub fn reserve_task(&self, id: &str, expected_path: &str, expected_branch: Option<&str>) -> Result<std::fs::File> {
-        self.reserve_task_turn(id, expected_path, expected_branch, false)
-    }
-
-    /// A follow-up explicitly continues work on the changes left by the prior turn.
-    pub fn reserve_task_turn(&self, id: &str, expected_path: &str, expected_branch: Option<&str>, continuation: bool) -> Result<std::fs::File> {
         self.with(id, |checkout, repo| {
             let lease = execution_lock(&self.profile)?;
             let status = git::status(repo, &checkout.path)?;
             if status.path != expected_path || status.branch.as_deref() != expected_branch {
                 return Err("The repository folder or branch changed. Return to the task's branch and folder before running it.");
             }
-            if status.branch.is_none() || status.operation.is_some() || (!continuation && !status.changes.is_empty()) {
-                return Err("Commit your local changes and finish any Git operation before running Codex.");
+            if status.branch.is_none() || status.operation.is_some() {
+                return Err("Return to a branch and finish any Git operation before running Codex.");
             }
             Ok(lease)
         })
@@ -362,7 +362,7 @@ impl Worktrees {
         token: &str,
     ) -> Result<Status> {
         self.with_mutation(id, |checkout, repo| {
-            git::require_clean(repo)?;
+            git::require_idle(repo)?;
             transport::push(
                 repo,
                 &checkout.repository,

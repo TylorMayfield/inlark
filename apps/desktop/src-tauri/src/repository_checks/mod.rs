@@ -1,5 +1,12 @@
+mod android;
+mod android_java;
+mod dockerignore;
+mod evidence;
+pub mod flows;
+pub mod maestro;
 mod model;
 mod process;
+pub mod qa;
 mod reports;
 mod runner;
 mod screens;
@@ -14,6 +21,8 @@ pub use store::Store;
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Environment {
+    qa_reports: Vec<qa::Report>,
+    qa_report_error: Option<&'static str>,
     configuration: Configuration,
     docker_available: bool,
     dockerfile_exists: bool,
@@ -129,7 +138,11 @@ pub fn environment(store: &Store, local: &Worktrees, id: &str) -> Result<Environ
     let exists = snapshot::inside(&path, &configuration.dockerfile).is_ok();
     let mappings = snapshot::features(&path);
     let feature_error = mappings.as_ref().err().copied();
+    let qa_reports = qa::reports(&path);
+    let qa_report_error = qa_reports.as_ref().err().copied();
     Ok(Environment {
+        qa_reports: qa_reports.unwrap_or_default(),
+        qa_report_error,
         configuration,
         docker_available: crate::local_tools::find_tool(crate::local_tools::Tool::Docker).is_some(),
         dockerfile_exists: exists,

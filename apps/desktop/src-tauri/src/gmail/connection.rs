@@ -179,29 +179,91 @@ pub(super) fn imap_session(credentials: &CredentialsOnly) -> Result<Imap> {
 }
 
 pub(super) fn transient_imap_error(error: &imap::error::Error) -> bool {
-    if let imap::error::Error::No(response) = error {
-        // imap-proto 0.16 preserves unrecognized response codes at the start of
-        // the information field. Inspect only that machine-readable token.
-        let code = response
-            .information
-            .strip_prefix('[')
-            .and_then(|text| text.split_once(']'))
-            .map(|(code, _)| code);
-        return code.is_some_and(|code| {
-            ["UNAVAILABLE", "INUSE", "SERVERBUG"]
-                .iter()
-                .any(|temporary| code.eq_ignore_ascii_case(temporary))
-        });
+    match error {
+        imap::error::Error::No(response) => {
+            return retryable_rejection(&response.information, response.code.as_ref());
+        }
+        imap::error::Error::Bye(response) => {
+            return retryable_rejection(&response.information, response.code.as_ref());
+        }
+        _ => {}
     }
     matches!(
         error,
         imap::error::Error::Io(_)
             | imap::error::Error::ConnectionLost
-            | imap::error::Error::Bye(_)
             | imap::error::Error::TagMismatch(_)
             | imap::error::Error::Parse(_)
             | imap::error::Error::Unexpected(_)
     )
+}
+
+fn retryable_rejection(
+    information: &str,
+    parsed_code: Option<&imap_proto::types::ResponseCode<'_>>,
+) -> bool {
+    // The parser recognizes ALERT but leaves newer response codes in the text.
+    // A generic NO (including connection throttling during LOGIN) does not prove
+    // bad credentials, missing permissions, or a full mailbox. Recover quietly.
+    let code = information
+        .strip_prefix('[')
+        .and_then(|text| text.split_once(']'))
+        .map(|(code, _)| code.split_ascii_whitespace().next().unwrap_or(""));
+    if let Some(code) = code {
+        if ["UNAVAILABLE", "INUSE", "SERVERBUG", "EXPUNGEISSUED"]
+            .iter()
+            .any(|temporary| code.eq_ignore_ascii_case(temporary))
+        {
+            return true;
+        }
+        if [
+            "AUTHENTICATIONFAILED",
+            "AUTHORIZATIONFAILED",
+            "EXPIRED",
+            "PRIVACYREQUIRED",
+            "CONTACTADMIN",
+            "NOPERM",
+            "OVERQUOTA",
+            "NONEXISTENT",
+            "CANNOT",
+            "LIMIT",
+        ]
+        .iter()
+        .any(|permanent| code.eq_ignore_ascii_case(permanent))
+        {
+            return false;
+        }
+    }
+    if parsed_code.is_some_and(|code| !matches!(code, imap_proto::types::ResponseCode::Alert)) {
+        return false;
+    }
+    // Some Gmail/Workspace policy errors have no machine-readable code.
+    let information = information.to_ascii_lowercase();
+    ![
+        "invalid credentials",
+        "authentication failed",
+        "application-specific password required",
+        "web login required",
+        "please log in via your web browser",
+        "please log in using your web browser",
+        "imap is disabled",
+        "imap access is disabled",
+        "not enabled for imap",
+        "account is disabled",
+        "permission denied",
+        "access denied",
+        "policy rejected",
+        "policy denied",
+        "blocked by policy",
+        "disabled by policy",
+        "policy restriction",
+        "policy violation",
+        "storage full",
+        "quota exceeded",
+        "over quota",
+    ]
+    .iter()
+    .any(|permanent| information.contains(permanent))
 }
 
 pub(super) fn finish_imap_login<T: std::io::Read + std::io::Write>(

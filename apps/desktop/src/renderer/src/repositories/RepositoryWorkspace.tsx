@@ -5,15 +5,7 @@ import {
   type Repository,
 } from '@inlark/core'
 import { IconButton, Modal } from '@inlark/ui'
-import {
-  ArrowLeft,
-  Box,
-  Check,
-  ExternalLink,
-  FileImage,
-  GitBranch,
-  Terminal,
-} from '@inlark/ui/icons'
+import { ArrowLeft, Box, ExternalLink, GitBranch, ShieldCheck, Terminal } from '@inlark/ui/icons'
 import { useEffect, useRef, useState } from 'react'
 import { useRepositoryServices } from './runtime'
 import { useLocalRepository } from './useLocalRepository'
@@ -29,30 +21,36 @@ import { RepositoryTasks } from './RepositoryTasks'
 import { useRepositoryTasks } from './useRepositoryTasks'
 import { RepositoryToolbar } from './RepositoryToolbar'
 import { useRepositoryPreference } from './useRepositoryPreference'
-import { RepositoryChecks } from './testing/RepositoryChecks'
-import { RepositoryScreens } from './testing/RepositoryScreens'
+import { RepositoryQA } from './testing/RepositoryQA'
 import './repository-workspace.css'
 
 export function RepositoryWorkspace({
   repository,
   close,
   projectName,
+  backLabel,
+  openQa,
+  target,
 }: {
   repository: Repository
   close: () => void
   projectName?: string
+  backLabel?: string
+  openQa?: () => void
+  target?: { section?: 'changes' | 'tasks' | 'dependencies'; taskId?: string; sequence?: number }
 }) {
   const services = useRepositoryServices()
   const controller = useLocalRepository(repository.id)
   const tasks = useRepositoryTasks(repository.id)
   const [tab, setTab] = useRepositoryPreference<
-    'changes' | 'dependencies' | 'tests' | 'screens' | 'tasks'
+    'changes' | 'dependencies' | 'qa' | 'tests' | 'screens' | 'flows' | 'tasks'
   >(
     repository.id,
     'workspace-tab',
     'changes',
-    (v): v is 'changes' | 'dependencies' | 'tests' | 'screens' | 'tasks' =>
-      typeof v === 'string' && ['changes', 'dependencies', 'tests', 'screens', 'tasks'].includes(v),
+    (v): v is 'changes' | 'dependencies' | 'qa' | 'tests' | 'screens' | 'flows' | 'tasks' =>
+      typeof v === 'string' &&
+      ['changes', 'dependencies', 'qa', 'tests', 'screens', 'flows', 'tasks'].includes(v),
   )
   const [taskDraft, setTaskDraft] = useRepositoryPreference<RepositoryTaskDraft | null>(
     repository.id,
@@ -66,8 +64,15 @@ export function RepositoryWorkspace({
         v.title.length <= 160 &&
         'prompt' in v &&
         typeof v.prompt === 'string' &&
-        v.prompt.length <= 16000),
+        v.prompt.length <= 16000 &&
+        (!('summary' in v) || (typeof v.summary === 'string' && v.summary.length <= 1000))),
   )
+  useEffect(() => {
+    if (target?.section) setTab(target.section)
+  }, [target?.section, target?.sequence, setTab])
+  useEffect(() => {
+    if (openQa && ['qa', 'tests', 'screens', 'flows'].includes(tab)) setTab('changes')
+  }, [openQa, tab, setTab])
   const { status, busy, error, feedback, run } = controller
   const [selected, setSelected] = useState<DiffSelection | null>(null)
   const [relocate, setRelocate] = useState(false)
@@ -103,27 +108,53 @@ export function RepositoryWorkspace({
     setTaskDraft(draft)
     setTab('tasks')
   }
+  const workspaceMessage =
+    busy ||
+    error ||
+    (tasks.running
+      ? 'Codex is working in this repository. Changes appear here as they are made.'
+      : '') ||
+    feedback
   return (
     <section
       className="repo-workspace"
       aria-label={`${repository.name} repository workspace`}
       ref={workspacePopup}
       tabIndex={-1}
+      onKeyDown={(event) => {
+        if (
+          tab !== 'tasks' ||
+          event.defaultPrevented ||
+          event.nativeEvent.isComposing ||
+          event.key !== '/' ||
+          event.ctrlKey ||
+          event.metaKey ||
+          event.altKey ||
+          event.shiftKey ||
+          (event.target instanceof Element &&
+            event.target.closest('input, textarea, [contenteditable]'))
+        )
+          return
+        const search = workspacePopup.current?.querySelector<HTMLInputElement>(
+          'input[aria-label="Search tasks"]',
+        )
+        if (search) {
+          event.preventDefault()
+          search.focus()
+        }
+      }}
     >
       <header className="repo-workspace-heading">
-        <div className="repo-workspace-breadcrumb">
-          <button type="button" onClick={close}>
-            <ArrowLeft size={13} aria-hidden />
-            {projectName ?? 'Projects'}
-          </button>
-          <span aria-hidden>/</span>
-          <span>{repository.owner}</span>
-        </div>
+        <IconButton label={backLabel ?? projectName ?? 'Projects'} onClick={close}>
+          <ArrowLeft size={16} aria-hidden />
+        </IconButton>
         <div className="repo-workspace-title">
-          <GitBranch size={22} className="text-muted" aria-hidden />
+          <GitBranch size={18} strokeWidth={1.65} className="shrink-0 text-muted" aria-hidden />
           <div className="min-w-0 flex-1">
             <h1>{repository.name}</h1>
-            {repository.description && <p>{repository.description}</p>}
+            <p title={repository.description || undefined}>
+              {repository.owner} / {repository.name}
+            </p>
           </div>
           <IconButton
             label="Open repository on GitHub"
@@ -142,17 +173,20 @@ export function RepositoryWorkspace({
           [
             { id: 'changes', label: 'Changes', icon: GitBranch },
             { id: 'dependencies', label: 'Dependencies', icon: Box },
-            { id: 'tests', label: 'Tests', icon: Check },
-            { id: 'screens', label: 'Screens', icon: FileImage },
+            { id: 'qa', label: 'QA', icon: ShieldCheck },
             { id: 'tasks', label: 'Codex tasks', icon: Terminal },
           ] as const
         ).map(({ id, label, icon: Icon }) => (
           <button
             key={id}
             type="button"
-            aria-current={tab === id ? 'page' : undefined}
+            aria-current={
+              tab === id || (id === 'qa' && ['tests', 'screens', 'flows'].includes(tab))
+                ? 'page'
+                : undefined
+            }
             disabled={id !== 'changes' && (!status || relocate)}
-            onClick={() => setTab(id)}
+            onClick={() => (id === 'qa' && openQa ? openQa() : setTab(id))}
           >
             <Icon size={14} aria-hidden />
             {label}
@@ -246,15 +280,21 @@ export function RepositoryWorkspace({
               </button>
             </div>
           </div>
-          {tab === 'tests' && (
-            <RepositoryChecks
+          {['qa', 'tests', 'screens', 'flows'].includes(tab) && (
+            <RepositoryQA
               repositoryId={repository.id}
               status={status}
               prepareTask={prepareTask}
+              initialView={
+                tab === 'tests'
+                  ? 'checks'
+                  : tab === 'screens'
+                    ? 'screens'
+                    : tab === 'flows'
+                      ? 'flows'
+                      : 'overview'
+              }
             />
-          )}
-          {tab === 'screens' && (
-            <RepositoryScreens repositoryId={repository.id} prepareTask={prepareTask} />
           )}
           <div
             hidden={tab !== 'dependencies'}
@@ -272,10 +312,11 @@ export function RepositoryWorkspace({
           </div>
           <div
             hidden={tab !== 'tasks'}
-            className="repo-tab-content"
+            className="repo-tab-content repo-tasks-tab"
             style={tab !== 'tasks' ? { display: 'none' } : undefined}
           >
             <RepositoryTasks
+              target={target}
               repositoryId={repository.id}
               controller={tasks}
               status={status}
@@ -320,17 +361,12 @@ export function RepositoryWorkspace({
         </div>
       )}
       <footer
+        hidden={!workspaceMessage}
         className="min-h-10 border-t border-border bg-background/30 px-5 py-3 text-[11px] text-muted"
         role={error ? 'alert' : 'status'}
         aria-live="polite"
       >
-        {busy ||
-          error ||
-          (tasks.running
-            ? 'Codex is working in this repository. Changes appear here as they are made.'
-            : '') ||
-          feedback ||
-          null}
+        {workspaceMessage || null}
       </footer>
       {commitSnapshot && status && (
         <RepositoryCommitDialog
@@ -338,6 +374,13 @@ export function RepositoryWorkspace({
           current={status}
           busy={disabled}
           error={error}
+          generateMessage={() =>
+            services.local.generateCommitMessage(repository.id, {
+              expectedHead: commitSnapshot.head,
+              expectedIndex: commitSnapshot.indexVersion,
+              expectedBranch: commitSnapshot.branch!,
+            })
+          }
           returnFocus={returnFocus}
           close={() => {
             setCommitSnapshot(undefined)

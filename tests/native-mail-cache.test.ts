@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { QueryObserver } from '../apps/desktop/node_modules/@tanstack/react-query'
 import {
   NativeMailCache,
   nativeMailKeys,
@@ -7,6 +8,7 @@ import {
   type NativeMailStorage,
 } from '../apps/desktop/src/renderer/src/native-mail-cache'
 import type { NativeBody, NativeList } from '../apps/desktop/src/renderer/src/jmap-native'
+import { precacheNativeMessages } from '../apps/desktop/src/renderer/src/native-mail/precache'
 
 const account = 'gmail-one'
 const inbox = nativeMailKeys.list('gmail', account, 'inbox', 0, 30, '')
@@ -53,9 +55,265 @@ afterEach(async () => {
     await cache.flush()
     cache.client.clear()
   }
+  vi.unstubAllGlobals()
 })
 
 describe('native mail cache', () => {
+  it.each([0, 10, 50, 100, 200])('uses the saved preload count of %i', async (limit) => {
+    vi.stubGlobal('localStorage', { getItem: () => String(limit) })
+    const saved = cache()
+    const emails = Array.from({ length: 220 }, (_, index) => ({ ...message, id: String(index) }))
+    const fetch = vi.fn(async (_account: string, id: string) => ({ ...message, id }))
+    await precacheNativeMessages({
+      cache: saved,
+      client: { message: fetch },
+      provider: 'gmail',
+      accountId: account,
+      messages: emails,
+      signal: new AbortController().signal,
+    })
+    expect(fetch).toHaveBeenCalledTimes(limit)
+    expect(
+      saved.client.getQueryData(nativeMailKeys.message('gmail', account, String(limit))),
+    ).toBeUndefined()
+  })
+
+  it('persists a two-hundred-message preload window ahead of newer reading history', async () => {
+    vi.stubGlobal('localStorage', { getItem: () => '200' })
+    const { store } = storage()
+    const saved = cache(store)
+    saved.client.setQueryData(nativeMailKeys.folders('gmail', account), [
+      { id: 'inbox', role: 'inbox', name: 'Inbox' },
+    ])
+    const emails = Array.from({ length: 200 }, (_, index) => ({ ...message, id: String(index) }))
+    saved.client.setQueryData(nativeMailKeys.list('gmail', account, 'inbox', 0, 200, ''), {
+      ...page,
+      emails,
+    })
+    // The separately polled inbox page must not shrink the protected preload window.
+    saved.client.setQueryData(inbox, { ...page, emails: emails.slice(0, 30) })
+    for (const email of emails)
+      saved.client.setQueryData(nativeMailKeys.message('gmail', account, email.id), email, {
+        updatedAt: Date.now() - 60_000,
+      })
+    for (let index = 0; index < 85; index++)
+      saved.client.setQueryData(nativeMailKeys.message('gmail', account, `old-${index}`), message)
+    await saved.flush()
+    const restarted = cache(store)
+    await restarted.restore('gmail', [account])
+    expect(restarted.client.getQueryCache().getAll()).toHaveLength(260)
+    for (const email of emails)
+      expect(
+        restarted.client.getQueryData(nativeMailKeys.message('gmail', account, email.id)),
+      ).toEqual(email)
+  })
+
+  it('preloads only the newest twenty bodies, with two requests at a time, and reuses them on open', async () => {
+    const { store } = storage()
+    const saved = cache(store)
+    const emails = Array.from({ length: 30 }, (_, index) => ({ ...message, id: String(index) }))
+    const responses = emails.map(() => deferred<NativeBody>())
+    const fetch = vi.fn((_account: string, id: string) => responses[Number(id)]!.promise)
+    const warming = precacheNativeMessages({
+      cache: saved,
+      client: { message: fetch },
+      provider: 'gmail',
+      accountId: account,
+      messages: emails,
+      signal: new AbortController().signal,
+    })
+    expect(fetch.mock.calls).toEqual([
+      [account, '0'],
+      [account, '1'],
+    ])
+    // Opening a body while it warms joins the same request.
+    const open = saved.client.fetchQuery({
+      queryKey: nativeMailKeys.message('gmail', account, '0'),
+      queryFn: () => fetch(account, '0'),
+    })
+    expect(fetch).toHaveBeenCalledTimes(2)
+    for (let index = 0; index < 20; index += 2) {
+      responses[index]!.resolve(emails[index]!)
+      responses[index + 1]!.resolve(emails[index + 1]!)
+      await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(Math.min(index + 4, 20)))
+    }
+    await warming
+    expect(await open).toEqual(emails[0])
+    await saved.flush()
+    const restarted = cache(store)
+    await restarted.restore('gmail', [account])
+    for (let index = 0; index < 20; index++)
+      expect(
+        restarted.client.getQueryData(nativeMailKeys.message('gmail', account, String(index))),
+      ).toEqual(emails[index])
+    expect(
+      saved.client.getQueryData(nativeMailKeys.message('gmail', account, '20')),
+    ).toBeUndefined()
+  })
+
+  it('skips cached bodies even after they become stale, deduplicates IDs, and isolates accounts and providers', async () => {
+    const saved = cache()
+    saved.client.setQueryData(bodyKey, message, { updatedAt: Date.now() - 120_000 })
+    const fetch = vi.fn(async (_account: string, _id: string) => message)
+    const warm = (provider: 'gmail' | 'jmap', accountId: string) =>
+      precacheNativeMessages({
+        cache: saved,
+        client: { message: fetch },
+        provider,
+        accountId,
+        messages: [message, message],
+        signal: new AbortController().signal,
+      })
+    await warm('gmail', account)
+    expect(fetch).not.toHaveBeenCalled()
+    await warm('gmail', 'other')
+    await warm('jmap', account)
+    expect(fetch.mock.calls).toEqual([
+      ['other', 'one'],
+      [account, 'one'],
+    ])
+  })
+
+  it('can retry missing bodies on an unchanged Inbox refresh using its successful update timestamp', async () => {
+    const saved = cache()
+    saved.client.setQueryData(inbox, page, { updatedAt: Date.now() - 120_000 })
+    const fetch = vi.fn().mockRejectedValueOnce(new Error('Offline')).mockResolvedValue(message)
+    const warm = () =>
+      precacheNativeMessages({
+        cache: saved,
+        client: { message: fetch },
+        provider: 'gmail',
+        accountId: account,
+        messages: page.emails,
+        signal: new AbortController().signal,
+      })
+    await warm()
+    expect(saved.client.getQueryData(bodyKey)).toBeUndefined()
+    const observer = new QueryObserver(saved.client, {
+      queryKey: inbox,
+      queryFn: async () => structuredClone(page),
+      enabled: false,
+    })
+    let updatedAt = observer.getCurrentResult().dataUpdatedAt
+    let retry: Promise<void> | undefined
+    const unsubscribe = observer.subscribe((result) => {
+      if (result.dataUpdatedAt === updatedAt) return
+      updatedAt = result.dataUpdatedAt
+      retry = warm()
+    })
+    try {
+      await observer.refetch()
+      await retry
+      // React Query retains the same list object, but still reports the new successful fetch.
+      expect(saved.client.getQueryData(inbox)).toBe(page)
+      expect(fetch).toHaveBeenCalledTimes(2)
+      expect(saved.client.getQueryData(bodyKey)).toEqual(message)
+    } finally {
+      unsubscribe()
+    }
+  })
+
+  it('slides the warm group as new mail arrives without redownloading the previous nineteen', async () => {
+    const saved = cache()
+    const emails = Array.from({ length: 20 }, (_, index) => ({ ...message, id: String(index) }))
+    const fetch = vi.fn(async (_account: string, id: string) => ({ ...message, id }))
+    const warm = (messages: NativeBody[]) =>
+      precacheNativeMessages({
+        cache: saved,
+        client: { message: fetch },
+        provider: 'gmail',
+        accountId: account,
+        messages,
+        signal: new AbortController().signal,
+      })
+    await warm(emails)
+    await warm([{ ...message, id: 'new' }, ...emails])
+    expect(fetch).toHaveBeenCalledTimes(21)
+    expect(fetch).toHaveBeenLastCalledWith(account, 'new')
+    expect(saved.client.getQueryData(nativeMailKeys.message('gmail', account, 'new'))).toBeDefined()
+    expect(saved.client.getQueryData(nativeMailKeys.message('gmail', account, '19'))).toBeDefined()
+  })
+
+  it('stops queued preloads on navigation cleanup and purges in-flight results on disconnect', async () => {
+    const { store, records } = storage()
+    const saved = cache(store)
+    const response = deferred<NativeBody>()
+    const fetch = vi.fn(() => response.promise)
+    const controller = new AbortController()
+    const warming = precacheNativeMessages({
+      cache: saved,
+      client: { message: fetch },
+      provider: 'gmail',
+      accountId: account,
+      messages: [message, { ...message, id: 'two' }, { ...message, id: 'three' }],
+      signal: controller.signal,
+    })
+    controller.abort()
+    await saved.remove('gmail', [account])
+    response.resolve(message)
+    await warming
+    await saved.flush()
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(saved.client.getQueryData(bodyKey)).toBeUndefined()
+    expect(records.has(account)).toBe(false)
+  })
+
+  it('stops scheduling bodies after leaving the account without cancelling a shared reader request', async () => {
+    const saved = cache()
+    const response = deferred<NativeBody>()
+    const fetch = vi.fn(() => response.promise)
+    const controller = new AbortController()
+    const warming = precacheNativeMessages({
+      cache: saved,
+      client: { message: fetch },
+      provider: 'gmail',
+      accountId: account,
+      messages: [message, { ...message, id: 'two' }, { ...message, id: 'three' }],
+      signal: controller.signal,
+    })
+    const opened = saved.client.fetchQuery({ queryKey: bodyKey, queryFn: fetch })
+    controller.abort()
+    response.resolve(message)
+    await warming
+    expect(await opened).toEqual(message)
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(
+      saved.client.getQueryData(nativeMailKeys.message('gmail', account, 'three')),
+    ).toBeUndefined()
+  })
+
+  it('stops quietly after a network failure and skips messages with pending mutations', async () => {
+    const saved = cache()
+    saved.changes.begin({
+      accountId: account,
+      emailId: 'one',
+      threadId: message.threadId,
+      change: { read: true },
+    })
+    const fetch = vi.fn(async () => {
+      throw new Error('Offline')
+    })
+    await expect(
+      precacheNativeMessages({
+        cache: saved,
+        client: { message: fetch },
+        provider: 'gmail',
+        accountId: account,
+        messages: [
+          message,
+          ...Array.from({ length: 30 }, (_, index) => ({
+            ...message,
+            id: String(index),
+            threadId: String(index),
+          })),
+        ],
+        signal: new AbortController().signal,
+      }),
+    ).resolves.toBeUndefined()
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(saved.client.getQueryData(bodyKey)).toBeUndefined()
+  })
+
   it('reuses fresh Inbox pages after visiting another folder without another Google request', async () => {
     const { client } = cache()
     const fetch = vi.fn(async () => page)
@@ -324,6 +582,30 @@ describe('native mail cache', () => {
       { id: 'inbox', role: 'inbox', name: 'Inbox' },
     ])
     expect(restarted.client.getQueryData(inbox)).toEqual(page)
+  })
+
+  it('retains the newest twenty Inbox bodies ahead of more recently opened older mail', async () => {
+    const { store } = storage()
+    const saved = cache(store)
+    saved.client.setQueryData(nativeMailKeys.folders('gmail', account), [
+      { id: 'inbox', role: 'inbox', name: 'Inbox' },
+    ])
+    const emails = Array.from({ length: 30 }, (_, index) => ({ ...message, id: String(index) }))
+    saved.client.setQueryData(inbox, { ...page, emails })
+    for (const email of emails.slice(0, 20))
+      saved.client.setQueryData(nativeMailKeys.message('gmail', account, email.id), email, {
+        updatedAt: Date.now() - 60_000,
+      })
+    for (let index = 0; index < 85; index++)
+      saved.client.setQueryData(nativeMailKeys.message('gmail', account, `old-${index}`), message)
+    await saved.flush()
+    const restarted = cache(store)
+    await restarted.restore('gmail', [account])
+    expect(restarted.client.getQueryCache().getAll()).toHaveLength(80)
+    for (const email of emails.slice(0, 20))
+      expect(
+        restarted.client.getQueryData(nativeMailKeys.message('gmail', account, email.id)),
+      ).toEqual(email)
   })
 
   it('evicts large bodies before the folders and Inbox needed for offline startup', async () => {

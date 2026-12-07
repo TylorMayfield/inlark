@@ -5,6 +5,7 @@ import type { DiffSelection } from './worktree-model'
 import { diffLineKind } from './worktree-model'
 import { useRepositoryServices } from './runtime'
 import { repositoryError } from './presentation'
+import { RepositoryImagePreview } from './RepositoryImagePreview'
 
 export function RepositoryDiff({
   repositoryId,
@@ -20,6 +21,8 @@ export function RepositoryDiff({
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   const [retry, setRetry] = useState(0)
+  const [view, setView] = useState<'preview' | 'diff'>('preview')
+  useEffect(() => setView('preview'), [repositoryId, selected?.path, selected?.staged])
   useEffect(() => {
     if (!selected) {
       setDiff(undefined)
@@ -73,6 +76,20 @@ export function RepositoryDiff({
         <span className="text-[10px] text-muted">
           {selected.staged ? 'Staged' : 'Working tree'}
         </span>
+        {diff?.images && (
+          <div className="repo-diff-view" role="group" aria-label="File view">
+            <button
+              type="button"
+              aria-pressed={view === 'preview'}
+              onClick={() => setView('preview')}
+            >
+              Preview
+            </button>
+            <button type="button" aria-pressed={view === 'diff'} onClick={() => setView('diff')}>
+              Diff
+            </button>
+          </div>
+        )}
       </header>
       {error ? (
         <p role="alert" className="p-4 text-[12px] text-danger">
@@ -81,6 +98,13 @@ export function RepositoryDiff({
             Retry
           </button>
         </p>
+      ) : diff?.images && view === 'preview' ? (
+        <RepositoryImagePreview
+          key={`${repositoryId}:${selected.path}:${selected.staged}`}
+          images={diff.images}
+          path={selected.path}
+          staged={selected.staged}
+        />
       ) : diff ? (
         <>
           {diff.binary && (

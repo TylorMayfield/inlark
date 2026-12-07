@@ -176,7 +176,7 @@ export function StorageSettings() {
         }}
       >
         <label htmlFor="storage-path">Or scan a folder</label>
-        <div>
+        <div className="input-group">
           <Folder size={14} aria-hidden />
           <input
             id="storage-path"

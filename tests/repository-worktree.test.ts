@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { LocalRepositoryStatus } from '@inlark/core'
 import {
   diffLineKind,
+  repositoryPushBlockReason,
   retainDiffSelection,
   unchangedCommitSnapshot,
 } from '../apps/desktop/src/renderer/src/repositories/worktree-model'
@@ -26,6 +27,37 @@ const status: LocalRepositoryStatus = {
 }
 
 describe('local repository interaction model', () => {
+  it('allows pushing existing commits on main with staged, unstaged and untracked changes', () => {
+    expect(
+      repositoryPushBlockReason({ ...status, branch: 'main', ahead: 3 }, false),
+    ).toBeUndefined()
+    for (const change of [
+      { index: 'modified' as const, worktree: null },
+      { index: null, worktree: 'modified' as const },
+      { index: null, worktree: 'untracked' as const },
+    ])
+      expect(
+        repositoryPushBlockReason(
+          {
+            ...status,
+            branch: 'main',
+            ahead: 3,
+            changes: [{ path: 'README.md', oldPath: null, relatedPaths: [], ...change }],
+          },
+          false,
+        ),
+      ).toBeUndefined()
+  })
+
+  it('explains push blockers for active work, Git operations, detached HEAD and missing commits', () => {
+    expect(repositoryPushBlockReason(status, true)).toContain('operation or Codex task')
+    expect(
+      repositoryPushBlockReason({ ...status, operation: 'Merge in progress' }, false),
+    ).toContain('Git operation')
+    expect(repositoryPushBlockReason({ ...status, branch: null }, false)).toContain('local branch')
+    expect(repositoryPushBlockReason({ ...status, head: null }, false)).toContain('Create a commit')
+  })
+
   it('keeps the selected file visible when staging moves its diff between groups', () => {
     const selection = { path: 'src/app.ts', staged: false }
     const staged = [
@@ -74,6 +106,23 @@ describe('local repository interaction model', () => {
 })
 
 describe('local repository service boundary', () => {
+  it('generates a message for the reviewed staging snapshot without committing', async () => {
+    const invoke = vi.fn(async <T>() => 'Describe staged changes' as T)
+    const snapshot = {
+      expectedHead: status.head,
+      expectedIndex: status.indexVersion,
+      expectedBranch: status.branch!,
+    }
+    const services = createRepositoryServices(invoke, true)
+    await expect(services.local.generateCommitMessage('1234', snapshot)).resolves.toBe(
+      'Describe staged changes',
+    )
+    expect(invoke).toHaveBeenCalledExactlyOnceWith('repository_generate_commit_message', {
+      repositoryId: '1234',
+      snapshot,
+    })
+  })
+
   it('supplies the native progress channel even without a progress observer', async () => {
     const repository = {
       provider: 'github' as const,

@@ -5,6 +5,17 @@ export interface DiffSelection {
   staged: boolean
 }
 
+export function repositoryPushBlockReason(
+  status: LocalRepositoryStatus,
+  busy: boolean,
+): string | undefined {
+  if (busy) return 'Wait for the current repository operation or Codex task to finish.'
+  if (status.operation) return 'Finish the current Git operation before pushing.'
+  if (!status.branch) return 'Switch to a local branch before pushing.'
+  if (!status.head) return 'Create a commit before pushing.'
+  return undefined
+}
+
 export function retainDiffSelection(
   changes: GitFileChange[],
   selected: DiffSelection | null,

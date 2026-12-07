@@ -1,5 +1,5 @@
 import { useEffect, useReducer } from 'react'
-import type { NativeSession } from '../contracts'
+import type { NativeMailProvider, NativeSession } from '../contracts'
 import {
   homeIsActive,
   mailNavigation,
@@ -31,7 +31,10 @@ function initialNavigation(session: NativeSession): MailNavigationState {
   }
 }
 
-export function useMailNavigation(session: NativeSession) {
+export function useMailNavigation(
+  session: NativeSession,
+  defaultProvider: NativeMailProvider = 'jmap',
+) {
   const [state, dispatch] = useReducer(mailNavigation, session, initialNavigation)
   useEffect(() => {
     try {
@@ -51,7 +54,14 @@ export function useMailNavigation(session: NativeSession) {
     openFolder: (id: string, home = false) => dispatch({ type: 'folder', id, home }),
     openPanel: (panel: MailPanel) => dispatch({ type: 'panel', panel }),
     closePanel: () => dispatch({ type: 'close-panel' }),
-    switchAccount: (id: string) => dispatch({ type: 'account', id }),
+    switchAccount: (id: string) =>
+      dispatch({
+        type: 'account',
+        id,
+        codeAvailable:
+          (session.accounts.find((account) => account.id === id)?.provider ?? defaultProvider) ===
+          'gmail',
+      }),
     messageFolder: (id: string) => dispatch({ type: 'message-folder', id }),
     setPage: (value: Extract<MailNavigationAction, { type: 'page' }>['value']) =>
       dispatch({ type: 'page', value }),

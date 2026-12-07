@@ -8,9 +8,11 @@ import type {
   RepositoryPullRequest,
   RepositoryDependencyReport,
   RepositoryTask,
+  RepositoryTaskImage,
   CheckEnvironment,
   CheckRun,
   RepositoryScreens,
+  RepositoryFlows,
 } from '@inlark/core'
 import type { CloneProgressChannel, RepositoryServices } from './contracts'
 import { repositoryReference } from '@inlark/core'
@@ -21,9 +23,66 @@ export function createRepositoryServices(
   invoke: Invoke,
   available: boolean,
   progressChannel?: CloneProgressChannel,
+  outputChannel?: (receive: (chunk: string) => void) => unknown,
 ): RepositoryServices {
   return {
+    flows: {
+      maestroEnvironment: (repositoryId) =>
+        invoke<import('@inlark/core').MaestroEnvironment>('repository_maestro_environment', {
+          repositoryId,
+        }),
+      maestroApps: (repositoryId, request) =>
+        invoke<import('@inlark/core').MaestroAppStatus>('repository_maestro_apps', {
+          repositoryId,
+          request,
+        }),
+      installMaestroApp: async (repositoryId, request, onOutput) => {
+        let active = true
+        const onOutputChannel = outputChannel?.((chunk) => {
+          if (active) onOutput?.(chunk)
+        })
+        try {
+          return await invoke<import('@inlark/core').MaestroAppStatus | null>(
+            'repository_maestro_install_app',
+            { repositoryId, request, ...(onOutputChannel ? { onOutput: onOutputChannel } : {}) },
+          )
+        } finally {
+          active = false
+        }
+      },
+      createMaestroDevice: async (repositoryId, request, onOutput) => {
+        let active = true
+        const onOutputChannel = outputChannel?.((chunk) => {
+          if (active) onOutput?.(chunk)
+        })
+        try {
+          return await invoke<import('@inlark/core').MaestroDeviceOutcome>(
+            'repository_maestro_create_device',
+            {
+              repositoryId,
+              request,
+              ...(onOutputChannel ? { onOutput: onOutputChannel } : {}),
+            },
+          )
+        } finally {
+          active = false
+        }
+      },
+      runMaestro: (repositoryId, request) =>
+        invoke<CheckRun>('repository_maestro_start', { repositoryId, request }),
+      list: (repositoryId) => invoke<RepositoryFlows>('repository_flows', { repositoryId }),
+      video: (repositoryId, kind, entryId) =>
+        invoke<string>('repository_flow_video', { repositoryId, kind, entryId }),
+    },
     checks: {
+      evidence: (repositoryId, source, entryId, findingId, index) =>
+        invoke<string>('repository_qa_evidence', {
+          repositoryId,
+          source,
+          entryId,
+          findingId,
+          index,
+        }),
       environment: (repositoryId) =>
         invoke<CheckEnvironment>('repository_check_environment', { repositoryId }),
       configure: (repositoryId, configuration) =>
@@ -78,6 +137,8 @@ export function createRepositoryServices(
         }),
       commit: (repositoryId, commit) =>
         invoke<LocalRepositoryStatus>('repository_commit', { repositoryId, commit }),
+      generateCommitMessage: (repositoryId, snapshot) =>
+        invoke<string>('repository_generate_commit_message', { repositoryId, snapshot }),
       createBranch: (repositoryId, name) =>
         invoke<LocalRepositoryStatus>('repository_create_branch', { repositoryId, name }),
       switchBranch: (repositoryId, name) =>
@@ -99,11 +160,22 @@ export function createRepositoryServices(
     tasks: {
       list: (repositoryId) => invoke<RepositoryTask[]>('repository_tasks', { repositoryId }),
       create: (repositoryId, draft) =>
-        invoke<RepositoryTask>('repository_task_create', { repositoryId, draft }),
-      start: (repositoryId, taskId) =>
-        invoke<void>('repository_task_start', { repositoryId, taskId }),
-      reply: (repositoryId, taskId, message) =>
-        invoke<void>('repository_task_reply', { repositoryId, taskId, message }),
+        invoke<RepositoryTask>('repository_task_create', {
+          repositoryId,
+          draft: { title: draft.title, prompt: draft.prompt },
+        }),
+      start: (repositoryId, taskId, images = []) =>
+        invoke<void>('repository_task_start', { repositoryId, taskId, images }),
+      reply: (repositoryId, taskId, message, images = []) =>
+        invoke<void>('repository_task_reply', { repositoryId, taskId, message, images }),
+      attachImage: (repositoryId, taskId, image) =>
+        invoke<RepositoryTaskImage>('repository_task_attach_image', {
+          repositoryId,
+          taskId,
+          image,
+        }),
+      image: (repositoryId, taskId, imageId) =>
+        invoke<string>('repository_task_image', { repositoryId, taskId, imageId }),
     },
     createPullRequest: (repositoryId, draft) =>
       invoke<PullRequestOutcome>('repository_create_pull_request', { repositoryId, draft }),

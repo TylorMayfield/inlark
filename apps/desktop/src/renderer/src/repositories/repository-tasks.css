@@ -1,11 +1,14 @@
 .repo-codex {
-  display: grid;
-  grid-template-columns: 252px minmax(0, 1fr);
-  min-height: 480px;
-  height: clamp(480px, 68vh, 840px);
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
   border-top: 1px solid var(--border);
   color: var(--text);
   font-size: 12px;
+  container-type: inline-size;
 }
 .repo-codex button {
   cursor: pointer;
@@ -14,149 +17,12 @@
   opacity: 0.45;
   cursor: default;
 }
-.repo-codex :is(button, input, textarea, summary):focus-visible {
+.repo-codex :is(button, summary):focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 3px;
 }
-.repo-codex-sidebar {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  background: color-mix(in srgb, var(--sidebar) 60%, transparent);
-  border-right: 1px solid var(--border);
-}
-.repo-codex-sidebar > header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 19px 16px 13px 20px;
-}
-.repo-codex-sidebar h2 {
-  display: flex;
-  gap: 9px;
-  align-items: center;
-  font-size: 12px;
-  font-weight: 600;
-}
-.repo-codex-sidebar h2 span {
-  color: var(--muted);
-  font-weight: 400;
-  font-variant-numeric: tabular-nums;
-}
-.repo-codex-icon-button {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  color: var(--secondary);
-  border-radius: 5px;
-}
-.repo-codex-icon-button:hover {
-  background: var(--hover);
-  color: var(--text);
-}
-.repo-codex-search {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0 14px 14px;
-  padding: 7px 9px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  color: var(--muted);
-}
-.repo-codex-search input {
-  width: 100%;
-  min-width: 0;
-  outline: none;
-  font-size: 11px;
-  background: transparent;
-  color: var(--text);
-}
-.repo-codex-search input::placeholder,
-.repo-codex-composer textarea::placeholder {
-  color: var(--muted);
-  opacity: 1;
-}
-.repo-codex-task-list {
-  overflow: auto;
-  flex: 1;
-  padding: 0 8px;
-}
-.repo-codex-task-item {
-  display: flex;
-  text-align: left;
-  gap: 10px;
-  width: 100%;
-  padding: 13px 12px;
-  border-radius: 6px;
-  margin-bottom: 3px;
-  color: var(--secondary);
-  transition: background 120ms ease-out;
-}
-.repo-codex-task-item:hover {
-  background: var(--hover);
-}
-.repo-codex-task-item[aria-current='true'] {
-  background: var(--selected);
-  color: var(--text);
-}
-.repo-codex-task-symbol {
-  padding-top: 2px;
-  flex: none;
-  color: var(--muted);
-}
-.repo-codex-task-symbol[data-state='running'] {
-  color: var(--accent);
-}
-.repo-codex-task-symbol[data-state='completed'] {
-  color: var(--green);
-}
-.repo-codex-task-copy {
-  min-width: 0;
-  flex: 1;
-}
-.repo-codex-task-copy strong {
-  display: block;
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 1.5;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.repo-codex-task-copy > span {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--muted);
-  font-size: 10px;
-  margin-top: 6px;
-}
-.repo-codex-task-copy time {
-  margin-left: auto;
-  white-space: nowrap;
-}
-.repo-codex-sidebar > footer {
-  border-top: 1px solid var(--border);
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 14px 20px;
-  color: var(--muted);
-  font-size: 10px;
-}
-.repo-codex-sidebar > footer span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.repo-codex-list-note {
-  padding: 20px 12px;
-  color: var(--muted);
-  line-height: 1.7;
-}
 .repo-codex-main {
+  flex: 1;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -170,6 +36,7 @@
   flex: 1;
 }
 .repo-codex-conversation-header {
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -319,6 +186,46 @@
   padding: 0;
   white-space: pre;
 }
+.repo-codex-table-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+  margin: 12px 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+.repo-codex-table-scroll:last-child {
+  margin-bottom: 0;
+}
+.repo-codex-table-scroll:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.repo-codex-table-scroll table {
+  width: max-content;
+  min-width: 100%;
+  border-collapse: collapse;
+  line-height: 1.6;
+}
+.repo-codex-table-scroll :is(th, td) {
+  min-width: 100px;
+  max-width: 36ch;
+  padding: 9px 12px;
+  vertical-align: top;
+  border-bottom: 1px solid var(--border);
+}
+.repo-codex-table-scroll th {
+  color: var(--text);
+  font-weight: 600;
+  background: var(--raised);
+}
+.repo-codex-table-scroll :is(th, td) + :is(th, td) {
+  border-left: 1px solid var(--border);
+}
+.repo-codex-table-scroll tbody tr:last-child td {
+  border-bottom: 0;
+}
 .repo-codex-activity-group {
   margin: -4px 0 25px 10px;
   padding-left: 18px;
@@ -391,9 +298,20 @@
   font-size: 10px;
 }
 .repo-codex-compose-area {
+  flex: none;
   padding: 16px 28px 22px;
 }
+.repo-codex-delivery-hint {
+  max-width: 756px;
+  margin: 0 auto 8px;
+  font-size: 10px;
+  color: var(--muted);
+}
 .repo-codex-composer {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  padding: 10px 10px 10px 14px;
   border: 1px solid var(--border-strong);
   border-radius: 9px;
   background: var(--raised);
@@ -401,17 +319,23 @@
   margin: 0 auto;
 }
 .repo-codex-composer:focus-within {
-  border-color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border-strong));
 }
 .repo-codex-composer textarea {
+  display: block;
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  box-shadow: none;
+  border-radius: 0;
   background: transparent;
   color: var(--text);
-  width: 100%;
+  width: 0;
   outline: none;
-  resize: vertical;
-  max-height: 200px;
-  min-height: 70px;
-  padding: 14px 16px 6px;
+  resize: none;
+  max-height: 160px;
+  min-height: 29px;
+  padding: 4px 0;
   font-size: 12px;
   line-height: 1.7;
   caret-color: var(--accent);
@@ -421,9 +345,9 @@
 }
 .repo-codex-composer footer {
   display: flex;
+  flex: none;
   align-items: center;
-  justify-content: space-between;
-  padding: 6px 10px 10px 16px;
+  min-height: 29px;
   gap: 12px;
 }
 .repo-codex-composer footer > span {
@@ -432,10 +356,13 @@
   display: flex;
   gap: 13px;
   flex-wrap: wrap;
+  justify-content: flex-end;
+  max-width: 165px;
 }
 .repo-codex-composer kbd {
   font-family: inherit;
   color: var(--muted);
+  white-space: nowrap;
 }
 .repo-codex-send,
 .repo-codex-primary {
@@ -453,6 +380,106 @@
   width: 29px;
   height: 29px;
   flex: none;
+}
+.repo-codex-attach {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 29px;
+  color: var(--muted);
+  border-radius: 5px;
+}
+.repo-codex-attach:hover {
+  color: var(--text);
+  background: var(--hover);
+}
+.repo-codex-compose-area[data-dragging] .repo-codex-composer {
+  border-color: var(--accent);
+  background: var(--accent-tint);
+}
+.repo-codex-attachment-error {
+  max-width: 756px;
+  margin: 0 auto 8px;
+  font-size: 11px;
+  color: var(--red);
+}
+.repo-codex-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-top: 12px;
+}
+.repo-codex-draft-images {
+  max-width: 756px;
+  margin: 0 auto;
+}
+.repo-codex-draft-images .repo-codex-images {
+  padding: 0 0 10px;
+}
+.repo-codex-image {
+  position: relative;
+  width: 200px;
+  max-width: 100%;
+  margin: 0;
+}
+.repo-codex-image-open {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  height: 162px;
+  min-height: 162px;
+  padding: 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: var(--sidebar);
+  overflow: hidden;
+}
+.repo-codex-image-open img {
+  width: 100%;
+  height: 125px;
+  object-fit: contain;
+  border-radius: 3px;
+}
+.repo-codex-image-open span {
+  display: block;
+  width: 100%;
+  font-size: 10px;
+  color: var(--secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+}
+.repo-codex-draft-images .repo-codex-image {
+  width: 112px;
+}
+.repo-codex-draft-images .repo-codex-image-open img {
+  height: 64px;
+}
+.repo-codex-draft-images .repo-codex-image-open {
+  height: 100px;
+  min-height: 100px;
+}
+.repo-codex-image-remove {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  background: var(--raised);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+}
+.repo-codex-image-expanded img {
+  width: 100%;
+  max-height: 70vh;
+  object-fit: contain;
 }
 .repo-codex-primary {
   padding: 9px 13px;
@@ -500,12 +527,8 @@
 .repo-codex-start {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 12px;
-}
-.repo-codex-start > span {
-  color: var(--muted);
-  font-size: 11px;
 }
 .repo-codex-new {
   padding: 40px 32px;
@@ -520,8 +543,7 @@
   color: var(--muted);
   margin-bottom: 18px;
 }
-.repo-codex-new-heading h2,
-.repo-codex-empty h2 {
+.repo-codex-new-heading h2 {
   font-size: 20px;
   font-weight: 600;
   letter-spacing: -0.02em;
@@ -552,30 +574,6 @@
   justify-content: flex-end;
   gap: 8px;
 }
-.repo-codex-empty {
-  margin: auto;
-  padding: 48px 32px;
-  max-width: 490px;
-  text-align: center;
-}
-.repo-codex-empty > svg {
-  margin: 0 auto 24px;
-  color: var(--muted);
-}
-.repo-codex-empty p {
-  color: var(--secondary);
-  line-height: 1.8;
-  margin: 12px 0 24px;
-}
-.repo-codex-empty > div {
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  gap: 7px;
-  font-size: 10px;
-  color: var(--muted);
-  margin-top: 36px;
-}
 .repo-codex-error {
   padding: 12px 24px;
   background: color-mix(in srgb, var(--red) 6%, transparent);
@@ -604,9 +602,6 @@
   }
 }
 @media (max-width: 900px) {
-  .repo-codex {
-    grid-template-columns: 205px minmax(0, 1fr);
-  }
   .repo-codex-conversation-header {
     padding: 17px 20px;
   }
@@ -621,31 +616,6 @@
   }
 }
 @media (max-width: 640px) {
-  .repo-codex {
-    grid-template-columns: minmax(0, 1fr);
-    height: 760px;
-  }
-  .repo-codex-sidebar {
-    max-height: 185px;
-    border-right: 0;
-    border-bottom: 1px solid var(--border);
-  }
-  .repo-codex-sidebar > header {
-    padding: 8px 16px;
-  }
-  .repo-codex-sidebar > footer,
-  .repo-codex-search {
-    display: none;
-  }
-  .repo-codex-task-item {
-    padding: 8px 12px;
-  }
-  .repo-codex-task-copy > span {
-    margin-top: 2px;
-  }
-  .repo-codex-task-list {
-    min-height: 85px;
-  }
   .repo-codex-conversation-header {
     gap: 8px;
   }
@@ -659,4 +629,38 @@
   .repo-codex-new {
     padding: 24px 20px;
   }
+}
+
+.repo-preset-instructions {
+  border-block: 1px solid var(--border);
+  padding: 12px 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.repo-preset-instructions > summary {
+  cursor: pointer;
+  color: var(--secondary);
+}
+.repo-preset-instructions > summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.repo-preset-instructions > label {
+  margin-top: 16px;
+}
+.repo-codex-new-heading > p {
+  max-width: 62ch;
+  line-height: 1.8;
+}
+.repo-preset-message > summary {
+  cursor: pointer;
+  color: var(--secondary);
+  font-size: 12px;
+}
+.repo-preset-message > summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.repo-preset-message[open] > summary {
+  margin-bottom: 12px;
 }

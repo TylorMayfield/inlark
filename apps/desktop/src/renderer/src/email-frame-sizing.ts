@@ -116,6 +116,12 @@ export function observeEmailFrameSize(
   const body = doc.body
   const view = frame.ownerDocument.defaultView
   if (!body || !view) return () => {}
+  const root = doc.documentElement
+  // While the parent fits the frame, an inner scrollbar must not change the
+  // email's viewport width. WebKit can otherwise cross a newsletter breakpoint
+  // on every height update, alternating desktop and mobile layouts forever.
+  root.style.setProperty('overflow-y', 'hidden', 'important')
+  root.style.setProperty('scrollbar-gutter', 'stable', 'important')
   const syncViewportLengths = intrinsicEmailLayout(doc, view.innerHeight)
   let pending: number | undefined
   let disposed = false
@@ -126,10 +132,23 @@ export function observeEmailFrameSize(
     if (disposed) return
     // No additive buffer: a viewport-sized body plus even 2px grows on every
     // observer delivery. Padding already belongs to the measured border box.
+    // A horizontal scrollbar occupies viewport height, outside the body box.
+    const horizontalScrollbar =
+      root.clientHeight > 0
+        ? Math.max(0, (doc.defaultView?.innerHeight ?? root.clientHeight) - root.clientHeight)
+        : 0
     const height = Math.min(
       maximum,
-      Math.max(minimum, Math.ceil(body.getBoundingClientRect().height), body.scrollHeight),
+      Math.max(
+        minimum,
+        body.offsetHeight + horizontalScrollbar,
+        body.scrollHeight + horizontalScrollbar,
+      ),
     )
+    // Very large messages still need an inner scrollbar beyond the safety cap.
+    const overflow = height >= maximum ? 'auto' : 'hidden'
+    if (root.style.getPropertyValue('overflow-y') !== overflow)
+      root.style.setProperty('overflow-y', overflow, 'important')
     if (height > 0 && frame.style.height !== `${height}px`) frame.style.height = `${height}px`
   }
   const schedule = () => {

@@ -197,7 +197,7 @@ export function RepositoryDependencies({
                 </button>
               ))}
             </div>
-            <label className="repo-package-search">
+            <label className="input-group repo-package-search">
               <Search size={14} aria-hidden />
               <input
                 aria-label="Find a dependency"
