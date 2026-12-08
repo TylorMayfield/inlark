@@ -356,7 +356,15 @@ pub fn email_query(
     let search = query_text(search)?;
     let creds = session(state, account)?;
     let mut imap = imap_session(&creds)?;
-    let page = query_page(&mut imap, &folder_name, folder, position, limit, &search)?;
+    let page = query_page(
+        &mut imap,
+        Some(account),
+        &folder_name,
+        folder,
+        position,
+        limit,
+        &search,
+    )?;
     let _ = imap.logout();
     Ok(page)
 }
@@ -365,6 +373,7 @@ pub fn email_query(
 /// same Gmail conversation identities and pagination as Inbox.
 pub(super) fn query_page<T: std::io::Read + std::io::Write>(
     imap: &mut imap::Session<T>,
+    account: Option<&str>,
     name: &str,
     folder: &str,
     position: u64,
@@ -382,7 +391,7 @@ pub(super) fn query_page<T: std::io::Read + std::io::Write>(
             })
         });
     if grouped {
-        if let Some(page) = threads::folder_page(imap, name, folder, position, limit)? {
+        if let Some(page) = threads::folder_page(imap, account, name, folder, position, limit)? {
             return Ok(page);
         }
     }

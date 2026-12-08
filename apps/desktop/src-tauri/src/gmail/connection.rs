@@ -419,6 +419,7 @@ pub fn disconnect_account(state: &GmailState, account: &str) -> Result<()> {
     slot.generation = slot.generation.wrapping_add(1);
     slot.google_connecting = false;
     slot.credentials.remove(account);
+    super::threads::forget_scans(Some(account));
     Ok(())
 }
 
@@ -434,5 +435,6 @@ pub fn disconnect(state: &GmailState) -> Result<()> {
     }
     slot.credentials.clear();
     slot.remembered.clear();
+    super::threads::forget_scans(None);
     Ok(())
 }

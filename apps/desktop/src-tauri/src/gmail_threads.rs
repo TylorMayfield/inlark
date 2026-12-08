@@ -8,6 +8,7 @@ use imap_proto::{
 use serde::Serialize;
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::{
     collections::BTreeMap,
     io::{Read, Write},
@@ -18,6 +19,80 @@ const MAX_SEARCH_HITS: usize = 5_000;
 const SEARCH_FETCH_BATCH: usize = 400;
 const THREAD_FIELDS: &str = "(UID FLAGS X-GM-THRID X-GM-MSGID)";
 const MAX_HISTORY: usize = 100;
+
+/// Folder scans kept between page requests; each holds a few bytes per message.
+const MAX_SAVED_SCANS: usize = 16;
+
+/// A folder as Gmail last described it. New mail raises UIDNEXT, any flag change raises
+/// HIGHESTMODSEQ, and removals lower EXISTS, so a match means the folder holds the same
+/// messages with the same flags as when it was scanned.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct FolderState {
+    validity: u32,
+    next: u32,
+    exists: u32,
+    modseq: u64,
+}
+
+struct SavedScan {
+    state: FolderState,
+    rows: Arc<Vec<Meta>>,
+    used: u64,
+}
+
+#[derive(Default)]
+struct SavedScans {
+    scans: HashMap<(String, String), SavedScan>,
+    clock: u64,
+}
+
+/// Per account and folder, so paging reuses one scan instead of reading every message's
+/// conversation identity again for each page.
+static SAVED_SCANS: LazyLock<Mutex<SavedScans>> = LazyLock::new(Default::default);
+
+fn saved_scan(account: &str, name: &str, state: FolderState) -> Option<Arc<Vec<Meta>>> {
+    let mut saved = SAVED_SCANS.lock().ok()?;
+    saved.clock += 1;
+    let clock = saved.clock;
+    let scan = saved
+        .scans
+        .get_mut(&(account.to_owned(), name.to_owned()))?;
+    if scan.state != state {
+        return None;
+    }
+    scan.used = clock;
+    Some(scan.rows.clone())
+}
+
+fn save_scan(account: &str, name: &str, state: FolderState, rows: Arc<Vec<Meta>>) {
+    let Ok(mut saved) = SAVED_SCANS.lock() else {
+        return;
+    };
+    saved.clock += 1;
+    let used = saved.clock;
+    let key = (account.to_owned(), name.to_owned());
+    if !saved.scans.contains_key(&key) && saved.scans.len() >= MAX_SAVED_SCANS {
+        if let Some(oldest) = saved
+            .scans
+            .iter()
+            .min_by_key(|(_, scan)| scan.used)
+            .map(|(key, _)| key.clone())
+        {
+            saved.scans.remove(&oldest);
+        }
+    }
+    saved.scans.insert(key, SavedScan { state, rows, used });
+}
+
+/// Drop saved scans for one account, or for every account when `account` is None.
+pub(super) fn forget_scans(account: Option<&str>) {
+    if let Ok(mut saved) = SAVED_SCANS.lock() {
+        match account {
+            Some(account) => saved.scans.retain(|(owner, _), _| owner != account),
+            None => saved.scans.clear(),
+        }
+    }
+}
 
 #[derive(Clone, Copy, Default)]
 struct Meta {
@@ -206,6 +281,7 @@ fn get_summaries<T: Read + Write>(
 
 pub(super) fn folder_page<T: Read + Write>(
     imap: &mut imap::Session<T>,
+    account: Option<&str>,
     name: &str,
     folder: &str,
     position: u64,
@@ -224,7 +300,25 @@ pub(super) fn folder_page<T: Read + Write>(
     }
     // Fail open to the standard message list on very large mailboxes or if
     // the server cannot supply complete metadata. Never hide a folder row.
-    if mailbox.exists > MAX_FOLDER_SCAN || !has_extension(imap) {
+    if mailbox.exists > MAX_FOLDER_SCAN {
+        return Ok(None);
+    }
+    // Without every one of these, a change could go unnoticed: scan each time instead.
+    let state = match (account, mailbox.uid_next, mailbox.highest_mod_seq) {
+        (Some(_), Some(next), Some(modseq)) if next > 0 && modseq > 0 => Some(FolderState {
+            validity: epoch,
+            next,
+            exists: mailbox.exists,
+            modseq,
+        }),
+        _ => None,
+    };
+    if let (Some(account), Some(state)) = (account, state) {
+        if let Some(rows) = saved_scan(account, name, state) {
+            return grouped_page(imap, folder, epoch, position, limit, (*rows).clone()).map(Some);
+        }
+    }
+    if !has_extension(imap) {
         return Ok(None);
     }
     let command = format!("FETCH 1:{} {THREAD_FIELDS}", mailbox.exists);
@@ -235,6 +329,9 @@ pub(super) fn folder_page<T: Read + Write>(
     let unique = rows.iter().map(|row| row.seq).collect::<HashSet<_>>();
     if unique.len() != mailbox.exists as usize || unique.len() != rows.len() {
         return Ok(None);
+    }
+    if let (Some(account), Some(state)) = (account, state) {
+        save_scan(account, name, state, Arc::new(rows.clone()));
     }
     grouped_page(imap, folder, epoch, position, limit, rows).map(Some)
 }
@@ -533,7 +630,7 @@ mod tests {
             a4 OK metadata\r\n{}a5 OK headers\r\n* SEARCH 504\r\na6 OK importance\r\n",
             header(4,504,"newest","")
         ));
-        let page = folder_page(&mut client, "INBOX", &folder_id("INBOX"), 0, 1)
+        let page = folder_page(&mut client, None, "INBOX", &folder_id("INBOX"), 0, 1)
             .unwrap()
             .unwrap();
         assert_eq!(page.total, Some(2));
@@ -549,6 +646,76 @@ mod tests {
         assert!(commands.contains("UID FETCH 504 (UID FLAGS INTERNALDATE BODY.PEEK[HEADER]"));
         assert!(!commands.contains("UID FETCH 501"));
         assert!(!commands.contains(" STORE "));
+    }
+
+    fn cached_inbox(modseq: u64, scan: bool) -> String {
+        let examine = format!(
+            "* 4 EXISTS\r\n* OK [UIDVALIDITY 42] fixture\r\n* OK [UIDNEXT 505] next\r\n\
+             * OK [HIGHESTMODSEQ {modseq}] modseq\r\na2 OK examine\r\n"
+        );
+        if !scan {
+            return format!(
+                "{examine}{}a3 OK headers\r\n* SEARCH\r\na4 OK importance\r\n",
+                header(4, 504, "newest", "")
+            );
+        }
+        format!(
+            "{examine}{CAPABILITY}a3 OK capabilities\r\n\
+             * 1 FETCH (UID 501 FLAGS () X-GM-THRID 70 X-GM-MSGID 6001)\r\n\
+             * 2 FETCH (UID 502 FLAGS () X-GM-THRID 80 X-GM-MSGID 6002)\r\n\
+             * 3 FETCH (UID 503 FLAGS () X-GM-THRID 80 X-GM-MSGID 6003)\r\n\
+             * 4 FETCH (UID 504 FLAGS () X-GM-THRID 90 X-GM-MSGID 6004)\r\n\
+             a4 OK metadata\r\n{}a5 OK headers\r\n* SEARCH\r\na6 OK importance\r\n",
+            header(4, 504, "newest", "")
+        )
+    }
+
+    #[test]
+    fn paging_reuses_a_folder_scan_until_gmail_reports_a_change() {
+        let account = "scan-cache@example.test";
+        let inbox = folder_id("INBOX");
+        let page = |modseq, scan| {
+            let (mut client, log) = wire(cached_inbox(modseq, scan));
+            let page = folder_page(&mut client, Some(account), "INBOX", &inbox, 0, 1)
+                .unwrap()
+                .unwrap();
+            assert_eq!(page.total, Some(3));
+            assert_eq!(page.emails[0].thread_id, "gmail-thread:90");
+            let commands = String::from_utf8(log.lock().unwrap().clone()).unwrap();
+            commands
+        };
+        assert!(page(7, true).contains("FETCH 1:4 (UID FLAGS X-GM-THRID X-GM-MSGID)"));
+        assert!(!page(7, false).contains("FETCH 1:4"));
+        // A flag change anywhere in the folder raises HIGHESTMODSEQ: scan again.
+        assert!(page(8, true).contains("FETCH 1:4 (UID FLAGS X-GM-THRID X-GM-MSGID)"));
+        forget_scans(Some(account));
+        assert!(page(8, true).contains("FETCH 1:4 (UID FLAGS X-GM-THRID X-GM-MSGID)"));
+    }
+
+    #[test]
+    fn a_folder_without_a_change_counter_is_scanned_every_time() {
+        for _ in 0..2 {
+            let (mut client, log) = wire(format!(
+                "* 1 EXISTS\r\n* OK [UIDVALIDITY 42] fixture\r\n* OK [UIDNEXT 502] next\r\n\
+                 a2 OK examine\r\n{CAPABILITY}a3 OK capabilities\r\n\
+                 * 1 FETCH (UID 501 FLAGS () X-GM-THRID 70 X-GM-MSGID 6001)\r\n\
+                 a4 OK metadata\r\n{}a5 OK headers\r\n* SEARCH\r\na6 OK importance\r\n",
+                header(1, 501, "only", "")
+            ));
+            folder_page(
+                &mut client,
+                Some("no-modseq@example.test"),
+                "INBOX",
+                &folder_id("INBOX"),
+                0,
+                1,
+            )
+            .unwrap()
+            .unwrap();
+            assert!(String::from_utf8(log.lock().unwrap().clone())
+                .unwrap()
+                .contains("FETCH 1:1"));
+        }
     }
 
     #[test]
@@ -567,7 +734,8 @@ mod tests {
                  a5 OK metadata\r\n{}a6 OK headers\r\n* SEARCH\r\na7 OK importance\r\n",
                 header(if uid == 504 { 4 } else { 2 }, uid, "latest", "")
             ));
-            let page = mailbox::query_page(&mut client, name, &folder, position, 1, "ALL").unwrap();
+            let page =
+                mailbox::query_page(&mut client, None, name, &folder, position, 1, "ALL").unwrap();
             assert_eq!((page.position, page.total), (position, Some(2)));
             assert_eq!(page.emails.len(), 1);
             let row = &page.emails[0];
@@ -593,7 +761,7 @@ mod tests {
              {}a4 OK headers\r\n* SEARCH\r\na5 OK importance\r\n",
             header(1, 501, "single", "")
         ));
-        let page = mailbox::query_page(&mut client, name, &folder, 0, 30, "ALL").unwrap();
+        let page = mailbox::query_page(&mut client, None, name, &folder, 0, 30, "ALL").unwrap();
         assert_eq!(page.total, Some(1));
         assert_eq!(page.emails[0].thread_size, None);
     }
