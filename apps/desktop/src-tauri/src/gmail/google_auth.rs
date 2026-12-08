@@ -235,6 +235,7 @@ fn connect_checked(
         }),
     )
     .map_err(|_| Error::Storage)?;
+    super::pool::forget(&mut slot, Some(&account_id));
     slot.credentials.insert(account_id.clone(), credentials);
     slot.google_connecting = false;
     let result = connected(&slot, &account_id);

@@ -431,11 +431,7 @@ pub struct Conversation {
 }
 
 pub fn conversation(state: &GmailState, account: &str, id: &str) -> Result<Conversation> {
-    let creds = session(state, account)?;
-    let mut imap = imap_session(&creds)?;
-    let result = read_conversation(&mut imap, id);
-    let _ = imap.logout();
-    result
+    pool::with_session(state, account, |imap| read_conversation(imap, id))
 }
 
 fn read_conversation<T: Read + Write>(
@@ -561,6 +557,19 @@ mod tests {
         }
     }
 
+    /// A scripted connection for the session pool, signed in like [`wire`].
+    fn pooled_wire(script: String) -> (pool::Conn, Arc<Mutex<Vec<u8>>>) {
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let stream: Box<dyn pool::ReadWrite> = Box::new(Wire(
+            Cursor::new(format!("* OK fixture\r\na1 OK login\r\n{script}").into_bytes()),
+            log.clone(),
+        ));
+        let mut client = imap::Client::new(stream);
+        client.read_greeting().unwrap();
+        let session = client.login("test@example.test", "fixture").ok().unwrap();
+        (pool::Conn::new(session, None), log)
+    }
+
     fn wire(script: String) -> (imap::Session<Wire>, Arc<Mutex<Vec<u8>>>) {
         let log = Arc::new(Mutex::new(Vec::new()));
         let mut client = imap::Client::new(Wire(
@@ -573,6 +582,239 @@ mod tests {
             log,
         )
     }
+    /// One page of a plain folder, answered with tags starting at `a{tag}`.
+    fn plain_page(tag: u32) -> String {
+        format!(
+            "* 1 EXISTS\r\n* OK [UIDVALIDITY 42] fixture\r\na{} OK examine\r\n{}a{} OK headers\r\n\
+             * SEARCH\r\na{} OK importance\r\n",
+            tag,
+            header(1, 501, "only", ""),
+            tag + 1,
+            tag + 2
+        )
+    }
+
+    struct Pooled {
+        state: GmailState,
+        account: String,
+        scripts: Vec<String>,
+        connects: usize,
+        logs: Vec<Arc<Mutex<Vec<u8>>>>,
+    }
+
+    impl Pooled {
+        fn new(account: &str, scripts: Vec<String>) -> Self {
+            let state = GmailState::default();
+            sign_in_again(&state, account);
+            Self {
+                state,
+                account: account.to_owned(),
+                scripts,
+                connects: 0,
+                logs: vec![],
+            }
+        }
+
+        fn page(&mut self) -> Result<Page> {
+            let folder = folder_id("Receipts");
+            let (scripts, connects, logs) = (&mut self.scripts, &mut self.connects, &mut self.logs);
+            pool::run(
+                &self.state,
+                &self.account,
+                |_| {
+                    *connects += 1;
+                    let (conn, log) = pooled_wire(scripts.remove(0));
+                    logs.push(log);
+                    Ok(conn)
+                },
+                |imap| mailbox::read_page(imap, "Receipts", &folder, 0, 1),
+            )
+        }
+
+        fn idle(&self) -> usize {
+            self.state.0.lock().unwrap().pool.idle_count(&self.account)
+        }
+
+        fn commands(&self, connection: usize) -> String {
+            String::from_utf8(self.logs[connection].lock().unwrap().clone()).unwrap()
+        }
+    }
+
+    fn sign_in_again(state: &GmailState, account: &str) {
+        state.0.lock().unwrap().credentials.insert(
+            account.to_owned(),
+            Arc::new(CredentialsOnly {
+                account_id: account.to_owned(),
+                username: "test@example.test".to_owned(),
+                password: "fixture".to_owned(),
+                google: None,
+            }),
+        );
+    }
+
+    #[test]
+    fn repeated_page_loads_reuse_one_signed_in_session() {
+        let mut pooled = Pooled::new("gmail-reuse", vec![plain_page(2) + &plain_page(5)]);
+        for _ in 0..2 {
+            assert_eq!(
+                pooled.page().unwrap().emails[0].id,
+                email_id(&folder_id("Receipts"), 42, 501)
+            );
+            assert_eq!(pooled.idle(), 1);
+        }
+        assert_eq!(pooled.connects, 1);
+        // Each borrower opens its own folder instead of trusting an earlier selection.
+        let commands = pooled.commands(0);
+        assert_eq!(commands.matches("EXAMINE \"Receipts\"").count(), 2);
+        assert!(!commands.contains("NOOP"));
+        assert!(!commands.contains("LOGOUT"));
+    }
+
+    #[test]
+    fn a_dead_pooled_session_is_replaced_and_the_request_retried_once() {
+        // Gmail closes the first connection after one page; the next read and NOOP hit EOF.
+        let mut pooled = Pooled::new("gmail-dead", vec![plain_page(2), plain_page(2)]);
+        pooled.page().unwrap();
+        pooled.page().unwrap();
+        assert_eq!(pooled.connects, 2);
+        assert!(pooled.commands(0).contains("a5 EXAMINE \"Receipts\""));
+        assert!(pooled.commands(0).contains("a6 NOOP"));
+        assert_eq!(pooled.idle(), 1);
+    }
+
+    #[test]
+    fn a_failed_request_on_a_live_session_is_not_retried() {
+        let mut pooled = Pooled::new(
+            "gmail-live",
+            vec![plain_page(2) + "a5 NO [NONEXISTENT] Unknown folder\r\na6 OK noop\r\n"],
+        );
+        pooled.page().unwrap();
+        assert_eq!(
+            pooled.page().err().unwrap(),
+            "Gmail could not open that folder."
+        );
+        assert_eq!(pooled.connects, 1);
+        // The answer was genuine, so the session stays available.
+        assert_eq!(pooled.idle(), 1);
+    }
+
+    #[test]
+    fn a_permanent_rejection_of_a_pooled_session_is_not_retried() {
+        let refused = "NO [AUTHENTICATIONFAILED] Invalid credentials\r\n";
+        // Checked after a long idle.
+        let mut pooled = Pooled::new("gmail-refused", vec![plain_page(2) + "a5 " + refused]);
+        pooled.page().unwrap();
+        pooled
+            .state
+            .0
+            .lock()
+            .unwrap()
+            .pool
+            .age(std::time::Duration::from_secs(2 * 60));
+        assert!(pooled.page().is_err());
+        assert_eq!((pooled.connects, pooled.idle()), (1, 0));
+        // Checked after a failed request: the request's own error is kept.
+        let mut pooled = Pooled::new(
+            "gmail-refused-later",
+            vec![plain_page(2) + "a5 NO [NONEXISTENT] Unknown folder\r\na6 " + refused],
+        );
+        pooled.page().unwrap();
+        assert_eq!(
+            pooled.page().err().unwrap(),
+            "Gmail could not open that folder."
+        );
+        assert_eq!((pooled.connects, pooled.idle()), (1, 0));
+    }
+
+    #[test]
+    fn a_long_idle_session_is_checked_before_reuse_and_expires_later() {
+        let mut pooled = Pooled::new(
+            "gmail-idle",
+            vec![
+                plain_page(2) + "a5 OK noop\r\n" + &plain_page(6),
+                plain_page(2),
+            ],
+        );
+        pooled.page().unwrap();
+        pooled
+            .state
+            .0
+            .lock()
+            .unwrap()
+            .pool
+            .age(std::time::Duration::from_secs(2 * 60));
+        pooled.page().unwrap();
+        assert!(pooled.commands(0).contains("a5 NOOP"));
+        assert_eq!(pooled.connects, 1);
+        pooled
+            .state
+            .0
+            .lock()
+            .unwrap()
+            .pool
+            .age(std::time::Duration::from_secs(10 * 60));
+        pooled.page().unwrap();
+        assert_eq!(pooled.connects, 2);
+    }
+
+    #[test]
+    fn disconnecting_or_signing_in_again_drops_pooled_sessions() {
+        let mut pooled = Pooled::new(
+            "gmail-gone",
+            vec![plain_page(2), plain_page(2), plain_page(2)],
+        );
+        pooled.page().unwrap();
+        // New credentials for the same account never inherit the old session.
+        sign_in_again(&pooled.state, "gmail-gone");
+        pooled.page().unwrap();
+        assert_eq!(pooled.connects, 2);
+        assert_eq!(pooled.idle(), 1);
+        disconnect_account(&pooled.state, "gmail-gone").unwrap();
+        assert_eq!(pooled.idle(), 0);
+        assert_eq!(
+            pooled.page().err().unwrap(),
+            "This Gmail account is not connected."
+        );
+        sign_in_again(&pooled.state, "gmail-gone");
+        pooled.page().unwrap();
+        assert_eq!(pooled.connects, 3);
+        // `disconnect` also clears every account's saved scans, which other tests share.
+        pool::forget(&mut pooled.state.0.lock().unwrap(), None);
+        assert_eq!(pooled.idle(), 0);
+    }
+
+    #[test]
+    fn concurrent_borrowers_never_share_a_session() {
+        let state = GmailState::default();
+        sign_in_again(&state, "gmail-busy");
+        let connects = std::sync::atomic::AtomicUsize::new(0);
+        let folder = folder_id("Receipts");
+        // The outer request still holds its session while the inner one runs.
+        pool::run(
+            &state,
+            "gmail-busy",
+            |_| {
+                connects.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Ok(pooled_wire(plain_page(2)).0)
+            },
+            |outer| {
+                pool::run(
+                    &state,
+                    "gmail-busy",
+                    |_| {
+                        connects.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        Ok(pooled_wire(plain_page(2)).0)
+                    },
+                    |inner| mailbox::read_page(inner, "Receipts", &folder, 0, 1),
+                )?;
+                mailbox::read_page(outer, "Receipts", &folder, 0, 1)
+            },
+        )
+        .unwrap();
+        assert_eq!(connects.into_inner(), 2);
+        assert_eq!(state.0.lock().unwrap().pool.idle_count("gmail-busy"), 2);
+    }
+
     #[test]
     fn project_links_identity_and_reopens_a_verified_uid_after_archive() {
         let (mut stale, log) =
@@ -877,11 +1119,7 @@ mod tests {
 /// Return only Gmail's server-issued conversation identity, after verifying the
 /// original mailbox generation. Mailbox UIDs are deliberately not persisted.
 pub fn project_thread_key(state: &GmailState, account: &str, id: &str) -> Result<String> {
-    let creds = session(state, account)?;
-    let mut imap = imap_session(&creds)?;
-    let result = project_thread_key_at(&mut imap, id);
-    let _ = imap.logout();
-    result
+    pool::with_session(state, account, |imap| project_thread_key_at(imap, id))
 }
 
 fn project_thread_key_at<T: Read + Write>(imap: &mut imap::Session<T>, id: &str) -> Result<String> {
@@ -900,11 +1138,9 @@ fn project_thread_key_at<T: Read + Write>(imap: &mut imap::Session<T>, id: &str)
 }
 
 pub fn project_resolve_thread(state: &GmailState, account: &str, thread: u64) -> Result<String> {
-    let creds = session(state, account)?;
-    let mut imap = imap_session(&creds)?;
-    let result = project_resolve_thread_at(&mut imap, thread);
-    let _ = imap.logout();
-    result
+    pool::with_session(state, account, |imap| {
+        project_resolve_thread_at(imap, thread)
+    })
 }
 
 fn project_resolve_thread_at<T: Read + Write>(
