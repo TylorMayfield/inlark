@@ -98,17 +98,17 @@
   min-height: 0;
   min-width: 0;
   overflow: auto;
-  padding: 15px 24px 20px;
+  padding: 8px 8px 20px;
 }
 .qa-status-line {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px 18px;
-  min-height: 27px;
-  margin-bottom: 17px;
+  min-height: 30px;
+  padding: 0 12px;
   color: var(--secondary);
-  font-size: 11px;
+  font-size: 12px;
 }
 .qa-status-line > span,
 .qa-status-line > button {
@@ -128,7 +128,9 @@
 }
 .qa-source-list > h3,
 .qa-issue-list > h3 {
-  margin: 0 0 8px;
+  margin: 0;
+  padding: 14px 12px 8px;
+  border-bottom: 1px solid var(--border);
   color: var(--muted);
   font-size: 11px;
   font-weight: 500;
@@ -137,9 +139,9 @@
   display: flex;
   align-items: center;
   gap: 10px;
+  min-height: 40px;
   border-radius: 6px;
-  margin-inline: -10px;
-  padding: 0 10px;
+  padding: 0 8px 0 12px;
 }
 .qa-source-row:hover,
 .qa-source-row:focus-within {
@@ -147,24 +149,31 @@
 }
 .qa-source-open {
   display: grid;
-  grid-template-columns: 18px minmax(0, 1fr) 68px 14px;
+  grid-template-columns: 16px minmax(0, 1fr) 68px;
   align-items: center;
   column-gap: 12px;
   min-width: 0;
   flex: 1;
-  padding: 12px 0;
+  padding: 9px 0;
   text-align: left;
   color: var(--muted);
   border-radius: 5px;
 }
+.qa-source-open > svg:last-child {
+  display: none;
+}
 .qa-row-copy {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
   min-width: 0;
 }
 .qa-row-copy > div {
-  display: flex;
+  display: grid;
+  grid-template-columns: 160px 96px;
+  flex: none;
   align-items: baseline;
-  flex-wrap: wrap;
-  gap: 7px 12px;
+  gap: 12px;
 }
 .qa-row-copy strong {
   color: var(--strong);
@@ -174,9 +183,10 @@
 }
 .qa-row-state {
   color: var(--muted);
-  font-size: 10px;
+  font-size: 11px;
   line-height: 1.6;
   text-transform: capitalize;
+  white-space: nowrap;
 }
 .qa-row-state[data-state='failed'] {
   color: var(--red);
@@ -193,13 +203,14 @@
   color: var(--accent);
 }
 .qa-row-copy p {
-  margin-top: 3px;
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
   color: var(--muted);
-  font-size: 11px;
-  line-height: 1.7;
+  font-size: 12px;
+  line-height: 1.6;
 }
 .qa-source-open time {
   text-align: right;
@@ -208,42 +219,44 @@
   font-variant-numeric: tabular-nums;
 }
 .qa-row-action {
-  min-width: 68px;
-  padding: 5px 8px;
+  min-width: 76px;
+  padding: 4px 8px;
   border: 1px solid transparent;
   border-radius: 5px;
   color: var(--secondary);
   font-size: 11px;
   white-space: nowrap;
+  opacity: 0;
 }
 .qa-source-row:hover .qa-row-action,
 .qa-source-row:focus-within .qa-row-action {
   border-color: var(--border-strong);
   background: var(--surface);
+  opacity: 1;
 }
 .qa-row-action:hover {
   color: var(--strong);
 }
 .qa-behavior-list {
-  margin-top: 21px;
-  padding-top: 18px;
-  border-top: 1px solid var(--border);
+  margin-top: 10px;
 }
 .qa-issue-list {
-  margin-top: 22px;
-  padding-top: 18px;
-  border-top: 1px solid var(--border);
+  margin-top: 10px;
 }
 .qa-issue-list > button:not(.qa-quiet-action) {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   width: 100%;
   min-width: 0;
-  padding: 9px 0;
-  border-radius: 4px;
+  min-height: 40px;
+  padding: 0 12px;
+  border-radius: 6px;
   text-align: left;
   color: var(--muted);
+}
+.qa-issue-list > button:not(.qa-quiet-action):hover {
+  background: var(--hover);
 }
 .qa-issue-list strong {
   flex: none;
@@ -265,7 +278,8 @@
 .qa-overview-footer {
   display: flex;
   gap: 22px;
-  margin-top: 24px;
+  margin-top: 20px;
+  padding: 0 12px;
 }
 .qa-overview-footer button {
   display: inline-flex;
@@ -491,7 +505,7 @@
     max-width: 145px;
   }
   .qa-source-open {
-    grid-template-columns: 18px minmax(0, 1fr) 14px;
+    grid-template-columns: 16px minmax(0, 1fr);
   }
   .qa-source-open time {
     display: none;
@@ -507,8 +521,8 @@
   .qa-toolbar {
     padding-inline: 16px;
   }
-  .qa-overview {
-    padding-inline: 18px;
+  .qa-row-copy {
+    display: block;
   }
   .qa-toolbar-actions {
     gap: 3px;
