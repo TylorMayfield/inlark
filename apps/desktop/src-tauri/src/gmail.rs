@@ -41,6 +41,7 @@ use model::{Account, Folder, SmartCategory};
 pub use model::{Address, Connected, Email, Folders, Identity, Page, SendOutcome};
 
 mod connection;
+mod pool;
 use connection::*;
 pub use connection::{
     connect, disconnect, disconnect_account, require_account, restore, GmailState,

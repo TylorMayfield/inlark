@@ -25,6 +25,13 @@ import { EvidenceLabel, QaEntryDetails, QaIssueDetails, QaIssueAction } from './
 import { QaNewRun, type QaRunRequest } from './QaNewRun'
 import { QaScreens } from './QaScreens'
 import './qa-hub.css'
+import {
+  activeHistoryEntry,
+  runHistoryKey,
+  stringListPreference,
+  unavailableEvidenceKey,
+  visibleHistory,
+} from './history'
 
 const tabs: { id: QaHubTab; label: string }[] = [
   { id: 'overview', label: 'Overview' },
@@ -84,6 +91,19 @@ export function QaWorkspace({
   const [scope, setScope] = useRepositoryPreference(accountId, 'qa-app', '', stringPreference)
   const [tab, setTab] = useRepositoryPreference<QaHubTab>(accountId, 'qa-tab', 'overview', qaHubTab)
   const [query, setQuery] = useState('')
+  const [clearedHistory, setClearedHistory] = useRepositoryPreference<string[]>(
+    accountId,
+    'qa-cleared-history',
+    [],
+    stringListPreference,
+  )
+  const [dismissedEvidence, setDismissedEvidence] = useRepositoryPreference<string[]>(
+    accountId,
+    'qa-dismissed-evidence',
+    [],
+    stringListPreference,
+  )
+  const [historyNotice, setHistoryNotice] = useState('')
   const [selection, setSelection] = useState<QaSelection | null>(null)
   const [newRun, setNewRun] = useState<QaRunRequest | null>(null)
   const [limit, setLimit] = useState(50)
@@ -91,6 +111,9 @@ export function QaWorkspace({
   const panel = useRef<HTMLElement>(null)
   const runButton = useRef<HTMLButtonElement>(null)
   const activeScope = apps.some((app) => app.repository.id === scope) ? scope : ''
+  useEffect(() => {
+    setHistoryNotice('')
+  }, [accountId, activeScope, query])
   useEffect(() => {
     panel.current?.focus({ preventScroll: true })
   }, [selection?.key])
@@ -114,9 +137,13 @@ export function QaWorkspace({
     ? snapshots.find((snapshot) => snapshot.app.repository.id === selectedEntry.appId)
     : undefined
   const anyLoading = loading || snapshots.some((snapshot) => snapshot.loading)
-  const unavailable = snapshots.filter(
+  const allUnavailable = snapshots.filter(
     (snapshot) => snapshot.errors.length || (snapshot.status === undefined && !snapshot.loading),
   )
+  const unavailable = allUnavailable.filter(
+    (snapshot) => !dismissedEvidence.includes(unavailableEvidenceKey(snapshot)),
+  )
+  const dismissedCount = allUnavailable.length - unavailable.length
   const unattached = snapshots.filter((snapshot) => snapshot.status === null)
   const runs = entries.filter((entry) => !['flow', 'screen'].includes(entry.kind))
   const blocked = snapshots
@@ -273,9 +300,20 @@ export function QaWorkspace({
   const visibleIssues = issues.filter((issue) =>
     matching(`${issue.title} ${issue.detail} ${issue.source} ${appName(issue.entry.appId)}`),
   )
-  const visibleRuns = runs.filter((entry) =>
+  const visibleRuns = visibleHistory(runs, clearedHistory).filter((entry) =>
     matching(`${entry.title} ${entry.source} ${entry.branch ?? ''} ${appName(entry.appId)}`),
   )
+  const clearableRuns = visibleRuns.filter((entry) => !activeHistoryEntry(entry))
+  const clearedInScope = runs.some((entry) => clearedHistory.includes(runHistoryKey(entry)))
+  function clearHistory() {
+    const keys = clearableRuns.map(runHistoryKey)
+    setClearedHistory((previous) => [...new Set([...previous, ...keys])])
+    if (selectedEntry && keys.includes(runHistoryKey(selectedEntry))) closeDetails()
+    setHistoryNotice(
+      `${keys.length} completed ${keys.length === 1 ? 'run cleared' : 'runs cleared'} from history. Findings and evidence are preserved.`,
+    )
+    setLimit(50)
+  }
   const flowEntries = entries
     .filter((entry): entry is Extract<QaEntry, { kind: 'flow' }> => entry.kind === 'flow')
     .filter((entry) => matching(`${entry.title} ${entry.value.goal} ${appName(entry.appId)}`))
@@ -395,9 +433,33 @@ export function QaWorkspace({
                       {snapshot.errors.map((message, index) => (
                         <p key={index}>{message}</p>
                       ))}
+                      <button
+                        type="button"
+                        className="qa-hub-button"
+                        aria-label={`Dismiss unavailable evidence for ${snapshot.app.repository.name}`}
+                        onClick={() =>
+                          setDismissedEvidence((previous) => [
+                            ...new Set([...previous, unavailableEvidenceKey(snapshot)]),
+                          ])
+                        }
+                      >
+                        Dismiss
+                      </button>
                     </div>
                   ))}
                 </details>
+              )}
+              {dismissedCount > 0 && (
+                <button
+                  type="button"
+                  className="qa-hub-button"
+                  onClick={() => {
+                    const keys = new Set(allUnavailable.map(unavailableEvidenceKey))
+                    setDismissedEvidence((previous) => previous.filter((key) => !keys.has(key)))
+                  }}
+                >
+                  Show {dismissedCount} dismissed {dismissedCount === 1 ? 'warning' : 'warnings'}
+                </button>
               )}
               {!!unattached.length && (
                 <div className="qa-hub-attach">
@@ -804,7 +866,29 @@ export function QaWorkspace({
                 <section className="qa-hub-section">
                   <div className="qa-hub-section-title">
                     <h2>Run history</h2>
+                    <button
+                      type="button"
+                      disabled={!clearableRuns.length}
+                      title="Clear completed runs matching the current app and search from this history list. Findings and evidence are preserved."
+                      onClick={clearHistory}
+                    >
+                      Clear history
+                    </button>
                   </div>
+                  {historyNotice && <p role="status">{historyNotice}</p>}
+                  {clearedInScope && (
+                    <button
+                      type="button"
+                      className="qa-hub-button"
+                      onClick={() => {
+                        const keys = new Set(runs.map(runHistoryKey))
+                        setClearedHistory((previous) => previous.filter((key) => !keys.has(key)))
+                        setHistoryNotice('Run history restored.')
+                      }}
+                    >
+                      Restore cleared history
+                    </button>
+                  )}
                   {visibleRuns.length ? (
                     <>
                       {entryTable(visibleRuns.slice(0, limit))}
@@ -820,10 +904,16 @@ export function QaWorkspace({
                     </>
                   ) : (
                     empty(
-                      query ? 'No matching runs' : 'No runs recorded yet',
+                      query
+                        ? 'No matching runs'
+                        : clearedInScope
+                          ? 'History cleared'
+                          : 'No runs recorded yet',
                       query
                         ? 'Try another app, scanner, or branch.'
-                        : 'Start a scan, run a Maestro test, or explore a flow. Its progress and results will stay here.',
+                        : clearedInScope
+                          ? 'New runs will appear here. You can restore cleared history at any time.'
+                          : 'Start a scan, run a Maestro test, or explore a flow. Its progress and results will stay here.',
                     )
                   )}
                 </section>

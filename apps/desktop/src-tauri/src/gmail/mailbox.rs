@@ -1,7 +1,7 @@
 use super::{
-    files, imap_session, reference_ids, session, threads, unsubscribe, valid_message_id, Address,
-    Email, Folder, Folders, GmailState, Identity, Page, Result, SmartCategory, HEADERS,
-    MAX_QUERY_RESULTS, USER_IDENTITY,
+    files, pool, reference_ids, session, threads, unsubscribe, valid_message_id, Address, Email,
+    Folder, Folders, GmailState, Identity, Page, Result, SmartCategory, HEADERS, MAX_QUERY_RESULTS,
+    USER_IDENTITY,
 };
 use mailparse::{MailAddr, MailHeaderMap};
 use serde_json::{json, Value};
@@ -80,11 +80,7 @@ pub(super) fn folder_role(
 }
 
 pub fn mailboxes(state: &GmailState, account: &str) -> Result<Folders> {
-    let creds = session(state, account)?;
-    let mut imap = imap_session(&creds)?;
-    let result = list_folders(&mut imap)?;
-    let _ = imap.logout();
-    Ok(result)
+    pool::with_session(state, account, list_folders)
 }
 
 pub(super) fn list_folders<T: std::io::Read + std::io::Write>(
@@ -355,19 +351,17 @@ pub fn email_query(
     }
     let folder_name = folder_name(folder)?;
     let search = query_text(search)?;
-    let creds = session(state, account)?;
-    let mut imap = imap_session(&creds)?;
-    let page = query_page(
-        &mut imap,
-        Some(account),
-        &folder_name,
-        folder,
-        position,
-        limit,
-        &search,
-    )?;
-    let _ = imap.logout();
-    Ok(page)
+    pool::with_session(state, account, |imap| {
+        query_page(
+            imap,
+            Some(account),
+            &folder_name,
+            folder,
+            position,
+            limit,
+            &search,
+        )
+    })
 }
 
 /// Resolve special-use roles on the server so localized Starred folders use the
@@ -444,11 +438,7 @@ pub(super) fn read_page<T: std::io::Read + std::io::Write>(
     })
 }
 pub fn email_get(state: &GmailState, account: &str, id: &str) -> Result<Email> {
-    let creds = session(state, account)?;
-    let mut imap = imap_session(&creds)?;
-    let result = read_email(&mut imap, id)?;
-    let _ = imap.logout();
-    Ok(result)
+    pool::with_session(state, account, |imap| read_email(imap, id))
 }
 
 pub(super) fn read_email<T: std::io::Read + std::io::Write>(

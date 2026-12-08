@@ -1,5 +1,5 @@
 //! Gmail MIME part metadata and explicit bounded part retrieval.
-use super::{email_location, imap_session, mailbox_epoch, session, GmailState, Result, MAX_BODY};
+use super::{email_location, mailbox_epoch, GmailState, Result, MAX_BODY};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use imap_proto::types::{
     BodyContentCommon, BodyContentSinglePart, BodyParams, BodyStructure, ContentEncoding,
@@ -336,11 +336,9 @@ pub fn attachment_get(
     {
         return Err("Invalid Gmail attachment.");
     }
-    let creds = session(state, account)?;
-    let mut imap = imap_session(&creds)?;
-    let result = read_attachment(&mut imap, email_id, part_id);
-    let _ = imap.logout();
-    result
+    super::pool::with_session(state, account, |imap| {
+        read_attachment(imap, email_id, part_id)
+    })
 }
 
 pub(super) fn read_attachment<T: Read + Write>(

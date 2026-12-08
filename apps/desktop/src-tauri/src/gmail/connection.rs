@@ -21,6 +21,7 @@ pub(super) struct SessionSlot {
     pub(super) google_connecting: bool,
     pub(super) credentials: BTreeMap<String, Arc<CredentialsOnly>>,
     pub(super) remembered: BTreeMap<String, SavedLogin>,
+    pub(super) pool: super::pool::Pool,
 }
 #[derive(Clone, Default)]
 pub struct GmailState(
@@ -156,6 +157,21 @@ pub(super) fn app_password(password: &str) -> Result<String> {
 }
 
 pub(super) fn imap_session(credentials: &CredentialsOnly) -> Result<Imap> {
+    let (stream, _) = tls_stream()?;
+    sign_in(stream, credentials)
+}
+
+/// A signed-in session for the pool, with a handle on its socket for quick probes.
+pub(super) fn pooled_session(credentials: &CredentialsOnly) -> Result<super::pool::Conn> {
+    let (stream, socket) = tls_stream()?;
+    let stream: Box<dyn super::pool::ReadWrite> = Box::new(stream);
+    Ok(super::pool::Conn::new(
+        sign_in(stream, credentials)?,
+        socket,
+    ))
+}
+
+fn tls_stream() -> Result<(native_tls::TlsStream<TcpStream>, Option<TcpStream>)> {
     let tls = TlsConnector::new().map_err(|_| "Could not initialize trusted TLS certificates.")?;
     let addresses = (IMAP_HOST, 993)
         .to_socket_addrs()
@@ -168,9 +184,17 @@ pub(super) fn imap_session(credentials: &CredentialsOnly) -> Result<Imap> {
         .map_err(|_| "Could not initialize Gmail IMAP.")?;
     tcp.set_write_timeout(Some(TIMEOUT))
         .map_err(|_| "Could not initialize Gmail IMAP.")?;
+    let socket = tcp.try_clone().ok();
     let stream = tls
         .connect(IMAP_HOST, tcp)
         .map_err(|_| "Gmail's secure IMAP connection could not be verified.")?;
+    Ok((stream, socket))
+}
+
+fn sign_in<T: std::io::Read + std::io::Write>(
+    stream: T,
+    credentials: &CredentialsOnly,
+) -> Result<imap::Session<T>> {
     let mut client = imap::Client::new(stream);
     client
         .read_greeting()
@@ -385,6 +409,7 @@ pub(super) fn connect_checked(
             google: None,
         }),
     )?;
+    super::pool::forget(&mut slot, Some(&account_id));
     slot.credentials.insert(account_id.clone(), credential);
     Ok(connected(&slot, &account_id))
 }
@@ -420,6 +445,7 @@ pub fn disconnect_account(state: &GmailState, account: &str) -> Result<()> {
     slot.google_connecting = false;
     slot.credentials.remove(account);
     super::threads::forget_scans(Some(account));
+    super::pool::forget(&mut slot, Some(account));
     Ok(())
 }
 
@@ -436,5 +462,6 @@ pub fn disconnect(state: &GmailState) -> Result<()> {
     slot.credentials.clear();
     slot.remembered.clear();
     super::threads::forget_scans(None);
+    super::pool::forget(&mut slot, None);
     Ok(())
 }
