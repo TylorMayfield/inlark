@@ -31,6 +31,17 @@ export const nativeMailKeys = {
     [...nativeMailScope(provider, accountId), 'identities'] as const,
 }
 
+/** Conversations one mailbox page shows. */
+export const nativeMailPageSize = 30
+/**
+ * Rows fetched past a page. Archiving or trashing hides rows at once, and these fill the gap
+ * straight away instead of leaving it empty until the provider confirms and the page reloads.
+ */
+export const nativeMailPageReserve = nativeMailPageSize
+/** The one Inbox query that Home, preloading and the first Inbox page share. */
+export const nativeInboxWindow = (preloadCount: number) =>
+  Math.max(nativeMailPageSize + nativeMailPageReserve, preloadCount)
+
 export const nativeMailRefreshInterval = 60_000
 const maxAge = 7 * 86400_000
 const maxQueries = 80
@@ -167,11 +178,11 @@ export class NativeMailCache {
       predicate: ({ queryKey: key, state }) =>
         key[3] === 'list' && key[4] === inboxId && key[5] === 0 && key[7] === '' && !!state.data,
     })
-    // Prefer the current preload window over the separate 30-message inbox view.
+    // Prefer the current shared Inbox window over pages kept from other window sizes.
     inboxPages.sort(
       (a, b) =>
-        Number(b.queryKey[6] === Math.max(30, preloadCount)) -
-          Number(a.queryKey[6] === Math.max(30, preloadCount)) ||
+        Number(b.queryKey[6] === nativeInboxWindow(preloadCount)) -
+          Number(a.queryKey[6] === nativeInboxWindow(preloadCount)) ||
         b.state.dataUpdatedAt - a.state.dataUpdatedAt,
     )
     const recentInbox = inboxPages[0]?.state.data as NativeList | undefined

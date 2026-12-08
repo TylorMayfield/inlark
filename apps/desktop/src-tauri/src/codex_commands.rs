@@ -1,4 +1,4 @@
-use crate::codex_hook::{CodexHook, EmailContext, Status};
+use crate::codex_hook::{CodexHook, EmailContext, Provider, Status};
 use crate::codex_mail::{MailSearchPlan, MailboxContext};
 use std::sync::Arc;
 use tauri::State;
@@ -10,7 +10,7 @@ async fn alongside<T: Send + 'static>(
 ) -> Result<T> {
     tauri::async_runtime::spawn_blocking(job)
         .await
-        .map_err(|_| "The Codex operation could not finish.")?
+        .map_err(|_| "The assistant operation could not finish.")?
 }
 
 #[tauri::command]
@@ -23,6 +23,27 @@ pub async fn codex_enabled(state: State<'_, Arc<CodexHook>>) -> Result<bool> {
 pub async fn codex_set_enabled(state: State<'_, Arc<CodexHook>>, enabled: bool) -> Result<()> {
     let state = state.inner().clone();
     alongside(move || state.set(enabled)).await
+}
+
+#[tauri::command]
+pub async fn assistant_provider(state: State<'_, Arc<CodexHook>>) -> Result<Provider> {
+    let state = state.inner().clone();
+    alongside(move || state.provider()).await
+}
+
+#[tauri::command]
+pub async fn assistant_set_provider(
+    state: State<'_, Arc<CodexHook>>,
+    provider: Provider,
+) -> Result<()> {
+    let state = state.inner().clone();
+    alongside(move || state.set_provider(provider)).await
+}
+
+#[tauri::command]
+pub async fn claude_set_key(state: State<'_, Arc<CodexHook>>, key: Option<String>) -> Result<()> {
+    let state = state.inner().clone();
+    alongside(move || state.set_claude_key(key)).await
 }
 
 #[tauri::command]
@@ -58,12 +79,20 @@ pub async fn codex_task_run(
     state: State<'_, Arc<CodexHook>>,
     revenuecat: State<'_, Arc<inlark_tauri_preview::revenuecat::RevenueCat>>,
     prompt: String,
+    include_revenuecat: bool,
 ) -> Result<String> {
     crate::codex_hook::validate_prompt(&prompt)?;
     if !state.enabled()? {
-        return Err("Enable Codex in Settings first.");
+        return Err("Enable the assistant in Settings first.");
     }
-    let context = revenuecat.assistant_context().await;
+    // The provider chosen at submission must be the one that receives the task.
+    let provider = state.provider()?;
+    // RevenueCat is read and shared only when the user switched it on for this task.
+    let context = if include_revenuecat {
+        Some(revenuecat.assistant_context().await)
+    } else {
+        None
+    };
     let state = state.inner().clone();
-    alongside(move || state.run_task(prompt, context)).await
+    alongside(move || state.run_task(prompt, context, provider)).await
 }

@@ -604,6 +604,49 @@
   text-align: right;
   color: var(--muted);
 }
+.tasks-share {
+  display: flex;
+  flex: 1 0 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  cursor: pointer;
+}
+.tasks-share input {
+  appearance: none;
+  width: 28px;
+  height: 16px;
+  flex: none;
+  padding: 2px;
+  border-radius: 999px;
+  background: var(--border-strong);
+  cursor: pointer;
+}
+.tasks-share input::before {
+  content: '';
+  display: block;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #fff;
+  transition: translate 120ms;
+}
+.tasks-share input:checked {
+  background: var(--accent-solid);
+}
+.tasks-share input:checked::before {
+  translate: 12px;
+}
+.tasks-share input:focus-visible {
+  outline: 2px solid var(--accent-solid);
+  outline-offset: 2px;
+}
+.tasks-share small {
+  margin-left: auto;
+  font-size: 10px;
+  color: var(--muted);
+}
 .tasks-editor {
   flex: 1;
   display: flex;

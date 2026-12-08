@@ -1,3 +1,5 @@
+import { useAssistantName } from '../CodexControls'
+import { RevenueCatSwitch, useRevenueCatSharing } from './RevenueCatSwitch'
 import { useEffect, useRef, useState } from 'react'
 import { Dropdown, IconButton, MenuItem, Modal } from '@inlark/ui'
 import {
@@ -39,16 +41,19 @@ import {
 import './tasks.css'
 
 export type TaskCodeTarget = TaskCodeLink & { taskId?: string }
-const runLabel = (task: WorkspaceTask) =>
-  task.handoff
+const runLabel = (task: WorkspaceTask, assistant: string) => {
+  // Repository handoffs always run the Codex CLI.
+  const name = task.handoff?.kind === 'repository' ? 'Codex' : assistant
+  return task.handoff
     ? {
-        queued: 'Ready for Codex',
-        running: 'Codex is working',
+        queued: `Ready for ${name}`,
+        running: `${name} is working`,
         completed: 'Ready to review',
         failed: 'Needs attention',
         interrupted: 'Interrupted',
       }[task.handoff.state]
     : ''
+}
 function dueLabel(due: string, today: string) {
   if (!due) return 'No due date'
   if (due === today) return 'Today'
@@ -84,6 +89,8 @@ export function TasksWorkspace({
   openCalendar: (request?: CalendarRequest) => void
   openRequest?: { id: string; sequence: number }
 }) {
+  const assistant = useAssistantName()
+  const revenueCat = useRevenueCatSharing()
   const [selectedId, setSelectedId] = useRepositoryPreference(
     'workspace-tasks',
     'selected',
@@ -231,7 +238,7 @@ export function TasksWorkspace({
             disabled={busy || !planner}
           >
             <Sparkles size={14} aria-hidden />
-            Create with Codex
+            Create with {assistant}
           </button>
           <button
             ref={newButton}
@@ -370,7 +377,7 @@ export function TasksWorkspace({
                           disabled={taskBusy}
                           title={
                             task.handoff?.state === 'running'
-                              ? 'Codex is working on this task'
+                              ? `${task.handoff.kind === 'repository' ? 'Codex' : assistant} is working on this task`
                               : undefined
                           }
                           onClick={() => void complete(task)}
@@ -398,7 +405,7 @@ export function TasksWorkspace({
                             {task.handoff && (
                               <span data-state={task.handoff.state} className="tasks-run-state">
                                 {task.handoff.state === 'running' && <i />}
-                                {runLabel(task)}
+                                {runLabel(task, assistant)}
                               </span>
                             )}
                             {task.repeat !== 'none' && (
@@ -608,7 +615,7 @@ export function TasksWorkspace({
                           }
                         >
                           <Sparkles size={13} aria-hidden />
-                          Plan with Codex
+                          Plan with {assistant}
                         </button>
                       )}
                       {!!scheduled.length && (
@@ -654,12 +661,12 @@ export function TasksWorkspace({
                     {selected.handoff && (
                       <section
                         className="tasks-handoff"
-                        aria-label="Codex progress"
+                        aria-label="Task progress"
                         data-state={selected.handoff.state}
                       >
                         <header>
                           <Terminal size={15} aria-hidden />
-                          <strong>{runLabel(selected)}</strong>
+                          <strong>{runLabel(selected, assistant)}</strong>
                           {selected.handoff.state === 'running' && (
                             <RefreshCw size={13} className="tasks-spinning" aria-hidden />
                           )}
@@ -693,10 +700,10 @@ export function TasksWorkspace({
                         ) : (
                           <p>
                             {selected.handoff.state === 'running'
-                              ? 'Codex is preparing a response…'
+                              ? `${assistant} is preparing a response…`
                               : selected.handoff.state === 'interrupted'
                                 ? 'The response was interrupted when inlark closed. You can try again.'
-                                : 'Codex could not finish this task. Check its connection and try again.'}
+                                : `${assistant} could not finish this task. Check its connection and try again.`}
                           </p>
                         )}
                       </section>
@@ -704,6 +711,16 @@ export function TasksWorkspace({
                   </div>
                   {!selected.completedAt && (
                     <footer className="tasks-detail-footer">
+                      {!selected.code && revenueCat.connected && (
+                        <RevenueCatSwitch
+                          assistant={assistant}
+                          checked={revenueCat.includes(selected.id)}
+                          disabled={
+                            working.includes(selected.id) || selected.handoff?.state === 'running'
+                          }
+                          onChange={(include) => revenueCat.set(selected.id, include)}
+                        />
+                      )}
                       <button
                         type="button"
                         className="tasks-secondary"
@@ -721,7 +738,13 @@ export function TasksWorkspace({
                             type="button"
                             className="tasks-secondary"
                             disabled={working.includes(selected.id)}
-                            onClick={() => void run(() => controller.handoff(selected.id))}
+                            onClick={() =>
+                              void run(() =>
+                                controller.handoff(selected.id, {
+                                  includeRevenueCat: revenueCat.includes(selected.id),
+                                }),
+                              )
+                            }
                           >
                             <RefreshCw size={13} aria-hidden />
                             Run again
@@ -744,16 +767,22 @@ export function TasksWorkspace({
                           disabled={
                             working.includes(selected.id) || selected.handoff?.state === 'running'
                           }
-                          onClick={() => void run(() => controller.handoff(selected.id))}
+                          onClick={() =>
+                            void run(() =>
+                              controller.handoff(selected.id, {
+                                includeRevenueCat: revenueCat.includes(selected.id),
+                              }),
+                            )
+                          }
                         >
                           <Sparkles size={14} aria-hidden />
                           {working.includes(selected.id) || selected.handoff?.state === 'running'
-                            ? 'Codex is working…'
+                            ? `${selected.code ? 'Codex' : assistant} is working…`
                             : selected.handoff
-                              ? 'Retry with Codex'
+                              ? `Retry with ${selected.code ? 'Codex' : assistant}`
                               : selected.code
                                 ? 'Hand off to Codex'
-                                : 'Ask Codex'}
+                                : `Ask ${assistant}`}
                         </button>
                       )}
                       {!selected.code && !selected.handoff && (

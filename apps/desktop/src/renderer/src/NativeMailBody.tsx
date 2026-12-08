@@ -74,6 +74,23 @@ export function NativeMailBody({ html, text }: { html?: string | null; text: str
       })
     }
     const contextKey = (event: KeyboardEvent) => {
+      // Keyboard events inside a message frame do not bubble into the app.
+      if (event.key === 'Escape' && !event.defaultPrevented && !event.isComposing) {
+        const escape = new KeyboardEvent('keydown', {
+          key: event.key,
+          code: event.code,
+          repeat: event.repeat,
+          ctrlKey: event.ctrlKey,
+          metaKey: event.metaKey,
+          altKey: event.altKey,
+          shiftKey: event.shiftKey,
+          bubbles: true,
+          cancelable: true,
+        })
+        element.dispatchEvent(escape)
+        if (escape.defaultPrevented) event.preventDefault()
+        return
+      }
       if (!((event.shiftKey && event.key === 'F10') || event.key === 'ContextMenu')) return
       const menuEvent = new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
       ;(doc.activeElement ?? doc.body).dispatchEvent(menuEvent)

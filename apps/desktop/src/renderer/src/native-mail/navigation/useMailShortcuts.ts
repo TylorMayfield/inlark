@@ -11,6 +11,7 @@ export function useMailShortcuts(options: {
   closeSettings: () => void
   search: () => void
   compose: () => void
+  closeReader?: () => void
   trash?: (focusedId?: string) => void
   codex?: () => void
 }) {
@@ -24,7 +25,7 @@ export function useMailShortcuts(options: {
       if (state.calendarOpen || event.defaultPrevented || event.isComposing) return
       if (
         event.target instanceof Element &&
-        event.target.closest('dialog, [role="dialog"], [role="menu"]')
+        event.target.closest('dialog, [role="dialog"], [role="menu"], [role="listbox"]')
       )
         return
       const modified = event.metaKey || event.ctrlKey
@@ -40,6 +41,18 @@ export function useMailShortcuts(options: {
           return
         }
         if (state.settingsOpen) return
+        if (
+          event.key === 'Escape' &&
+          !modified &&
+          !event.altKey &&
+          !event.shiftKey &&
+          state.canNavigateList &&
+          state.closeReader
+        ) {
+          event.preventDefault()
+          state.closeReader()
+          return
+        }
         if (modified && !event.altKey) {
           if (!event.shiftKey && event.key.toLowerCase() === 'j' && state.codex) {
             event.preventDefault()

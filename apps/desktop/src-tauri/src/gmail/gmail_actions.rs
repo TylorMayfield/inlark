@@ -622,7 +622,12 @@ mod tests {
             google: None,
         });
         let state = GmailState::default();
-        state.0.lock().unwrap().credentials.insert(credentials.account_id.clone(), credentials.clone());
+        state
+            .0
+            .lock()
+            .unwrap()
+            .credentials
+            .insert(credentials.account_id.clone(), credentials.clone());
         super::super::disconnect(&state).unwrap();
         let (mut imap, commands) = fixture("");
         assert!(store_for_session(

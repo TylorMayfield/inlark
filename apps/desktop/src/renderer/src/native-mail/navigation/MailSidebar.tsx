@@ -31,6 +31,7 @@ import type { MailPanel } from './navigation-state'
 import { ModuleRail } from './ModuleRail'
 import { activeWorkspaceModule, type WorkspaceModule } from './workspace-modules'
 import { CodeSidebar, type CodeLocation } from '../../CodeProjects'
+import type { CodeHomeView } from '../../CodeLanding'
 import type { Project } from '../../Projects'
 import { TasksSidebar } from '../../tasks/TasksSidebar'
 import type { TaskFilter, WorkspaceTask } from '../../tasks/model'
@@ -101,7 +102,8 @@ export function MailSidebar({
     loading: boolean
     error: boolean
     retry: () => void
-    landingView?: 'overview' | 'qa' | 'revenue'
+    landingView?: CodeHomeView
+    changeView: (view: CodeHomeView) => void
   }
   settingsTrigger: RefObject<HTMLButtonElement | null>
   tasks: { items: WorkspaceTask[]; filter: TaskFilter; select: (filter: TaskFilter) => void }

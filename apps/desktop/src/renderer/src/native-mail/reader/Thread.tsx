@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronUp, MailForward, Reply } from '@inlark/ui/icons'
+import { ChevronDown, ChevronUp, MailForward, Reply, ReplyAll } from '@inlark/ui/icons'
 import { IconButton } from '@inlark/ui'
 import type { ReactNode } from 'react'
 import { MessageBodyLoading } from '../../LoadingStates'
@@ -73,9 +73,17 @@ export function ThreadMessage({
               className="flex shrink-0 gap-0.5"
             >
               {allowReply && (
-                <IconButton label="Reply to this message" onClick={() => onRespond('reply')}>
-                  <Reply size={15} aria-hidden />
-                </IconButton>
+                <>
+                  <IconButton label="Reply to this message" onClick={() => onRespond('reply')}>
+                    <Reply size={15} aria-hidden />
+                  </IconButton>
+                  <IconButton
+                    label="Reply all to this message"
+                    onClick={() => onRespond('replyAll')}
+                  >
+                    <ReplyAll size={15} aria-hidden />
+                  </IconButton>
+                </>
               )}
               <IconButton label="Forward this message" onClick={() => onRespond('forward')}>
                 <MailForward size={15} aria-hidden />

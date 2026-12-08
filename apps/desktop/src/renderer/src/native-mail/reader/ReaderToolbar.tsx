@@ -1,5 +1,5 @@
 import { Dropdown, IconButton, MenuItem, type ContextMenuEntry } from '@inlark/ui'
-import { MailForward, MoreHorizontal, Reply, X } from '@inlark/ui/icons'
+import { MailForward, MoreHorizontal, Reply, ReplyAll, X } from '@inlark/ui/icons'
 import type { ReactNode, RefObject } from 'react'
 import type { ResponseMode } from '../../mail-actions'
 
@@ -41,6 +41,14 @@ export function ReaderToolbar({
             <IconButton label="Reply" className="reader-reply" onClick={() => onRespond('reply')}>
               <Reply size={16} aria-hidden />
               <span>Reply</span>
+            </IconButton>
+            <IconButton
+              label="Reply all"
+              className="reader-reply"
+              onClick={() => onRespond('replyAll')}
+            >
+              <ReplyAll size={16} aria-hidden />
+              <span>Reply all</span>
             </IconButton>
             <IconButton
               label="Forward"

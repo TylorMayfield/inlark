@@ -723,7 +723,7 @@ fn outgoing_binary_attachment_and_reply_headers_do_not_expose_bcc() {
 
 #[test]
 fn imap_wire_lists_folders_and_reads_bounded_headers_and_html_only() {
-    let header = "Subject: Fixture subject\r\nFrom: Sender <sender@example.test>\r\nTo: tester@example.test\r\nList-ID: Fixture list <fixture.example.test>\r\nMessage-ID: <actual@example.test>\r\nReply-To: replies@example.test\r\nReferences: <earlier@example.test>\r\n\r\n";
+    let header = "Subject: Fixture subject\r\nFrom: Sender <sender@example.test>\r\nTo: tester@example.test\r\nCc: copy@example.test\r\nList-ID: Fixture list <fixture.example.test>\r\nMessage-ID: <actual@example.test>\r\nReply-To: replies@example.test\r\nReferences: <earlier@example.test>\r\n\r\n";
     let body = "<p>Fixture only</p>";
     let header_response = format!("* 2 FETCH (UID 501 FLAGS (\\Seen) INTERNALDATE \"01-Dec-2026 09:31:00 +0000\" BODY[HEADER]<0> {{{}}}\r\n{} RFC822.SIZE {})\r\n",
         header.len(), header, body.len());
@@ -779,6 +779,7 @@ fn imap_wire_lists_folders_and_reads_bounded_headers_and_html_only() {
         &["<earlier@example.test>"]
     );
     assert_eq!(detail.message_id.as_deref(), Some("<actual@example.test>"));
+    assert_eq!(detail.cc[0].email, "copy@example.test");
     assert!(detail.text_body.is_none());
     let commands = String::from_utf8(requests.lock().unwrap().clone()).unwrap();
     assert!(commands.contains("FETCH 2:2"));

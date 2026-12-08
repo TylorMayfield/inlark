@@ -162,6 +162,23 @@ const histories = new Map(
   }),
 )
 const tasks = new Map(projects.map((project) => [project.repositories[0].id, []]))
+const sampleTask = (repositoryId, id, title, state, result) => ({
+  id,
+  repositoryId,
+  title,
+  prompt: 'Sample task for the UI review.',
+  path: '/fixture/app',
+  branch: 'main',
+  createdAt: now - 400000,
+  state,
+  result,
+})
+tasks.set('qa-repo-1', [
+  sampleTask('qa-repo-1', 'sample-running', 'Update the invitation screen', 'running', null),
+])
+tasks.set('qa-repo-2', [
+  sampleTask('qa-repo-2', 'sample-done', 'Fix the feeding timer', 'completed', 'Sample result.'),
+])
 const catalog = (id) => ({
   warnings: [],
   flows: [
@@ -248,6 +265,39 @@ const catalog = (id) => ({
       ]
     : [],
 })
+const checkouts = new Map()
+const change = (path) => ({
+  path,
+  oldPath: null,
+  relatedPaths: [],
+  index: null,
+  worktree: 'modified',
+})
+function checkout(id) {
+  if (!checkouts.has(id))
+    checkouts.set(id, {
+      path: '/fixture/app',
+      branch: 'main',
+      head,
+      indexVersion: 'fixture',
+      worktreeVersion: 'fixture',
+      branches: ['main'],
+      upstream: 'origin/main',
+      ahead: 0,
+      behind: 0,
+      changes: id === 'qa-repo-2' ? [change('src/feeding-timer.ts')] : [],
+      operation: null,
+      author: { name: 'Fixture user', email: 'fixture@example.test' },
+      lastCommit: 'Review UI',
+      requiresSigning: false,
+    })
+  return checkouts.get(id)
+}
+function update(id, values) {
+  const next = { ...checkout(id), ...values, indexVersion: String(Math.random()) }
+  checkouts.set(id, next)
+  return { ...next }
+}
 const reviewParams = new URLSearchParams(location.search)
 let fixtureAppInstalled = reviewParams.get('testApp') !== 'missing'
 const fixtureDevices =
@@ -274,21 +324,33 @@ async function invoke(command, args = {}) {
   const id = args.repositoryId
   switch (command) {
     case 'repository_local_status':
+      return { ...checkout(id) }
+    case 'repository_diff':
       return {
-        path: '/fixture/app',
-        branch: 'main',
-        head,
-        indexVersion: 'fixture',
-        worktreeVersion: 'fixture',
-        branches: ['main'],
-        upstream: 'origin/main',
-        ahead: 0,
-        behind: 0,
-        changes: [],
-        operation: null,
-        author: { name: 'Fixture user', email: 'fixture@example.test' },
-        lastCommit: 'Review UI',
-        requiresSigning: false,
+        path: args.path,
+        staged: args.staged,
+        patch: '@@ -1 +1 @@\n-sample before\n+sample after\n',
+        binary: false,
+        truncated: false,
+      }
+    case 'repository_stage':
+      return update(id, {
+        changes: checkout(id).changes.map((file) => ({
+          ...file,
+          index: args.staged ? 'modified' : null,
+          worktree: args.staged ? null : 'modified',
+        })),
+      })
+    case 'repository_create_branch':
+      return update(id, { branch: args.name, upstream: null, ahead: null })
+    case 'repository_commit':
+      return update(id, { changes: [], ahead: 1, head: 'b'.repeat(40), lastCommit: 'Sample fix' })
+    case 'repository_push':
+      return update(id, { upstream: `origin/${checkout(id).branch}`, ahead: 0 })
+    case 'repository_create_pull_request':
+      return {
+        state: 'created',
+        pullRequest: { number: 7, title: args.draft.title, url: 'https://example.test/pull/7' },
       }
     case 'repository_check_runs':
       return histories.get(id) ?? []
@@ -442,10 +504,33 @@ async function invoke(command, args = {}) {
           createdAt: Date.now(),
         },
       ]
+      setTimeout(() => {
+        task.state = 'completed'
+        task.result = 'Sample fix. Nothing real was changed.'
+        task.entries = [
+          { id: 'fixture-end', role: 'assistant', text: task.result, createdAt: Date.now() },
+        ]
+        update(id, { changes: [change('src/save-progress.ts')] })
+      }, 6000)
       return
     }
     case 'repository_dependencies_saved':
-      return null
+      return {
+        checkedAt: now,
+        manifests: 1,
+        dependencies: [
+          ['react', '19.0.0', '19.1.0'],
+          ['vite', '7.0.0', '7.0.0'],
+          ['zod', '3.25.0', '4.1.0'],
+        ].map(([name, declared, latest]) => ({
+          manifest: 'package.json',
+          section: 'dependencies',
+          name,
+          declared,
+          latest,
+          problem: null,
+        })),
+      }
     case 'repository_choose_folder':
       return null
     case 'revenuecat_connected':
@@ -502,21 +587,15 @@ const cache = new RevenueCache({
 })
 function Preview() {
   const params = new URLSearchParams(location.search)
-  const [view, setView] = useState(params.get('view') || 'qa')
+  const [view, setView] = useState(params.get('view') || 'attention')
   const [active, setActive] = useState(null)
   const [collapsed, setCollapsed] = useState(false)
-  const [scopeRequest, setScopeRequest] = useState()
   const [theme, setTheme] = useState(params.get('theme') || 'dark')
   const settings = useRef(null)
   document.documentElement.dataset.theme = theme
   function select(location) {
     setActive(location)
     setView('overview')
-  }
-  function openQa(repositoryId) {
-    setActive(null)
-    setView('qa')
-    setScopeRequest({ repositoryId, sequence: Date.now() })
   }
   return (
     <TooltipProvider>
@@ -586,6 +665,10 @@ function Preview() {
                       error={false}
                       retry={() => {}}
                       landingView={view}
+                      changeView={(value) => {
+                        setActive(null)
+                        setView(value)
+                      }}
                     />
                     <SidebarFooter>
                       <span className="px-2 text-[10px] text-muted">Isolated review workspace</span>
@@ -603,15 +686,8 @@ function Preview() {
                   loading={false}
                   error={false}
                   retry={() => {}}
-                  openQa={openQa}
                   view={view}
-                  changeView={(value) => {
-                    setActive(null)
-                    setView(value)
-                  }}
                   settings={() => {}}
-                  scopeRequest={scopeRequest}
-                  scopeHandled={() => setScopeRequest(undefined)}
                 />
               </div>
             </div>

@@ -1,11 +1,6 @@
 {
   "version": "0.0.1",
   "configurations": [
-    {
-      "name": "inlark-web",
-      "runtimeExecutable": "pnpm",
-      "runtimeArgs": ["dev:web"],
-      "port": 5173
-    }
+    { "name": "tmp-vite", "runtimeExecutable": "sh", "runtimeArgs": ["-c", "cd apps/desktop && exec node_modules/.bin/vite --config vite.web.config.ts --host 127.0.0.1 --port 5199"], "port": 5199 }
   ]
 }

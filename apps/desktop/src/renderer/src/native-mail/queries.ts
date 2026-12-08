@@ -11,6 +11,22 @@ export type CachedRemoteResult<T> = {
   errorMessage?: string
   fetching: boolean
   updatedAt: number
+  /** Rows the provider returned, for lists, before pending changes hid any. */
+  fetchedCount?: number
+  /** For lists: whether the provider's reply reached the end of the list, before pending changes. */
+  endsList?: boolean
+}
+
+const listLength = (data: unknown) =>
+  data && typeof data === 'object' && Array.isArray((data as { emails?: unknown }).emails)
+    ? (data as { emails: unknown[] }).emails.length
+    : undefined
+
+const listEnds = (data: unknown) => {
+  const list = data as { position?: unknown; total?: unknown; emails?: unknown } | undefined
+  if (!list || typeof list.total !== 'number' || typeof list.position !== 'number') return undefined
+  const length = listLength(data)
+  return length === undefined ? undefined : list.position + length >= list.total
 }
 
 export function useCachedRemote<T>(
@@ -18,6 +34,8 @@ export function useCachedRemote<T>(
   run: () => Promise<T>,
   enabled = true,
   poll = false,
+  /** Saved data from a related query to show, and refresh, when this one has none yet. */
+  fallback?: () => T | undefined,
 ): CachedRemoteResult<T> {
   const cache = useNativeMailCache()
   useSyncExternalStore(cache.changes.subscribe, cache.changes.getSnapshot)
@@ -27,6 +45,9 @@ export function useCachedRemote<T>(
     enabled,
     refetchInterval: poll ? nativeMailRefreshInterval : false,
     refetchIntervalInBackground: false,
+    initialData: fallback,
+    // Saved data stays visible, but is always stale so the requested query loads at once.
+    initialDataUpdatedAt: fallback && 0,
   })
   const error: unknown = query.error
   return {
@@ -36,6 +57,8 @@ export function useCachedRemote<T>(
       typeof error === 'string' ? error : error instanceof Error ? error.message : undefined,
     fetching: query.isFetching,
     updatedAt: query.dataUpdatedAt,
+    fetchedCount: listLength(query.data),
+    endsList: listEnds(query.data),
   }
 }
 

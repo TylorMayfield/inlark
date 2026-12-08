@@ -1,14 +1,14 @@
 //! Local Git worktrees. Persistence, Git operations and network transport have separate owners.
-mod git;
 mod commit_message;
+mod git;
 mod images;
 mod index;
 mod persistence;
 mod progress;
 mod transport;
 
-pub use progress::{CloneProgress, CloneStage};
 pub use commit_message::{CommitContext, CommitSnapshot};
+pub use progress::{CloneProgress, CloneStage};
 
 use crate::repositories::{Repository, RepositoryReference};
 use serde::{Deserialize, Serialize};
@@ -105,11 +105,18 @@ pub struct Worktrees {
 /// Held for the whole task, including by inherited Unix children. A restarted
 /// app cannot mutate repositories until an earlier task has actually stopped.
 pub fn execution_lock(profile: &Path) -> Result<std::fs::File> {
-    std::fs::create_dir_all(profile).map_err(|_| "Could not prepare the project execution lock.")?;
-    let file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false)
+    std::fs::create_dir_all(profile)
+        .map_err(|_| "Could not prepare the project execution lock.")?;
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
         .open(profile.join("repository-task-execution.lock"))
         .map_err(|_| "Could not open the project execution lock.")?;
-    file.try_lock().map_err(|_| "A repository operation or Codex task is still running. Wait for it to finish.")?;
+    file.try_lock().map_err(|_| {
+        "A repository operation or Codex task is still running. Wait for it to finish."
+    })?;
     Ok(file)
 }
 
@@ -140,7 +147,11 @@ impl Worktrees {
         job(checkout, &repo)
     }
 
-    fn with_mutation<T>(&self, id: &str, job: impl FnOnce(&Checkout, &git2::Repository) -> Result<T>) -> Result<T> {
+    fn with_mutation<T>(
+        &self,
+        id: &str,
+        job: impl FnOnce(&Checkout, &git2::Repository) -> Result<T>,
+    ) -> Result<T> {
         self.with(id, |checkout, repo| {
             let _lease = execution_lock(&self.profile)?;
             job(checkout, repo)
@@ -148,7 +159,12 @@ impl Worktrees {
     }
 
     /// Tasks work on the existing checkout, including any uncommitted changes.
-    pub fn reserve_task(&self, id: &str, expected_path: &str, expected_branch: Option<&str>) -> Result<std::fs::File> {
+    pub fn reserve_task(
+        &self,
+        id: &str,
+        expected_path: &str,
+        expected_branch: Option<&str>,
+    ) -> Result<std::fs::File> {
         self.with(id, |checkout, repo| {
             let lease = execution_lock(&self.profile)?;
             let status = git::status(repo, &checkout.path)?;
@@ -196,24 +212,35 @@ impl Worktrees {
         self.with(id, |checkout, repo| {
             let lease = execution_lock(&self.profile)?;
             let status = git::status(repo, &checkout.path)?;
-            if status.operation.is_some() { return Err("Finish the current Git operation before running checks."); }
+            if status.operation.is_some() {
+                return Err("Finish the current Git operation before running checks.");
+            }
             Ok((checkout.path.clone(), status, lease))
         })
     }
 
     pub fn package_manifests(&self, id: &str) -> Result<Vec<String>> {
         self.with(id, |_, repo| {
-            let index = repo.index().map_err(|_| "Could not read repository files.")?;
+            let index = repo
+                .index()
+                .map_err(|_| "Could not read repository files.")?;
             let mut paths = std::collections::BTreeSet::new();
             for entry in index.iter() {
-                let Ok(path) = std::str::from_utf8(&entry.path) else { continue };
+                let Ok(path) = std::str::from_utf8(&entry.path) else {
+                    continue;
+                };
                 if path == "package.json" || path.ends_with("/package.json") {
-                    if !path.split('/').any(|part| matches!(part, "node_modules" | "vendor" | ".git")) {
+                    if !path
+                        .split('/')
+                        .any(|part| matches!(part, "node_modules" | "vendor" | ".git"))
+                    {
                         paths.insert(path.to_owned());
                     }
                 }
             }
-            if paths.len() > 200 { return Err("This repository has more than 200 package manifests."); }
+            if paths.len() > 200 {
+                return Err("This repository has more than 200 package manifests.");
+            }
             Ok(paths.into_iter().collect())
         })
     }

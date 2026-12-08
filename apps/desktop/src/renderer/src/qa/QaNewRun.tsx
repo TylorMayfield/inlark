@@ -62,6 +62,27 @@ export function QaNewRun({
   const snapshot = snapshots.find((item) => item.app.repository.id === appId)
   const flow = snapshot?.catalog?.flows.find((flow) => flow.id === request.flowId)
   const maestro = deviceEnvironment ?? snapshot?.maestro
+  // Summary snapshots carry no device tooling; load it for whatever the dialog has selected.
+  const needsDevices = mode === 'maestro' && !!snapshot && !maestro
+  useEffect(() => {
+    if (!needsDevices) return
+    let current = true
+    services.flows
+      .maestroEnvironment(appId)
+      .catch((cause) => ({
+        installed: false,
+        devicePlatforms: [],
+        devices: [],
+        scripts: [],
+        error: repositoryError(cause, 'Could not check Maestro. Refresh devices to try again.'),
+      }))
+      .then((environment) => {
+        if (current) setDeviceEnvironment(environment)
+      })
+    return () => {
+      current = false
+    }
+  }, [needsDevices, appId, services])
   const availableFiles = maestro?.scripts ?? []
   const target = flow ? maestroTarget(flow) : 'either'
   const devices = (maestro?.devices ?? []).filter(
@@ -137,28 +158,30 @@ export function QaNewRun({
         : running
           ? `${running.profile.name} is already running. Stop it or wait for it to finish.`
           : mode === 'maestro'
-            ? !maestro?.installed
-              ? 'Install Docker for Android tests, or the local Maestro CLI for iOS tests.'
-              : request.flowId && !flow?.maestro?.files.length
-                ? 'This user flow has no linked Maestro test. Create its test first.'
-                : request.flowId && !target
-                  ? 'This flow needs a documented iOS or Android target before running device tests.'
-                  : !availableFiles.length
-                    ? 'No Maestro tests were found. Create tests for the app’s user flows first.'
-                    : !selectedFiles.length
-                      ? 'Choose at least one Maestro test.'
-                      : selectedFiles.length > 100
-                        ? 'Run at most 100 Maestro tests at a time.'
-                        : selectedFiles.some(
-                              (file) => !availableFiles.some((item) => item.file === file),
-                            )
-                          ? 'A selected test file is no longer available. Choose the current tests or recreate the missing flow.'
-                          : device && !devices.some((item) => item.id === device)
-                            ? 'The previously selected device is unavailable. Choose a connected test device.'
-                            : !device
-                              ? maestro?.error ||
-                                'Create a test device below, or connect a device and refresh the list.'
-                              : ''
+            ? !maestro
+              ? 'Checking test devices…'
+              : !maestro.installed
+                ? 'Install Docker for Android tests, or the local Maestro CLI for iOS tests.'
+                : request.flowId && !flow?.maestro?.files.length
+                  ? 'This user flow has no linked Maestro test. Create its test first.'
+                  : request.flowId && !target
+                    ? 'This flow needs a documented iOS or Android target before running device tests.'
+                    : !availableFiles.length
+                      ? 'No Maestro tests were found. Create tests for the app’s user flows first.'
+                      : !selectedFiles.length
+                        ? 'Choose at least one Maestro test.'
+                        : selectedFiles.length > 100
+                          ? 'Run at most 100 Maestro tests at a time.'
+                          : selectedFiles.some(
+                                (file) => !availableFiles.some((item) => item.file === file),
+                              )
+                            ? 'A selected test file is no longer available. Choose the current tests or recreate the missing flow.'
+                            : device && !devices.some((item) => item.id === device)
+                              ? 'The previously selected device is unavailable. Choose a connected test device.'
+                              : !device
+                                ? maestro?.error ||
+                                  'Create a test device below, or connect a device and refresh the list.'
+                                : ''
             : doctor
               ? !profile
                 ? 'This scanner is not configured. Set up QA with Codex first.'

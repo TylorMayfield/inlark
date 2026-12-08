@@ -2,7 +2,9 @@
 use inlark_tauri_preview::{
     github::{GitHub, PullRequest, PullRequestDraft, PullRequestOutcome},
     repositories::{Repository, RepositoryReference},
-    repository_worktree::{CloneProgress, Commit, CommitSnapshot, FileDiff, Result, Status, Worktrees},
+    repository_worktree::{
+        CloneProgress, Commit, CommitSnapshot, FileDiff, Result, Status, Worktrees,
+    },
 };
 use std::{path::PathBuf, sync::Arc};
 use tauri::State;
@@ -160,7 +162,8 @@ pub async fn repository_generate_commit_message(
         let message = codex.generate_commit_message(context)?;
         local.verify_commit_snapshot(&repository_id, &snapshot)?;
         Ok(message)
-    }).await
+    })
+    .await
 }
 
 #[tauri::command]

@@ -78,6 +78,51 @@ describe('native mail delete shortcut', () => {
     expect(trash).toHaveBeenCalledExactlyOnceWith(undefined)
   })
 
+  it('closes the open email with Escape, including from a focused field', () => {
+    const closeReader = vi.fn()
+    mount({ closeReader })
+    expect(
+      press('Escape', { target: new ElementStub('input') }).preventDefault,
+    ).toHaveBeenCalledOnce()
+    expect(closeReader).toHaveBeenCalledOnce()
+    expect(trash).not.toHaveBeenCalled()
+  })
+
+  it.each([{ canNavigateList: false }, { calendarOpen: true }])(
+    'does not close an email while another view owns Escape: %j',
+    (options) => {
+      const closeReader = vi.fn()
+      mount({ closeReader, ...options })
+      press('Escape')
+      expect(closeReader).not.toHaveBeenCalled()
+    },
+  )
+
+  it.each([
+    'repeat',
+    'isComposing',
+    'defaultPrevented',
+    'metaKey',
+    'ctrlKey',
+    'altKey',
+    'shiftKey',
+  ])('does not close the reader when %s is set', (flag) => {
+    const closeReader = vi.fn()
+    mount({ closeReader })
+    press('Escape', { [flag]: true })
+    expect(closeReader).not.toHaveBeenCalled()
+  })
+
+  it.each(['dialog', '[role="dialog"]', '[role="menu"]', '[role="listbox"]'])(
+    'lets %s handle Escape first',
+    (selector) => {
+      const closeReader = vi.fn()
+      mount({ closeReader })
+      press('Escape', { target: new ElementStub(selector) })
+      expect(closeReader).not.toHaveBeenCalled()
+    },
+  )
+
   it('passes the focused message in the current list to the trash action', () => {
     mount()
     vi.stubGlobal('document', { activeElement: focusedRow })

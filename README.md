@@ -61,7 +61,11 @@ directly.
   needs **Pull requests: write** on the selected repository. Publishing is explicit.
   Rebase, merge conflicts, signed commits, Git LFS staging and submodule updates
   use your existing Git tools; inlark keeps the checkout available to those tools.
-- Enable the optional Codex command bar in the native Settings. It can show
+- Choose Codex (your local CLI) or Claude (your own Anthropic API key, stored in
+  the system credential store) as the assistant. With Claude, requests go directly
+  to the Anthropic API and are billed to your account. Repository coding tasks
+  still run on the Codex CLI.
+- Enable the optional assistant command bar in the native Settings. It can show
   local CLI version and sign-in status. With mail context on, questions about
   email search the active account and include up to five matching message excerpts.
   Open the source emails from the answer, or turn off mail context for a text-only

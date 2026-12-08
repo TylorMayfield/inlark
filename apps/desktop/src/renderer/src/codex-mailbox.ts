@@ -34,10 +34,12 @@ export function codexLocalDate(date = new Date()) {
 
 function localBoundary(date: string | null): number | undefined {
   if (!date) return undefined
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('Codex returned an invalid search date.')
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date))
+    throw new Error('The assistant returned an invalid search date.')
   const [year, month, day] = date.split('-').map(Number)
   const value = new Date(year, month - 1, day)
-  if (codexLocalDate(value) !== date) throw new Error('Codex returned an invalid search date.')
+  if (codexLocalDate(value) !== date)
+    throw new Error('The assistant returned an invalid search date.')
   return value.getTime()
 }
 
@@ -64,11 +66,11 @@ export async function collectCodexMail(
     new TextEncoder().encode(plan.query).length > 400 ||
     /[\x00-\x1f\x7f]/.test(plan.query)
   )
-    throw new Error('Codex returned an invalid mail search. Try rephrasing your question.')
+    throw new Error('The assistant returned an invalid mail search. Try rephrasing your question.')
   const after = localBoundary(plan.after)
   const before = localBoundary(plan.before)
   if (after !== undefined && before !== undefined && after >= before)
-    throw new Error('Codex returned an invalid search date range.')
+    throw new Error('The assistant returned an invalid search date range.')
   // Gmail's epoch syntax uses the user's local midnight, including DST boundaries.
   const query =
     scope.provider === 'gmail'

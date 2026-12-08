@@ -2,25 +2,25 @@
 
 mod calendar_commands;
 mod calendar_feeds;
+mod claude_api;
 mod codex_commands;
 mod codex_hook;
 mod codex_mail;
 mod contacts;
 mod contacts_commands;
-mod local_tool_commands;
-mod local_tools;
+mod docker;
+mod docker_commands;
 mod local_process;
 #[cfg(windows)]
 mod local_process_windows;
-mod docker;
-mod docker_commands;
+mod local_tool_commands;
+mod local_tools;
 mod storage;
 mod storage_commands;
 mod subscription_commands;
 mod subscription_store;
 
 mod github_commands;
-mod revenuecat_commands;
 mod gmail_cleanup_commands;
 mod gmail_commands;
 mod gmail_drafts;
@@ -32,14 +32,15 @@ mod mail_link;
 mod profile;
 mod project_commands;
 mod projects;
+mod repository_check_commands;
+mod repository_checks;
 mod repository_commands;
 mod repository_dependencies;
-mod repository_tasks;
+mod repository_project_commands;
 mod repository_task_events;
 mod repository_task_images;
-mod repository_checks;
-mod repository_check_commands;
-mod repository_project_commands;
+mod repository_tasks;
+mod revenuecat_commands;
 
 use inlark_tauri_preview::{github, jmap_live, repositories};
 use profile::{PreviewProfile, Theme};
@@ -133,6 +134,9 @@ fn main() {
             codex_commands::codex_run,
             codex_commands::codex_task_run,
             codex_commands::codex_plan_mail,
+            codex_commands::assistant_provider,
+            codex_commands::assistant_set_provider,
+            codex_commands::claude_set_key,
             local_tool_commands::local_tools_status,
             local_tool_commands::local_tool_manage,
             docker_commands::docker_overview,
@@ -263,7 +267,8 @@ fn main() {
             app.manage(jmap_live::JmapState::default());
             let profile = app.path().app_data_dir()?;
             app.manage(std::sync::Arc::new(storage::Storage::new(
-                app.path().home_dir()?, profile.clone(),
+                app.path().home_dir()?,
+                profile.clone(),
             )));
             app.manage(inlark_tauri_preview::gmail::GmailState::persistent(
                 &profile,
@@ -279,11 +284,21 @@ fn main() {
             app.manage(contacts::Store::new(profile.clone()));
             app.manage(projects::Store::new(profile.clone()));
             app.manage(std::sync::Arc::new(github::GitHub::new(&profile)?));
-            app.manage(std::sync::Arc::new(inlark_tauri_preview::revenuecat::RevenueCat::new(&profile)?));
-            app.manage(std::sync::Arc::new(inlark_tauri_preview::repository_worktree::Worktrees::new(&profile)));
-            app.manage(std::sync::Arc::new(repository_tasks::Store::new(profile.clone())));
-            app.manage(std::sync::Arc::new(repository_dependencies::Cache::new(profile.clone())));
-            app.manage(std::sync::Arc::new(repository_checks::Store::new(profile.clone())));
+            app.manage(std::sync::Arc::new(
+                inlark_tauri_preview::revenuecat::RevenueCat::new(&profile)?,
+            ));
+            app.manage(std::sync::Arc::new(
+                inlark_tauri_preview::repository_worktree::Worktrees::new(&profile),
+            ));
+            app.manage(std::sync::Arc::new(repository_tasks::Store::new(
+                profile.clone(),
+            )));
+            app.manage(std::sync::Arc::new(repository_dependencies::Cache::new(
+                profile.clone(),
+            )));
+            app.manage(std::sync::Arc::new(repository_checks::Store::new(
+                profile.clone(),
+            )));
             app.manage(subscription_store::Store::new(profile.clone()));
             app.manage(PreviewProfile::new(profile));
             let config = app.config();

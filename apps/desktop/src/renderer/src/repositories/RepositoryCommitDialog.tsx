@@ -4,6 +4,7 @@ import { LoaderCircle, Sparkles } from '@inlark/ui/icons'
 import { useEffect, useId, useRef, useState } from 'react'
 import { repositoryButton, repositoryError } from './presentation'
 import { unchangedCommitSnapshot } from './worktree-model'
+import { useAssistantName } from '../CodexControls'
 
 export function RepositoryCommitDialog({
   snapshot,
@@ -24,6 +25,7 @@ export function RepositoryCommitDialog({
   close: () => void
   returnFocus: () => HTMLElement | null
 }) {
+  const assistant = useAssistantName()
   const [message, setMessage] = useState('')
   const [name, setName] = useState(snapshot.author?.name ?? '')
   const [email, setEmail] = useState(snapshot.author?.email ?? '')
@@ -106,14 +108,14 @@ export function RepositoryCommitDialog({
               className={repositoryButton + ' gap-1.5 text-[11px]'}
               disabled={busy || changed || generating}
               onClick={() => void generate()}
-              title="Use Codex to write a message from the staged diff"
+              title={`Use ${assistant} to write a message from the staged diff`}
             >
               {generating ? (
                 <LoaderCircle size={13} className="motion-safe:animate-spin" aria-hidden />
               ) : (
                 <Sparkles size={13} aria-hidden />
               )}
-              {generating ? 'Generating…' : 'Generate with Codex'}
+              {generating ? 'Generating…' : `Generate with ${assistant}`}
             </button>
           </div>
           <textarea
@@ -131,10 +133,10 @@ export function RepositoryCommitDialog({
           />
           <p role="status" className="text-[11px] text-muted" aria-live="polite">
             {generating
-              ? 'Codex is reading your staged changes…'
+              ? `${assistant} is reading your staged changes…`
               : generated
                 ? 'Generated from staged changes. Edit before committing.'
-                : 'Optional: send the staged diff to Codex for a draft.'}
+                : `Optional: send the staged diff to ${assistant} for a draft.`}
           </p>
           {generationError && !changed && (
             <p role="alert" className="text-[12px] text-danger">

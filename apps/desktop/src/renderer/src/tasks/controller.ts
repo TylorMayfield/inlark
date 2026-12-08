@@ -15,6 +15,7 @@ import {
 } from './model'
 
 type TaskAI = (prompt: string) => Promise<string>
+type TaskRunner = (prompt: string, includeRevenueCat?: boolean) => Promise<string>
 export type TaskSnapshot = { tasks: WorkspaceTask[] | undefined; error: string; working: string[] }
 export class WorkspaceTasksController {
   private snapshot: TaskSnapshot = { tasks: undefined, error: '', working: [] }
@@ -24,7 +25,7 @@ export class WorkspaceTasksController {
     private storage: TaskStorage,
     private repositories: RepositoryServices,
     private ai: TaskAI,
-    private executeTask: TaskAI = ai,
+    private executeTask: TaskRunner = ai,
   ) {}
   subscribe = (listener: () => void) => {
     this.listeners.add(listener)
@@ -102,7 +103,7 @@ export class WorkspaceTasksController {
               'This task changed while you were editing. Close the editor and reopen it to load the latest version.',
             )
           if (task.handoff?.state === 'running')
-            throw new Error('Wait for Codex to finish before editing this task.')
+            throw new Error('Wait for the assistant to finish before editing this task.')
           const nextDraft = taskDraft(draft)
           const changed =
             task.title !== nextDraft.title ||
@@ -126,7 +127,7 @@ export class WorkspaceTasksController {
     this.operation(id, () =>
       this.change((tasks) => {
         if (tasks.find((task) => task.id === id)?.handoff?.state === 'running')
-          throw new Error('Wait for Codex to finish before deleting this task.')
+          throw new Error('Wait for the assistant to finish before deleting this task.')
         return tasks.filter((task) => task.id !== id)
       }),
     )
@@ -140,29 +141,28 @@ export class WorkspaceTasksController {
     )
 
   /** Persist the native run ID before starting; retries reuse the same run. */
-  handoff = (id: string) =>
+  handoff = (id: string, { includeRevenueCat = false } = {}) =>
     this.operation(id, async () => {
       let task: WorkspaceTask | undefined
       await this.change((tasks) => {
         task = tasks.find((item) => item.id === id)
-        if (!task || task.completedAt)
-          throw new Error('Reopen this task before handing it to Codex.')
+        if (!task || task.completedAt) throw new Error('Reopen this task before handing it off.')
         if (
           task.handoff?.state === 'running' ||
           (task.handoff?.state === 'completed' && task.handoff.kind === 'repository')
         )
-          throw new Error('This task already has a Codex run. Open its result to continue.')
+          throw new Error('This task already has a run. Open its result to continue.')
         return tasks
       })
       const current = task!
       if (current.code) {
         if (new TextEncoder().encode(current.title).length > 160)
           throw new Error(
-            'This task title is too long for Codex. Shorten it before handing it off.',
+            'This task title is too long to hand off. Shorten it before handing it off.',
           )
         if (new TextEncoder().encode(handoffPrompt(current)).length > 16000)
           throw new Error(
-            'These notes are too long for Codex. Shorten them before handing this task off.',
+            'These notes are too long to hand off. Shorten them before handing this task off.',
           )
         const status = await this.repositories.local.status(current.code.repositoryId)
         if (!status)
@@ -233,9 +233,9 @@ export class WorkspaceTasksController {
           const prompt = handoffPrompt(current)
           if (new TextEncoder().encode(prompt).length > 4000)
             throw new Error(
-              'For a task this long, link a repository or shorten the notes before asking Codex.',
+              'For a task this long, link a repository or shorten the notes before asking the assistant.',
             )
-          const result = await this.executeTask(prompt)
+          const result = await this.executeTask(prompt, includeRevenueCat)
           await this.patchHandoff(id, { kind: 'answer', state: 'completed', result })
         } catch (cause) {
           await this.patchHandoff(id, { kind: 'answer', state: 'failed', ...previous })

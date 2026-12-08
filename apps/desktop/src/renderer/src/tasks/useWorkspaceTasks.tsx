@@ -29,7 +29,8 @@ export function WorkspaceTasksProvider({
         repositories,
         (prompt) =>
           invoke<string>('codex_run', { prompt, emailContext: null, mailboxContext: null }),
-        (prompt) => invoke<string>('codex_task_run', { prompt }),
+        (prompt, includeRevenueCat = false) =>
+          invoke<string>('codex_task_run', { prompt, includeRevenuecat: includeRevenueCat }),
       ),
   )
   const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot)

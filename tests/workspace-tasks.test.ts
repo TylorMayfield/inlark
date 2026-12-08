@@ -134,7 +134,7 @@ describe('workspace task recurrence', () => {
       ...newTask(draft(), now),
       handoff: { kind: 'answer' as const, state: 'running' as const },
     }
-    expect(() => completeTask([task], task.id, now)).toThrow('Wait for Codex')
+    expect(() => completeTask([task], task.id, now)).toThrow('Wait for the assistant')
   })
   it('filters and searches task notes and Code links without mixing completed tasks into open lists', () => {
     const open = newTask(draft({ code, due: '2026-12-07', repeat: 'weekly' }), now)
@@ -317,7 +317,7 @@ describe('durable task operations and handoff', () => {
     await controller.propose('Review downloads')
     expect(execute).not.toHaveBeenCalled()
     await controller.handoff(task.id)
-    expect(execute).toHaveBeenCalledWith(handoffPrompt(task))
+    expect(execute).toHaveBeenCalledWith(handoffPrompt(task), false)
     expect(s.ai).toHaveBeenCalledTimes(1)
     expect((await s.storage.list())[0]).toMatchObject({
       completedAt: null,
@@ -341,9 +341,19 @@ describe('durable task operations and handoff', () => {
       },
     }
     const s = setup([task])
-    await expect(s.controller.handoff(task.id)).rejects.toThrow('already has a Codex run')
+    await expect(s.controller.handoff(task.id)).rejects.toThrow('already has a run')
     expect(s.create).not.toHaveBeenCalled()
     expect(s.start).not.toHaveBeenCalled()
+  })
+  it('shares RevenueCat with an answer only when switched on for that run', async () => {
+    const task = newTask(draft({ title: 'Check downloads' }), now)
+    const s = setup([task])
+    const execute = vi.fn(async (_prompt: string, _include?: boolean) => 'Done')
+    const controller = new WorkspaceTasksController(s.storage, s.repositories, s.ai, execute)
+    await controller.handoff(task.id)
+    expect(execute).toHaveBeenLastCalledWith(expect.any(String), false)
+    await controller.handoff(task.id, { includeRevenueCat: true })
+    expect(execute).toHaveBeenLastCalledWith(expect.any(String), true)
   })
   it('keeps the previous answer during a rerun and after a failed refresh', async () => {
     const task = {

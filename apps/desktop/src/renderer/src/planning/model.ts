@@ -50,7 +50,8 @@ export function planningPrompt(
 }
 function text(value: unknown, fallback = ''): string {
   if (value === undefined) return fallback
-  if (typeof value !== 'string') throw new Error('Codex returned an incomplete plan. Try again.')
+  if (typeof value !== 'string')
+    throw new Error('The assistant returned an incomplete plan. Try again.')
   return value
 }
 export function parsePlan(response: string, context: PlanningRequest = {}): PlanItem[] {
@@ -63,12 +64,13 @@ export function parsePlan(response: string, context: PlanningRequest = {}): Plan
         .replace(/\n?```$/, ''),
     )
   } catch {
-    throw new Error('Codex returned an unreadable plan. Try a more specific request.')
+    throw new Error('The assistant returned an unreadable plan. Try a more specific request.')
   }
   if (!Array.isArray(parsed) || !parsed.length || parsed.length > 8)
-    throw new Error('Ask Codex for between one and eight items.')
+    throw new Error('Ask the assistant for between one and eight items.')
   return parsed.map((raw: unknown) => {
-    if (!raw || typeof raw !== 'object') throw new Error('Codex returned an incomplete plan.')
+    if (!raw || typeof raw !== 'object')
+      throw new Error('The assistant returned an incomplete plan.')
     const value = raw as Record<string, unknown>
     const id = crypto.randomUUID()
     if (value.kind === 'task') {
@@ -83,7 +85,7 @@ export function parsePlan(response: string, context: PlanningRequest = {}): Plan
       return { id, kind: 'task', task }
     }
     if (value.kind !== 'event' || typeof value.allDay !== 'boolean')
-      throw new Error('Codex returned an incomplete calendar event.')
+      throw new Error('The assistant returned an incomplete calendar event.')
     if (value.repeat && value.repeat !== 'none')
       throw new Error('Use a repeating task for a routine. Calendar events do not repeat yet.')
     const event: CalendarEvent = {

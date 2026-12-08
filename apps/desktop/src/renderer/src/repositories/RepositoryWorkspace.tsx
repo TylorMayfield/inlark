@@ -29,15 +29,17 @@ export function RepositoryWorkspace({
   close,
   projectName,
   backLabel,
-  openQa,
   target,
 }: {
   repository: Repository
   close: () => void
   projectName?: string
   backLabel?: string
-  openQa?: () => void
-  target?: { section?: 'changes' | 'tasks' | 'dependencies'; taskId?: string; sequence?: number }
+  target?: {
+    section?: 'changes' | 'tasks' | 'dependencies' | 'qa'
+    taskId?: string
+    sequence?: number
+  }
 }) {
   const services = useRepositoryServices()
   const controller = useLocalRepository(repository.id)
@@ -70,9 +72,6 @@ export function RepositoryWorkspace({
   useEffect(() => {
     if (target?.section) setTab(target.section)
   }, [target?.section, target?.sequence, setTab])
-  useEffect(() => {
-    if (openQa && ['qa', 'tests', 'screens', 'flows'].includes(tab)) setTab('changes')
-  }, [openQa, tab, setTab])
   const { status, busy, error, feedback, run } = controller
   const [selected, setSelected] = useState<DiffSelection | null>(null)
   const [relocate, setRelocate] = useState(false)
@@ -186,7 +185,7 @@ export function RepositoryWorkspace({
                 : undefined
             }
             disabled={id !== 'changes' && (!status || relocate)}
-            onClick={() => (id === 'qa' && openQa ? openQa() : setTab(id))}
+            onClick={() => setTab(id)}
           >
             <Icon size={14} aria-hidden />
             {label}

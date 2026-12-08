@@ -1,6 +1,6 @@
 import { IconButton, Select } from '@inlark/ui'
 import { ChevronRight, GitBranch, Play, Plus, RefreshCw, Search, X } from '@inlark/ui/icons'
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Project } from '../Projects'
 import { codeRepositories } from '../CodeProjects'
 import { stringPreference, useRepositoryPreference } from '../repositories/useRepositoryPreference'
@@ -61,9 +61,6 @@ export function QaWorkspace({
   error = false,
   retry,
   openCode,
-  scopeRequest,
-  scopeHandled,
-  navigation,
 }: {
   accountId: string
   projects: Project[]
@@ -71,9 +68,6 @@ export function QaWorkspace({
   error?: boolean
   retry: () => void
   openCode: (location?: { projectId: string; repositoryId: string }) => void
-  scopeRequest?: { repositoryId: string; sequence: number }
-  scopeHandled?: () => void
-  navigation?: ReactNode
 }) {
   const apps = useMemo(
     () => [
@@ -97,15 +91,6 @@ export function QaWorkspace({
   const panel = useRef<HTMLElement>(null)
   const runButton = useRef<HTMLButtonElement>(null)
   const activeScope = apps.some((app) => app.repository.id === scope) ? scope : ''
-  useEffect(() => {
-    if (scopeRequest) {
-      setScope(scopeRequest.repositoryId)
-      setTab('overview')
-      setSelection(null)
-      setQuery('')
-      scopeHandled?.()
-    }
-  }, [scopeRequest, setScope, setTab, scopeHandled])
   useEffect(() => {
     panel.current?.focus({ preventScroll: true })
   }, [selection?.key])
@@ -190,7 +175,15 @@ export function QaWorkspace({
         </thead>
         <tbody>
           {rows.map((issue) => (
-            <tr key={issue.key} data-selected={selectedIssue?.key === issue.key || undefined}>
+            <tr
+              key={issue.key}
+              data-clickable
+              data-selected={selectedIssue?.key === issue.key || undefined}
+              onClick={(event) => {
+                // The title button covers the keyboard; the rest of the row follows the pointer.
+                if (!(event.target as Element).closest('button')) selectIssue(issue)
+              }}
+            >
               <td>
                 <button
                   type="button"
@@ -241,7 +234,15 @@ export function QaWorkspace({
         </thead>
         <tbody>
           {rows.map((entry) => (
-            <tr key={entry.key} data-selected={selectedEntry?.key === entry.key || undefined}>
+            <tr
+              key={entry.key}
+              data-clickable
+              data-selected={selectedEntry?.key === entry.key || undefined}
+              onClick={(event) => {
+                // The title button covers the keyboard; the rest of the row follows the pointer.
+                if (!(event.target as Element).closest('button')) selectEntry(entry)
+              }}
+            >
               <td>
                 <button
                   type="button"
@@ -296,7 +297,7 @@ export function QaWorkspace({
       }}
     >
       <header className="qa-hub-header">
-        {navigation ?? <h1>QA</h1>}
+        <h1>QA</h1>
         <Select
           aria-label="QA app filter"
           value={activeScope}

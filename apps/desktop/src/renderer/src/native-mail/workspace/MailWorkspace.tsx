@@ -11,6 +11,7 @@ import {
   MailOpen,
   RefreshCw,
   Reply,
+  ReplyAll,
   Search,
   SquarePen,
   Terminal,
@@ -20,6 +21,8 @@ import {
   useContext,
   useEffect,
   useLayoutEffect,
+  useMemo,
+  useReducer,
   useRef,
   useState,
   useSyncExternalStore,
@@ -39,7 +42,14 @@ import { SenderCleanupDialog, SenderCleanupPanel, useSenderCleanup } from '../..
 import { CodexEmailBridge, makeCodexEmailContext } from '../../codex-email'
 import { useCodexControls } from '../../CodexControls'
 import { gmailSearchFolder } from '../../gmail-search'
-import { nativeMailKeys, nativeMailScope } from '../../native-mail-cache'
+import {
+  nativeInboxWindow,
+  nativeMailKeys,
+  nativeMailRefreshInterval,
+  nativeMailPageReserve,
+  nativeMailPageSize,
+  nativeMailScope,
+} from '../../native-mail-cache'
 import { useDelayedPending } from '../../use-remote-resource'
 import { useMailRemovalMotion } from '../../use-mail-removal-motion'
 import {
@@ -66,6 +76,7 @@ import { useMessageFocus } from '../inbox/useMessageFocus'
 import { MailSidebar } from '../navigation/MailSidebar'
 import type { MailPanel } from '../navigation/navigation-state'
 import { useMailNavigation } from '../navigation/useMailNavigation'
+import { continuousPage } from '../inbox/continuous-list'
 import { precacheNativeMessages, queryRecentNativeMessages } from '../precache'
 import { useMailPreloadCount } from '../preload-count'
 import { useMailShortcuts } from '../navigation/useMailShortcuts'
@@ -111,7 +122,18 @@ import type { TaskFilter } from '../../tasks/model'
 import type { CalendarRequest } from '../../calendar-tasks'
 
 type Provider = NativeMailProvider
-const pageSize = 30
+/**
+ * A list with when it was asked for. Joining pages compares how recent each one is, and saved
+ * data also changes on local edits such as a star, which say nothing about which rows it holds.
+ */
+/** Whether a saved list, as the provider returned it, reaches the end of its list. */
+const endsList = (list: NativeList) =>
+  list.total != null && list.position + list.emails.length >= list.total
+async function requested(load: () => Promise<NativeList>): Promise<NativeList> {
+  const requestedAt = Date.now()
+  return { ...(await load()), requestedAt }
+}
+const pageSize = nativeMailPageSize
 export function MailWorkspace({
   client: defaultClient,
   session,
@@ -238,12 +260,11 @@ export function MailWorkspace({
     codeLocation?.repositoryId,
     provider === 'gmail' && !disconnecting,
   )
-  const [qaScopeRequest, setQaScopeRequest] = useState<{ repositoryId: string; sequence: number }>()
   const [pendingTaskCode, setPendingTaskCode] = useState<TaskCodeTarget | null>(null)
   const [codeView, setCodeView] = useRepositoryPreference<CodeHomeView>(
     accountId,
     'code-landing',
-    'overview',
+    'attention',
     codeHomeView,
   )
   const [sidebarCollapsed, setSidebarCollapsed] = useRepositoryPreference<boolean>(
@@ -265,15 +286,13 @@ export function MailWorkspace({
       switchAccount(target.accountId)
       return
     }
-    if (target.section === 'qa') openQa(target.repositoryId)
-    else
-      selectCode({
-        projectId: target.projectId,
-        repositoryId: target.repositoryId,
-        section: target.section,
-        taskId: target.taskId,
-        sequence: Date.now(),
-      })
+    selectCode({
+      projectId: target.projectId,
+      repositoryId: target.repositoryId,
+      section: target.section,
+      taskId: target.taskId,
+      sequence: Date.now(),
+    })
   }
   useEffect(() => {
     if (pendingTaskCode && pendingTaskCode.accountId === accountId) {
@@ -281,10 +300,9 @@ export function MailWorkspace({
       setPendingTaskCode(null)
     }
   }, [accountId, pendingTaskCode])
-  function openQa(repositoryId: string) {
+  function changeCodeView(view: CodeHomeView) {
     setCodeLocation(null)
-    setCodeView('qa')
-    setQaScopeRequest({ repositoryId, sequence: Date.now() })
+    setCodeView(view)
     openPanel('code')
   }
   function returnToMail() {
@@ -293,7 +311,8 @@ export function MailWorkspace({
     navigation.closePanel()
   }
   const codeNavigation = {
-    landingView: codeView,
+    landingView: (showRevenue ? 'revenue' : showQa ? 'qa' : codeView) as CodeHomeView,
+    changeView: changeCodeView,
     projects: projectDirectory.value?.projects ?? [],
     active: codeRepositories(projectDirectory.value?.projects ?? []).some(
       ({ project, repository }) =>
@@ -302,7 +321,6 @@ export function MailWorkspace({
       ? codeLocation
       : null,
     select: selectCode,
-    openQa,
     manage: () => openPanel('code-projects'),
     managing: panel === 'code-projects',
     loading: provider === 'gmail' && !projectDirectory.value && !projectDirectory.error,
@@ -330,12 +348,41 @@ export function MailWorkspace({
   const homeActive = navigation.homeActive
   const preloadCount = useMailPreloadCount()
   const recentListLimit = Math.max(pageSize, preloadCount)
-  const homeList = useCachedRemote<NativeList>(
-    nativeMailKeys.list(provider, accountId, inboxFolder?.id ?? '', 0, recentListLimit, ''),
-    () => queryRecentNativeMessages(client, accountId, inboxFolder!.id, recentListLimit),
+  const inboxWindow = nativeInboxWindow(preloadCount)
+  /** A list page saved under another window size, so a resize never hides saved mail offline. */
+  const savedListPage = (folderId: string, listPage: number, size: number, query: string) => () => {
+    const saved = mailCache.client
+      .getQueryCache()
+      .findAll({
+        queryKey: nativeMailScope(provider, accountId),
+        predicate: ({ queryKey: key, state }) =>
+          key[3] === 'list' &&
+          key[4] === folderId &&
+          key[5] === listPage &&
+          key[6] !== size &&
+          key[7] === query &&
+          state.data !== undefined,
+      })
+      .sort((a, b) => b.state.dataUpdatedAt - a.state.dataUpdatedAt)[0]
+    return saved?.state.data as NativeList | undefined
+  }
+  const fetchedHomeList = useCachedRemote<NativeList>(
+    nativeMailKeys.list(provider, accountId, inboxFolder?.id ?? '', 0, inboxWindow, ''),
+    () =>
+      requested(() => queryRecentNativeMessages(client, accountId, inboxFolder!.id, inboxWindow)),
     !!inboxFolder && !disconnecting,
     true,
+    savedListPage(inboxFolder?.id ?? '', 0, inboxWindow, ''),
   )
+  const fetchedHome = fetchedHomeList.value
+  const visibleHome = useMemo(
+    () =>
+      fetchedHome && fetchedHome.emails.length > recentListLimit
+        ? { ...fetchedHome, emails: fetchedHome.emails.slice(0, recentListLimit) }
+        : fetchedHome,
+    [fetchedHome, recentListLimit],
+  )
+  const homeList = { ...fetchedHomeList, value: visibleHome }
   useEffect(() => {
     if (disconnecting || !homeList.value || preloadCount === 0) return
     const controller = new AbortController()
@@ -363,12 +410,140 @@ export function MailWorkspace({
   const gmailScope = gmailSearchFolder(folders, folderId)
   const gmailSearching = provider === 'gmail' && !!search
   const queryFolder = gmailSearching ? gmailScope.id : folderId
-  const list = useCachedRemote<NativeList>(
-    nativeMailKeys.list(provider, accountId, queryFolder, page, pageSize, search),
-    () => client.query(accountId, queryFolder, page * pageSize, pageSize, search || undefined),
+  // The first Inbox page is the shared Inbox window, so Home and the mailbox make one request.
+  const listWindow = (listPage: number) =>
+    listPage === 0 && !search && queryFolder === inboxFolder?.id
+      ? inboxWindow
+      : pageSize + nativeMailPageReserve
+  const listKey = (listPage: number) =>
+    nativeMailKeys.list(provider, accountId, queryFolder, listPage, listWindow(listPage), search)
+  const loadListPage = (listPage: number) =>
+    requested(() =>
+      listPage === 0 && !search && queryFolder === inboxFolder?.id
+        ? queryRecentNativeMessages(client, accountId, queryFolder, inboxWindow)
+        : client.query(
+            accountId,
+            queryFolder,
+            listPage * pageSize,
+            listWindow(listPage),
+            search || undefined,
+          ),
+    )
+  const fetchedList = useCachedRemote<NativeList>(
+    listKey(page),
+    () => loadListPage(page),
     !!queryFolder && !disconnecting,
     true,
+    savedListPage(queryFolder, page, listWindow(page), search),
   )
+  const fetchedPage = fetchedList.value
+  // Earlier pages' saved windows shape this one, so follow them as they load or change.
+  const [savedListsRevision, savedListsChanged] = useReducer((count: number) => count + 1, 0)
+  useEffect(
+    () =>
+      mailCache.client.getQueryCache().subscribe((event) => {
+        // Only saved data matters here; observer and fetch-status events would loop renders.
+        const dataChanged =
+          event.type === 'removed' ||
+          (event.type === 'added' && event.query.state.data !== undefined) ||
+          (event.type === 'updated' &&
+            (event.action.type === 'success' || event.action.type === 'setState'))
+        const key = event.query.queryKey
+        if (
+          dataChanged &&
+          key[0] === 'native-mail' &&
+          key[1] === provider &&
+          key[2] === accountId &&
+          key[3] === 'list' &&
+          key[4] === queryFolder &&
+          key[7] === search &&
+          typeof key[5] === 'number' &&
+          key[5] < page
+        )
+          savedListsChanged()
+      }),
+    [mailCache, provider, accountId, queryFolder, search, page],
+  )
+  const visiblePage = useMemo(() => {
+    const windows = mailCache.client
+      .getQueryCache()
+      .findAll({
+        queryKey: nativeMailScope(provider, accountId),
+        predicate: ({ queryKey: key, state }) =>
+          key[3] === 'list' &&
+          key[4] === queryFolder &&
+          key[7] === search &&
+          typeof key[5] === 'number' &&
+          key[5] < page &&
+          state.data !== undefined,
+      })
+      .map((query) => {
+        const fetched = query.state.data as NativeList
+        return {
+          page: query.queryKey[5] as number,
+          shown: mailCache.changes.project(query.queryKey, fetched),
+          fetched: fetched.emails.length,
+          updatedAt: fetched.requestedAt ?? query.state.dataUpdatedAt,
+          endsList: endsList(fetched),
+        }
+      })
+    const current = fetchedPage && {
+      page,
+      shown: fetchedPage,
+      fetched: fetchedList.fetchedCount ?? fetchedPage.emails.length,
+      updatedAt: fetchedPage.requestedAt ?? fetchedList.updatedAt,
+      endsList: fetchedList.endsList ?? false,
+    }
+    // Before this page loads, the pages before it often already hold its rows: show those now.
+    const shown =
+      continuousPage(current ? [...windows, current] : windows, page, pageSize) ?? fetchedPage
+    if (!shown) return shown
+    return shown.emails.length > pageSize
+      ? { ...shown, emails: shown.emails.slice(0, pageSize) }
+      : shown
+    // The revision stands for the earlier windows read from the cache.
+  }, [
+    fetchedPage,
+    fetchedList.fetchedCount,
+    fetchedList.updatedAt,
+    fetchedList.endsList,
+    savedListsRevision,
+    pendingChanges,
+    mailCache,
+    provider,
+    accountId,
+    queryFolder,
+    search,
+    page,
+  ])
+  const list = { ...fetchedList, value: visiblePage }
+  // Load the next page ahead, so its own reserve is ready when it opens.
+  const nextPageExists =
+    !!fetchedPage &&
+    (fetchedPage.total != null
+      ? (page + 1) * pageSize < fetchedPage.total
+      : (fetchedList.fetchedCount ?? 0) > pageSize)
+  useEffect(() => {
+    if (!nextPageExists || disconnecting || !queryFolder) return
+    void mailCache.client.prefetchQuery({
+      queryKey: listKey(page + 1),
+      queryFn: () => loadListPage(page + 1),
+      staleTime: nativeMailRefreshInterval,
+    })
+    // listKey and loadListPage depend only on the values listed.
+  }, [
+    nextPageExists,
+    disconnecting,
+    mailCache,
+    client,
+    provider,
+    accountId,
+    queryFolder,
+    search,
+    page,
+    inboxFolder?.id,
+    inboxWindow,
+  ])
   const refreshingMail = useDelayedPending(
     homeActive ? homeList.fetching : list.fetching,
     JSON.stringify([provider, accountId, queryFolder, page, search, homeActive]),
@@ -695,6 +870,18 @@ export function MailWorkspace({
       setSearchOpen(true)
     },
     compose: startCompose,
+    closeReader: selected
+      ? () => {
+          const id = selected
+          chooseMessage('')
+          requestAnimationFrame(() => {
+            const row = Array.from(
+              messageList.current?.querySelectorAll<HTMLButtonElement>('[data-mail-row]') ?? [],
+            ).find((element) => element.dataset.mailRow === id)
+            row?.focus({ preventScroll: true })
+          })
+        }
+      : undefined,
     trash:
       rowActions?.canTrash && !disconnecting
         ? (focusedId) => {
@@ -811,10 +998,34 @@ export function MailWorkspace({
     setComposeEpoch((epoch) => epoch + 1)
     setCompose(true)
   }
-  function respond(mode: ResponseMode, source = message.value) {
+  const responseRequest = useRef(0)
+  async function respond(mode: ResponseMode, source = message.value) {
     if (!canCompose || !source || provider !== 'gmail') return
     setNotice('')
-    setComposeSeed(responseDraft(mode, source, messageText(source), when(source.receivedAt)))
+    const request = ++responseRequest.current
+    const identity = readerIdentity.current
+    const isCurrent = () =>
+      request === responseRequest.current &&
+      readerIdentity.current === identity &&
+      readerIdentity.current.canCompose &&
+      !disconnectingNow.current
+    let ownAddresses: string[] = []
+    if (mode === 'replyAll') {
+      try {
+        const senders = await mailCache.client.fetchQuery({
+          queryKey: nativeMailKeys.identities(provider, accountId),
+          queryFn: () => client.identities(accountId),
+        })
+        ownAddresses = senders.map((sender) => sender.email)
+      } catch {
+        if (isCurrent()) setNotice('Could not load your sending addresses. Try Reply all again.')
+        return
+      }
+    }
+    if (!isCurrent()) return
+    setComposeSeed(
+      responseDraft(mode, source, messageText(source), when(source.receivedAt), ownAddresses),
+    )
     setComposeEpoch((epoch) => epoch + 1)
     setCompose(true)
   }
@@ -944,6 +1155,12 @@ export function MailWorkspace({
                 onSelect: () => respond('reply'),
               },
               {
+                label: 'Reply all',
+                icon: <ReplyAll size={14} />,
+                disabled: !canCompose,
+                onSelect: () => respond('replyAll'),
+              },
+              {
                 label: 'Forward',
                 icon: <MailForward size={14} />,
                 disabled: !canCompose,
@@ -1005,7 +1222,7 @@ export function MailWorkspace({
         ...(codexEmail?.enabled
           ? [
               {
-                label: 'Ask Codex about this email',
+                label: `Ask ${codexControls?.name ?? 'Codex'} about this email`,
                 icon: <Terminal size={14} />,
                 onSelect: () => {
                   if (message.value) askCodexAbout(message.value)
@@ -1327,15 +1544,8 @@ export function MailWorkspace({
             <CodeLanding
               {...codeNavigation}
               accountId={accountId}
-              view={showRevenue ? 'revenue' : showQa ? 'qa' : codeView}
-              changeView={(view) => {
-                setCodeLocation(null)
-                setCodeView(view)
-                openPanel('code')
-              }}
+              view={codeNavigation.landingView}
               settings={() => openSettings('integrations')}
-              scopeRequest={qaScopeRequest}
-              scopeHandled={() => setQaScopeRequest(undefined)}
             />
           ) : showContacts ? (
             <ContactsDirectory
@@ -1682,7 +1892,7 @@ export function MailWorkspace({
                   !list.value?.emails.length ||
                   (list.value.total != null
                     ? (page + 1) * pageSize >= list.value.total
-                    : list.value.emails.length < pageSize)
+                    : (fetchedList.value?.emails.length ?? 0) <= pageSize)
                 }
                 onClick={() => {
                   setPage((n) => n + 1)

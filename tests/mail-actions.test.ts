@@ -29,6 +29,53 @@ describe('Gmail compose actions', () => {
     })
   })
 
+  it('replies to all visible participants, deduplicates, excludes identities, and preserves Cc', () => {
+    const { draft } = responseDraft(
+      'replyAll',
+      {
+        ...message,
+        to: [{ email: 'ME@example.test' }, { email: 'friend@example.test' }],
+        cc: [
+          { email: 'FRIEND@example.test' },
+          { email: 'copy@example.test' },
+          { email: 'alias@example.test' },
+          { email: 'bad address' },
+        ],
+      },
+      'Original body',
+      'December 7',
+      ['me@example.test', 'alias@example.test'],
+    )
+    expect(draft.recipient).toBe('replies@example.test, friend@example.test')
+    expect(draft.cc).toBe('copy@example.test')
+    expect(draft.bcc).toBe('')
+    expect(draft.subject).toBe('Re: Road trip')
+    expect(draft.replySourceId).toBe('native-id')
+    expect(draft.threading?.inReplyTo).toBe('<trip@example.test>')
+    expect(draft.body).toContain('wrote:')
+  })
+
+  it('uses From without Reply-To and promotes Cc when all To addresses belong to the user', () => {
+    const { draft } = responseDraft(
+      'replyAll',
+      {
+        ...message,
+        replyTo: [],
+        from: [{ email: 'me@example.test' }],
+        to: [{ email: 'me@example.test' }],
+        cc: [{ email: 'other@example.test' }],
+      },
+      '',
+      '',
+      ['me@example.test'],
+    )
+    expect(draft.recipient).toBe('other@example.test')
+    expect(draft.cc).toBe('')
+    expect(responseDraft('replyAll', { ...message, replyTo: [] }, '', '').draft.recipient).toBe(
+      'maya@example.test',
+    )
+  })
+
   it('does not add recipients, attachments, or reply headers when forwarding', () => {
     const { draft } = responseDraft('forward', message, 'Original body', '')
     expect(draft.subject).toBe('Fwd: Re: Road trip')

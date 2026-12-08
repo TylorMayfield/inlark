@@ -21,6 +21,7 @@ export function ReplyAssist({
 }) {
   const bridge = useContext(CodexEmailBridge)
   const controls = useCodexControls()
+  const name = controls?.name ?? 'Codex'
   const [open, setOpen] = useState(false)
   const [gist, setGist] = useState('')
   const [working, setWorking] = useState(false)
@@ -82,7 +83,7 @@ export function ReplyAssist({
   }
 
   return (
-    <section className="reply-assist" aria-label="Draft a reply with Codex">
+    <section className="reply-assist" aria-label={`Draft a reply with ${name}`}>
       {!open ? (
         <Button
           type="button"
@@ -96,7 +97,7 @@ export function ReplyAssist({
             requestAnimationFrame(() => prompt.current?.focus())
           }}
         >
-          <Sparkles size={14} aria-hidden /> Draft with Codex
+          <Sparkles size={14} aria-hidden /> Draft with {name}
         </Button>
       ) : (
         <div id={id} className="reply-assist-panel" data-working={working || undefined}>
@@ -128,7 +129,7 @@ export function ReplyAssist({
             />
             {!bridge.enabled ? (
               <Button type="button" size="small" disabled={disabled} onClick={controls?.open}>
-                Set up Codex
+                Set up {name}
               </Button>
             ) : (
               <IconButton
@@ -140,7 +141,7 @@ export function ReplyAssist({
                 <ArrowUp size={15} aria-hidden />
               </IconButton>
             )}
-            <IconButton label="Close Codex drafting" onClick={() => setOpen(false)}>
+            <IconButton label={`Close ${name} drafting`} onClick={() => setOpen(false)}>
               <X size={13} aria-hidden />
             </IconButton>
           </div>

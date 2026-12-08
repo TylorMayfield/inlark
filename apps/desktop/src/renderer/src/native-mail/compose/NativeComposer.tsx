@@ -2,6 +2,7 @@ import {
   Calendar,
   Paperclip,
   Reply,
+  ReplyAll,
   MailForward,
   PencilEdit,
   Send,
@@ -9,7 +10,7 @@ import {
   X,
 } from '@inlark/ui/icons'
 import { Button, IconButton, Select } from '@inlark/ui'
-import { useRef, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   attachmentBytes,
   attachmentCount,
@@ -85,7 +86,8 @@ export function NativeComposer({
       ? body.slice(0, -quoteSuffix.current.length)
       : body
   const [replySource] = useState(() =>
-    seed?.mode === 'reply' && (!loadedDraft || loadedDraft.body === seed.draft.body)
+    (seed?.mode === 'reply' || seed?.mode === 'replyAll') &&
+    (!loadedDraft || loadedDraft.body === seed.draft.body)
       ? seed.source
       : undefined,
   )
@@ -241,6 +243,30 @@ export function NativeComposer({
       busyChange(false)
     }
   }
+  useEffect(() => {
+    function escape(event: KeyboardEvent) {
+      if (
+        event.key !== 'Escape' ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.repeat ||
+        (event.target instanceof Element &&
+          event.target.closest('dialog, [role="dialog"], [role="menu"], [role="listbox"]'))
+      )
+        return
+      event.preventDefault()
+      event.stopPropagation()
+      if (busy) return
+      if (confirm) {
+        setConfirm(false)
+        setShowSchedule(false)
+        requestAnimationFrame(() => document.getElementById('native-compose-message')?.focus())
+      } else void closeDraft(!local)
+    }
+    window.addEventListener('keydown', escape)
+    return () => window.removeEventListener('keydown', escape)
+  })
+
   function review(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (
@@ -378,14 +404,28 @@ export function NativeComposer({
     }
   }
   const mode = seed && !loadedDraft ? seed.mode : draft.threading ? 'reply' : quote?.mode || 'new'
-  const Kind = mode === 'reply' ? Reply : mode === 'forward' ? MailForward : PencilEdit
+  const replying = mode === 'reply' || mode === 'replyAll'
+  const Kind =
+    mode === 'replyAll'
+      ? ReplyAll
+      : mode === 'reply'
+        ? Reply
+        : mode === 'forward'
+          ? MailForward
+          : PencilEdit
   const locked = confirm || busy || uncertain
   return (
     <section aria-label="Compose message" className="native-composer" aria-busy={busy}>
       <header className="native-compose-heading">
         <h2 className="compose-title">
           <Kind size={16} aria-hidden />
-          {mode === 'reply' ? 'Reply' : mode === 'forward' ? 'Forward' : 'New message'}
+          {mode === 'replyAll'
+            ? 'Reply all'
+            : mode === 'reply'
+              ? 'Reply'
+              : mode === 'forward'
+                ? 'Forward'
+                : 'New message'}
         </h2>
         <div className="native-compose-status">
           <span role="status">
@@ -509,7 +549,7 @@ export function NativeComposer({
             </label>
           </div>
           <div className="native-compose-writing">
-            {mode === 'reply' && (
+            {replying && (
               <ReplyAssist
                 context={
                   replyConversation.context ??
@@ -538,7 +578,7 @@ export function NativeComposer({
               id="native-compose-message"
               aria-label="Message"
               value={messageBody}
-              placeholder={mode === 'reply' ? 'Write your reply…' : 'Write your message…'}
+              placeholder={replying ? 'Write your reply…' : 'Write your message…'}
               autoFocus={!!recipient && !!subject}
               onChange={(event) => autosave({ body: event.target.value + quoteSuffix.current })}
               maxLength={Math.max(0, 100000 - quoteSuffix.current.length)}

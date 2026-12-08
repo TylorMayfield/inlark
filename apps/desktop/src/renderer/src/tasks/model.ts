@@ -47,7 +47,7 @@ export type WorkspaceTask = TaskDraft & {
 export type TaskFilter = 'all' | 'codex' | 'repeating' | 'completed'
 export const taskFilters: { id: TaskFilter; label: string }[] = [
   { id: 'all', label: 'All tasks' },
-  { id: 'codex', label: 'With Codex' },
+  { id: 'codex', label: 'With assistant' },
   { id: 'repeating', label: 'Repeating' },
   { id: 'completed', label: 'Completed' },
 ]
@@ -144,7 +144,7 @@ export function completeTask(
   const task = tasks.find((item) => item.id === id)
   if (!task || task.completedAt) return tasks
   if (task.handoff?.state === 'running')
-    throw new Error('Wait for Codex to finish before completing this task.')
+    throw new Error('Wait for the assistant to finish before completing this task.')
   const completed = {
     ...task,
     completedAt: now.toISOString(),
@@ -221,14 +221,14 @@ export function parseTaskProposals(response: string): TaskDraft[] {
     parsed = JSON.parse(raw)
   } catch {
     throw new Error(
-      'Codex returned an unreadable task list. Try again with a more specific request.',
+      'The assistant returned an unreadable task list. Try again with a more specific request.',
     )
   }
   if (!Array.isArray(parsed) || !parsed.length || parsed.length > 8)
-    throw new Error('Ask Codex for between one and eight tasks.')
+    throw new Error('Ask the assistant for between one and eight tasks.')
   return parsed.map((item: unknown) => {
     if (!item || typeof item !== 'object')
-      throw new Error('Codex returned an incomplete task. Try again.')
+      throw new Error('The assistant returned an incomplete task. Try again.')
     const value = item as Record<string, unknown>
     if (
       typeof value.title !== 'string' ||
@@ -236,7 +236,7 @@ export function parseTaskProposals(response: string): TaskDraft[] {
       (value.due !== undefined && typeof value.due !== 'string') ||
       (value.repeat !== undefined && typeof value.repeat !== 'string')
     )
-      throw new Error('Codex returned an incomplete task. Try again.')
+      throw new Error('The assistant returned an incomplete task. Try again.')
     const draft: TaskDraft = {
       title: value.title,
       notes: (value.notes ?? '') as string,

@@ -19,6 +19,9 @@ fn main() {
             "codex_run",
             "codex_task_run",
             "codex_plan_mail",
+            "assistant_provider",
+            "assistant_set_provider",
+            "claude_set_key",
             "local_tools_status",
             "local_tool_manage",
             "docker_overview",
@@ -56,7 +59,6 @@ fn main() {
             "revenuecat_products",
             "revenuecat_customers",
             "revenuecat_subscriptions",
-
             "github_connect",
             "github_disconnect",
             "github_repositories",

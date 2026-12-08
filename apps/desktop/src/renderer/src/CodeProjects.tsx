@@ -1,5 +1,14 @@
-import { ChevronRight, Folder, GitBranch, Search, Terminal, X } from '@inlark/ui/icons'
-import { useRef, type Ref, type ReactNode } from 'react'
+import {
+  AlertCircle,
+  ChevronRight,
+  Folder,
+  GitBranch,
+  Search,
+  ShieldCheck,
+  Terminal,
+  X,
+} from '@inlark/ui/icons'
+import { useRef, type Ref } from 'react'
 import type { Repository } from '@inlark/core'
 import { IconButton } from '@inlark/ui'
 import { LoadingState } from './LoadingStates'
@@ -9,11 +18,14 @@ import { SidebarItem } from './native-mail/navigation/WorkspaceSidebar'
 import { RepositoryWorkspace } from './repositories/RepositoryWorkspace'
 import { useRepositoryServices } from './repositories/runtime'
 import { preloadRepository } from './repositories/useCodePreload'
+import { RevenueIcon } from './revenuecat/RevenueIcon'
+import type { CodeHomeView } from './CodeLanding'
+import { useAttention } from './code-attention/useAttention'
 
 export type CodeLocation = {
   projectId: string
   repositoryId: string
-  section?: 'changes' | 'tasks' | 'dependencies'
+  section?: 'changes' | 'tasks' | 'dependencies' | 'qa'
   taskId?: string
   sequence?: number
 }
@@ -42,6 +54,7 @@ export function CodeSidebar({
   disabled,
   managing = false,
   landingView = 'overview',
+  changeView,
 }: {
   projects: Project[]
   active: CodeLocation | null
@@ -52,27 +65,36 @@ export function CodeSidebar({
   retry: () => void
   disabled: boolean
   managing?: boolean
-  landingView?: 'overview' | 'qa' | 'revenue'
+  landingView?: CodeHomeView
+  changeView: (view: CodeHomeView) => void
 }) {
   const services = useRepositoryServices()
   const repositories = codeRepositories(projects)
+  const waiting = useAttention(projects).items.filter((item) => item.group === 'attention')
   return (
     <nav aria-label="Code projects" className="grid content-start gap-0.5">
-      <SidebarItem
-        aria-current={!active && !managing && landingView === 'overview' ? 'page' : undefined}
-        disabled={disabled}
-        onClick={() => select(null)}
-      >
-        <Terminal size={16} aria-hidden /> All repositories{' '}
-        <span className="ml-auto text-[10px] tabular-nums text-muted">{repositories.length}</span>
-      </SidebarItem>
-      <SidebarItem
-        aria-current={managing ? 'page' : undefined}
-        disabled={disabled}
-        onClick={manage}
-      >
-        <Folder size={16} strokeWidth={1.65} aria-hidden /> Projects
-      </SidebarItem>
+      {(
+        [
+          { id: 'attention', label: 'Needs attention', icon: AlertCircle },
+          { id: 'overview', label: 'All repositories', icon: Terminal },
+          { id: 'qa', label: 'QA', icon: ShieldCheck },
+          { id: 'revenue', label: 'Revenue', icon: RevenueIcon },
+        ] as const
+      ).map(({ id, label, icon: Icon }) => (
+        <SidebarItem
+          key={id}
+          aria-current={!active && !managing && landingView === id ? 'page' : undefined}
+          disabled={disabled}
+          onClick={() => changeView(id)}
+        >
+          <Icon size={16} aria-hidden /> {label}
+          {(id === 'overview' || (id === 'attention' && waiting.length > 0)) && (
+            <span className="ml-auto text-[10px] tabular-nums text-muted">
+              {id === 'overview' ? repositories.length : waiting.length}
+            </span>
+          )}
+        </SidebarItem>
+      ))}
       <h2 className="mt-6 px-2 pb-2 text-[10px] font-medium text-muted">Repositories</h2>
       {loading ? (
         <LoadingState label="Loading repositories" className="px-2 py-3">
@@ -117,9 +139,22 @@ export function CodeSidebar({
           >
             <GitBranch size={16} strokeWidth={1.65} aria-hidden />
             <span className="min-w-0 flex-1 truncate">{repository.name}</span>
+            {waiting.some((item) => item.appId === repository.id) && (
+              <span className="text-[10px] tabular-nums text-muted">
+                {waiting.filter((item) => item.appId === repository.id).length}
+              </span>
+            )}
           </SidebarItem>
         ))
       )}
+      <SidebarItem
+        className="mt-6"
+        aria-current={managing ? 'page' : undefined}
+        disabled={disabled}
+        onClick={manage}
+      >
+        <Folder size={16} strokeWidth={1.65} aria-hidden /> Manage projects
+      </SidebarItem>
     </nav>
   )
 }
@@ -133,8 +168,6 @@ export function CodeProjects({
   loading,
   error,
   retry,
-  openQa,
-  landingSummary,
 }: {
   accountId: string
   projects: Project[]
@@ -144,8 +177,6 @@ export function CodeProjects({
   loading: boolean
   error: boolean
   retry: () => void
-  openQa?: (repositoryId: string) => void
-  landingSummary?: ReactNode
 }) {
   const services = useRepositoryServices()
   const [filter, setFilter] = useRepositoryPreference(
@@ -176,7 +207,6 @@ export function CodeProjects({
       <RepositoryWorkspace
         key={`${opened.project.id}:${opened.repository.id}`}
         repository={opened.repository}
-        openQa={openQa ? () => openQa(opened.repository.id) : undefined}
         projectName={opened.project.name}
         target={active ?? undefined}
         backLabel="All repositories"
@@ -195,14 +225,12 @@ export function CodeProjects({
       aria-label="Code workspace"
       className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background"
     >
-      {landingSummary}
-      <header className="flex min-h-15 shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border-strong px-6 py-3">
+      <header className="flex shrink-0 items-center gap-2 px-5 pb-3 pt-4">
         <div className="flex min-w-0 items-center gap-2.5">
-          <Terminal size={18} strokeWidth={1.65} className="text-muted" aria-hidden />
           <h1
             ref={heading}
             tabIndex={-1}
-            className="text-[13px] font-semibold text-strong focus:outline-none"
+            className="text-lg font-semibold text-strong focus:outline-none"
           >
             All repositories
           </h1>
@@ -210,16 +238,9 @@ export function CodeProjects({
             <span className="text-[11px] tabular-nums text-muted">{repositories.length}</span>
           )}
         </div>
-        <button
-          type="button"
-          onClick={manage}
-          className="rounded-md border border-border-strong bg-surface px-3 py-1.5 text-xs font-medium hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent"
-        >
-          Manage projects
-        </button>
       </header>
       {!loading && !error && repositories.length > 0 && (
-        <div className="shrink-0 border-b border-border px-6 py-3">
+        <div className="shrink-0 border-b border-border-strong px-5 pb-3">
           <div className="input-group max-w-80">
             <Search size={14} aria-hidden />
             <input
@@ -267,7 +288,7 @@ export function CodeProjects({
           </div>
         ) : repositories.length ? (
           matching.length ? (
-            <ul aria-label="Repositories" className="px-4 py-2">
+            <ul aria-label="Repositories" className="p-2">
               {matching.map(({ project, repository }) => (
                 <li key={`${project.id}:${repository.id}`}>
                   <RepositoryRow
@@ -340,7 +361,7 @@ function RepositoryRow({
       onPointerEnter={preload}
       onFocus={preload}
       ref={buttonRef}
-      className="group flex w-full min-w-0 items-center gap-3 rounded-md px-2 py-3 text-left hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent"
+      className="group flex w-full min-w-0 items-center gap-3 rounded-md px-3 py-2.5 text-left hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent"
     >
       <GitBranch size={17} strokeWidth={1.65} className="shrink-0 text-muted" aria-hidden />
       <span className="min-w-0 flex-1">

@@ -1,3 +1,4 @@
+import { useAssistantName } from '../CodexControls'
 import { useRef, useState } from 'react'
 import { Modal } from '@inlark/ui'
 import { Calendar, Check, List, RefreshCw, Sparkles } from '@inlark/ui/icons'
@@ -19,6 +20,7 @@ export function PlanningDialog({
   close: () => void
   viewCalendar?: (date: string) => void
 }) {
+  const assistant = useAssistantName()
   const { controller, tasks } = useWorkspaceTasks()
   const { calendar, events } = useLocalCalendar()
   const [prompt, setPrompt] = useState(request.prompt ?? '')
@@ -52,7 +54,7 @@ export function PlanningDialog({
           ? cause.message
           : typeof cause === 'string'
             ? cause
-            : 'Could not reach Codex. Check its connection in Settings.',
+            : `Could not reach ${assistant}. Check its connection in Settings.`,
       )
     } finally {
       lock.current = false
@@ -83,7 +85,7 @@ export function PlanningDialog({
     <Modal
       open
       className="workspace-planner-dialog"
-      title={result ? 'Added to your workspace' : 'Create with Codex'}
+      title={result ? 'Added to your workspace' : `Create with ${assistant}`}
       description={
         result
           ? 'Your plan is saved and ready.'

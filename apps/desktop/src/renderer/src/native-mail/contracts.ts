@@ -25,6 +25,7 @@ export type NativeMessage = {
   sent?: boolean
   subject?: string | null
   from?: NativeAddress[] | null
+  cc?: NativeAddress[] | null
   to?: NativeAddress[] | null
   receivedAt?: string | null
   keywords?: Record<string, boolean>
@@ -52,7 +53,13 @@ export type NativeBody = NativeMessage & {
   references?: string[] | null
 }
 export type NativeConversation = { messages: NativeMessage[]; truncated: boolean }
-export type NativeList = { position: number; total?: number | null; emails: NativeMessage[] }
+export type NativeList = {
+  position: number
+  total?: number | null
+  emails: NativeMessage[]
+  /** When the app asked for this list; local edits to saved data leave it unchanged. */
+  requestedAt?: number
+}
 export type CopyRecipients = { cc: NativeAddress[]; bcc: NativeAddress[] }
 export type GmailSendOptions = Partial<CopyRecipients> & {
   attachments?: NativeAttachmentBytes[]

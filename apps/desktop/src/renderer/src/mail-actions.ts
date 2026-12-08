@@ -6,7 +6,7 @@ import {
   type NativeBody,
 } from './jmap-native'
 
-export type ResponseMode = 'reply' | 'forward'
+export type ResponseMode = 'reply' | 'replyAll' | 'forward'
 export type ComposeSeed = {
   mode: ResponseMode | 'new'
   draft: GmailDraft
@@ -32,10 +32,12 @@ export function responseDraft(
   message: NativeBody,
   plainText: string,
   date: string,
+  ownAddresses: string[] = [],
 ): ComposeSeed {
   const original = (message.subject || '').replace(/[\x00-\x1f\x7f]/g, ' ').trim()
-  const prefix = mode === 'reply' ? 'Re:' : 'Fwd:'
-  const prefixed = (mode === 'reply' ? /^re:/i : /^(?:fwd?|fw):/i).test(original)
+  const replying = mode !== 'forward'
+  const prefix = replying ? 'Re:' : 'Fwd:'
+  const prefixed = (replying ? /^re:/i : /^(?:fwd?|fw):/i).test(original)
     ? original
     : `${prefix} ${original}`
   const source = message.from?.[0]
@@ -47,13 +49,29 @@ export function responseDraft(
   const clipped = plainText.trim().length > snippet.length ? '\n[Original message shortened]' : ''
   const result = blankGmailDraft()
   result.subject = prefixed.trim().slice(0, 300)
-  if (mode === 'reply') {
+  if (replying) {
     result.replySourceId = message.id
     const recipients = message.replyTo?.length ? message.replyTo : message.from
     result.recipient = (recipients ?? [])
       .filter((r) => parseRecipients(r.email)?.length === 1)
       .map((r) => r.email)
       .join(', ')
+    if (mode === 'replyAll') {
+      const seen = new Set(ownAddresses.map((email) => email.trim().toLowerCase()))
+      const collect = (addresses: NonNullable<NativeBody['to']>) =>
+        addresses.flatMap(({ email }) => {
+          const key = email.trim().toLowerCase()
+          if (seen.has(key) || parseRecipients(email)?.length !== 1) return []
+          seen.add(key)
+          return [email.trim()]
+        })
+      const to = collect([...(recipients ?? []), ...(message.to ?? [])])
+      const cc = collect(message.cc ?? [])
+      // A message addressed only through Cc still needs a primary recipient.
+      if (!to.length && cc.length) to.push(cc.shift()!)
+      result.recipient = to.join(', ')
+      result.cc = cc.join(', ')
+    }
     result.body = `\n\nOn ${timestamp ? timestamp + ', ' : ''}${sender} wrote:\n${snippet
       .split('\n')
       .map((line) => '> ' + line)

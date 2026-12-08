@@ -59,6 +59,7 @@ pub struct Email {
     pub(super) subject: String,
     pub(super) from: Vec<Address>,
     pub(super) to: Vec<Address>,
+    pub(super) cc: Vec<Address>,
     pub(super) received_at: Option<String>,
     pub(super) preview: String,
     pub(super) has_attachment: bool,

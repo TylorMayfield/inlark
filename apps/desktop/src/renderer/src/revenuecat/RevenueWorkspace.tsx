@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useState } from 'react'
 import { ExternalLink, RefreshCw } from '@inlark/ui/icons'
 import { Select } from '@inlark/ui'
 import { useRevenueResource } from './cache-runtime'
@@ -75,22 +75,16 @@ function RevenueOverview({ projectId }: { projectId: string }) {
   )
 }
 
-export function RevenueWorkspace({ settings, navigation }: { settings: () => void; navigation?: ReactNode }) {
+export function RevenueWorkspace({ settings }: { settings: () => void }) {
   const revenue = useRevenueCat()
   const [error, setError] = useState('')
   const project = revenue.project
   const identity = JSON.stringify([revenue.revision, revenue.selectedScope, revenue.tab])
-  const descriptions = {
-    overview: 'A clear view of how your app is doing.',
-    apps: 'The stores and platforms behind this project.',
-    products: 'Your subscriptions and one-time purchases.',
-    customers: 'Find a customer. Understand their subscription.',
-  }
   return (
     <section className="revenue-workspace" aria-label="Revenue workspace">
       <header className="revenue-header">
         <div className="flex min-w-0 items-center gap-2.5">
-          {navigation ?? <><RevenueIcon size={18} aria-hidden className="text-muted" /><h1>Revenue</h1></>}
+          <h1>Revenue</h1>
           <span className="revenue-header-divider" />
           {revenue.projects.items.length > 0 ? (
             <Select
@@ -151,6 +145,20 @@ export function RevenueWorkspace({ settings, navigation }: { settings: () => voi
           )}
         </div>
       </header>
+      {revenue.connected && !revenue.allProjects && revenue.projects.items.length > 0 && (
+        <nav className="revenue-tabs" aria-label="Revenue views">
+          {revenueTabs.map(({ id, label }) => (
+            <button
+              type="button"
+              key={id}
+              aria-current={revenue.tab === id ? 'page' : undefined}
+              onClick={() => revenue.selectTab(id)}
+            >
+              {label}
+            </button>
+          ))}
+        </nav>
+      )}
       <div className="revenue-scroll">
         {error && (
           <div className="revenue-error" role="alert">
@@ -228,35 +236,6 @@ export function RevenueWorkspace({ settings, navigation }: { settings: () => voi
               )
             ) : (
               <div className="revenue-content">
-                <div className="revenue-page-title">
-                  <span className="revenue-eyebrow">
-                    {revenue.allProjects ? 'All projects' : project?.name}
-                  </span>
-                  <h2>
-                    {revenue.allProjects
-                      ? 'Portfolio overview'
-                      : revenueTabs.find((tab) => tab.id === revenue.tab)?.label}
-                  </h2>
-                  <p>
-                    {revenue.allProjects
-                      ? 'Your apps, together. Revenue and subscriptions across your portfolio.'
-                      : descriptions[revenue.tab]}
-                  </p>
-                </div>
-                {!revenue.allProjects && (
-                  <nav className="revenue-tabs" aria-label="Revenue views">
-                    {revenueTabs.map(({ id, label }) => (
-                      <button
-                        type="button"
-                        key={id}
-                        aria-current={revenue.tab === id ? 'page' : undefined}
-                        onClick={() => revenue.selectTab(id)}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </nav>
-                )}
                 <div
                   key={identity}
                   className={revenue.allProjects ? 'revenue-portfolio-body' : undefined}

@@ -1,3 +1,4 @@
+import { useAssistantName } from './CodexControls'
 import { CalendarSubscriptions, type useCalendarSubscriptions } from './CalendarSubscriptions'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Calendar, Check, ChevronLeft, ChevronRight, Sparkles, X } from '@inlark/ui/icons'
@@ -61,6 +62,7 @@ export function CalendarWorkspace({
   request?: CalendarRequest
   openTask?: (id: string) => void
 }) {
+  const assistant = useAssistantName()
   const [showSubscriptions, setShowSubscriptions] = useState(false)
   const [googleSetup, setGoogleSetup] = useState(false)
   const [setupRequest, setSetupRequest] = useState(0)
@@ -240,7 +242,7 @@ export function CalendarWorkspace({
             onClick={() => planner?.open({ date: selected, events })}
           >
             <Sparkles size={13} aria-hidden />
-            Create with Codex
+            Create with {assistant}
           </button>
           <button
             type="button"

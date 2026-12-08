@@ -11,6 +11,7 @@ import {
   Terminal,
   X,
 } from '@inlark/ui/icons'
+import { ClaudeKeyForm } from './ClaudeKeyForm'
 import './codex-settings.css'
 import './codex-command.css'
 import { CodexEmailBridge, type CodexEmailSelection } from './codex-email'
@@ -38,7 +39,11 @@ import {
   type RefObject,
 } from 'react'
 
+type Provider = 'codex' | 'claude'
+export type AssistantName = 'Codex' | 'Claude'
+
 const CodexControlsContext = createContext<{
+  name: AssistantName
   enabled: boolean
   expanded: boolean
   running: boolean
@@ -50,6 +55,10 @@ export function useCodexControls() {
   return useContext(CodexControlsContext)
 }
 
+export function useAssistantName(): AssistantName {
+  return useCodexControls()?.name ?? 'Codex'
+}
+
 export function CodexSidebarControl({ disabled }: { disabled: boolean }) {
   const codex = useCodexControls()
   if (!codex) return null
@@ -58,10 +67,10 @@ export function CodexSidebarControl({ disabled }: { disabled: boolean }) {
     <button
       ref={codex.trigger}
       type="button"
-      aria-label={codex.enabled ? 'Ask Codex' : 'Set up Codex'}
+      aria-label={codex.enabled ? `Ask ${codex.name}` : `Set up ${codex.name}`}
       aria-haspopup="dialog"
       aria-expanded={codex.expanded}
-      title={`${codex.enabled ? 'Ask Codex' : 'Set up Codex'} · ${modifier} + J`}
+      title={`${codex.enabled ? 'Ask' : 'Set up'} ${codex.name} · ${modifier} + J`}
       className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs text-muted hover:bg-hover hover:text-foreground focus-visible:outline-2 disabled:opacity-40"
       disabled={disabled}
       onClick={codex.open}
@@ -71,7 +80,9 @@ export function CodexSidebarControl({ disabled }: { disabled: boolean }) {
       ) : (
         <Sparkles size={16} strokeWidth={1.65} aria-hidden />
       )}
-      <span className="flex-1">{codex.running ? 'Codex is working…' : 'Ask Codex'}</span>
+      <span className="flex-1">
+        {codex.running ? `${codex.name} is working…` : `Ask ${codex.name}`}
+      </span>
       <kbd className="text-[10px] text-faint">{modifier} J</kbd>
     </button>
   )
@@ -80,7 +91,7 @@ export function CodexSidebarControl({ disabled }: { disabled: boolean }) {
 type Status = {
   installed: boolean
   version: string | null
-  auth: 'signedIn' | 'signedOut' | 'unknown' | 'unchecked'
+  auth: 'signedIn' | 'signedOut' | 'unknown' | 'unchecked' | 'noKey'
 }
 const button =
   'rounded-md border border-border-strong bg-raised px-3 py-2 text-xs font-medium hover:bg-hover focus-visible:outline-2 disabled:opacity-40'
@@ -88,12 +99,14 @@ const button =
 function errorText(error: unknown) {
   return typeof error === 'string' && error.length < 240
     ? error
-    : 'Could not complete the Codex operation.'
+    : 'Could not complete the assistant operation.'
 }
 
 export function CodexControls({ children }: { children: ReactNode }) {
   const [enabled, setEnabled] = useState<boolean>()
   const [status, setStatus] = useState<Status>()
+  const [provider, setProvider] = useState<Provider>('codex')
+  const name: AssistantName = provider === 'claude' ? 'Claude' : 'Codex'
   const [checking, setChecking] = useState(false)
   const [settingsError, setSettingsError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -170,16 +183,22 @@ export function CodexControls({ children }: { children: ReactNode }) {
 
   async function loadEnabled() {
     setEnabled(await invoke<boolean>('codex_enabled'))
+    setProvider(await invoke<Provider>('assistant_provider'))
   }
 
   useEffect(() => {
     let live = true
-    void invoke<boolean>('codex_enabled').then(
-      (value) => {
-        if (live) setEnabled(value)
+    void Promise.all([
+      invoke<boolean>('codex_enabled'),
+      invoke<Provider>('assistant_provider'),
+    ]).then(
+      ([value, saved]) => {
+        if (!live) return
+        setProvider(saved)
+        setEnabled(value)
       },
       () => {
-        if (live) setSettingsError('Could not load the Codex setting.')
+        if (live) setSettingsError('Could not load the assistant setting.')
       },
     )
     return () => {
@@ -242,6 +261,34 @@ export function CodexControls({ children }: { children: ReactNode }) {
       settingsLock.current = false
       setBusy(false)
     }
+  }
+
+  /** Applies a provider or key change, then refreshes the connection status. */
+  async function configure(command: string, args: Record<string, unknown>) {
+    if (settingsLock.current || runLock.current) return false
+    settingsLock.current = true
+    setBusy(true)
+    setSettingsError('')
+    let saved = false
+    try {
+      await invoke(command, args)
+      saved = true
+      // An answer from one assistant must not appear under the other's name.
+      setResponse('')
+      setReplySource(null)
+      setSources([])
+      setSourceScope(null)
+      setRunError('')
+      setStatus(undefined)
+      await loadEnabled()
+      setStatus(await invoke<Status>('codex_status'))
+    } catch (error) {
+      setSettingsError(errorText(error))
+    } finally {
+      settingsLock.current = false
+      setBusy(false)
+    }
+    return saved
   }
 
   function askAbout(source: CodexEmailSelection) {
@@ -354,15 +401,15 @@ export function CodexControls({ children }: { children: ReactNode }) {
   }
 
   async function draftReply(gist: string, context: CodexEmailContext) {
-    if (!enabled) throw new Error('Enable Codex to draft a reply.')
+    if (!enabled) throw new Error(`Enable ${name} to draft a reply.`)
     if (settingsLock.current || runLock.current || replyLock.current)
-      throw new Error('Codex is already working. Try again when it finishes.')
+      throw new Error(`${name} is already working. Try again when it finishes.`)
     const prompt = replyDraftPrompt(gist)
     runLock.current = true
     setRunning(true)
     try {
       const result = await invoke<string>('codex_run', { prompt, emailContext: context })
-      if (!result.trim()) throw new Error('Codex returned an empty reply. Try again.')
+      if (!result.trim()) throw new Error(`${name} returned an empty reply. Try again.`)
       return result.trim()
     } finally {
       runLock.current = false
@@ -420,8 +467,12 @@ export function CodexControls({ children }: { children: ReactNode }) {
     status?.auth === 'signedIn'
       ? 'Signed in'
       : status?.auth === 'signedOut'
-        ? 'Not signed in'
-        : 'Not verified'
+        ? provider === 'claude'
+          ? 'Key rejected'
+          : 'Not signed in'
+        : status?.auth === 'noKey'
+          ? 'No key added'
+          : 'Not verified'
   const readiness = !enabled
     ? 'Disabled'
     : !status
@@ -436,7 +487,14 @@ export function CodexControls({ children }: { children: ReactNode }) {
   return (
     <>
       <CodexControlsContext.Provider
-        value={{ enabled: enabled === true, expanded, running, open: openCodex, trigger: dock }}
+        value={{
+          name,
+          enabled: enabled === true,
+          expanded,
+          running,
+          open: openCodex,
+          trigger: dock,
+        }}
       >
         <CodexMailboxBridge.Provider value={{ register: registerMailbox }}>
           <CodexEmailBridge.Provider
@@ -468,12 +526,12 @@ export function CodexControls({ children }: { children: ReactNode }) {
             <header className="flex items-center gap-2 border-b border-border px-3 py-2">
               <Sparkles size={15} className="text-muted" aria-hidden />
               <h2 id="codex-command-title" className="flex-1 text-xs font-medium text-strong">
-                Ask Codex
+                Ask {name}
               </h2>
               <button
                 type="button"
-                aria-label="Codex settings"
-                title="Codex settings"
+                aria-label="Assistant settings"
+                title="Assistant settings"
                 className="codex-command-icon"
                 onClick={showSettings}
               >
@@ -481,7 +539,7 @@ export function CodexControls({ children }: { children: ReactNode }) {
               </button>
               <button
                 type="button"
-                aria-label="Close Codex command bar"
+                aria-label="Close assistant command bar"
                 title="Close (Esc)"
                 onClick={closeCommandBar}
                 className="codex-command-icon"
@@ -641,9 +699,9 @@ export function CodexControls({ children }: { children: ReactNode }) {
             >
               <textarea
                 ref={input}
-                aria-label="Codex prompt"
+                aria-label={`${name} prompt`}
                 placeholder={
-                  findingMail ? 'Finding relevant mail…' : running ? 'Thinking…' : 'Ask Codex…'
+                  findingMail ? 'Finding relevant mail…' : running ? 'Thinking…' : `Ask ${name}…`
                 }
                 className="codex-command-input min-w-0 flex-1 bg-transparent px-1.5 py-1.5 text-[13px] focus:outline-none"
                 rows={2}
@@ -695,7 +753,7 @@ export function CodexControls({ children }: { children: ReactNode }) {
             </div>
             {running && (
               <span role="status" className="sr-only">
-                Codex is working
+                {name} is working
               </span>
             )}
           </div>
@@ -713,7 +771,7 @@ export function CodexControls({ children }: { children: ReactNode }) {
             </h2>
             <div className="codex-settings-section" aria-current="page">
               <Terminal size={16} strokeWidth={1.7} aria-hidden />
-              Codex
+              Assistant
             </div>
           </aside>
           <div className="codex-settings-content">
@@ -731,25 +789,50 @@ export function CodexControls({ children }: { children: ReactNode }) {
               </div>
               <div className="min-w-0 flex-1">
                 <h3 className="text-2xl leading-tight font-semibold tracking-tight text-strong">
-                  Codex
+                  Assistant
                 </h3>
-                <p className="mt-1 text-sm text-muted">Use your local Codex CLI in inlark.</p>
+                <p className="mt-1 text-sm text-muted">
+                  {provider === 'claude'
+                    ? 'Use Claude with your own API key.'
+                    : 'Use your local Codex CLI in inlark.'}
+                </p>
               </div>
               <span className="codex-health" data-active={readiness === 'Active'}>
                 <span aria-hidden />
                 {readiness}
               </span>
             </header>
+            <fieldset className="mb-4 flex gap-2" disabled={blocked || enabled === undefined}>
+              <legend className="mb-1.5 text-xs text-muted">Provider</legend>
+              {(['codex', 'claude'] as const).map((value) => (
+                <label
+                  key={value}
+                  className="flex-1 cursor-pointer rounded-md border border-border-strong px-3 py-2 text-xs font-medium text-muted hover:bg-hover has-checked:bg-raised has-checked:text-strong has-focus-visible:outline-2"
+                >
+                  <input
+                    type="radio"
+                    name="assistant-provider"
+                    className="sr-only"
+                    checked={provider === value}
+                    onChange={() => void configure('assistant_set_provider', { provider: value })}
+                  />
+                  <span className="flex items-center justify-between gap-2">
+                    {value === 'claude' ? 'Claude' : 'Codex'}
+                    {provider === value && <Check size={13} aria-hidden />}
+                  </span>
+                </label>
+              ))}
+            </fieldset>
             <div className="codex-preference">
               <div>
                 <label
                   htmlFor="codex-enable-switch"
                   className="block text-sm font-medium text-strong"
                 >
-                  Enable Codex
+                  Enable {name}
                 </label>
                 <p id="codex-enable-help" className="mt-1 text-xs leading-relaxed text-muted">
-                  Open Ask Codex from the sidebar or with Ctrl/⌘ + J.
+                  Open Ask {name} from the sidebar or with Ctrl/⌘ + J.
                 </p>
               </div>
               <button
@@ -763,14 +846,15 @@ export function CodexControls({ children }: { children: ReactNode }) {
                 onClick={() => void preference(!enabled)}
               >
                 <span aria-hidden />
-                <span className="sr-only">Enable Codex</span>
+                <span className="sr-only">Enable {name}</span>
               </button>
             </div>
 
-            <section aria-label="Codex account" className="mt-4 mb-6">
+            <section aria-label={`${name} account`} className="mt-4 mb-6">
               <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
                 <p className="text-muted">
-                  Account <span className="ml-2 text-strong">{checking ? 'Checking…' : auth}</span>
+                  {provider === 'claude' ? 'Connection' : 'Account'}{' '}
+                  <span className="ml-2 text-strong">{checking ? 'Checking…' : auth}</span>
                 </p>
                 <button
                   type="button"
@@ -778,13 +862,20 @@ export function CodexControls({ children }: { children: ReactNode }) {
                   disabled={blocked}
                   onClick={() => void check()}
                 >
-                  Check sign-in
+                  {provider === 'claude' ? 'Check key' : 'Check sign-in'}
                 </button>
               </div>
-              {status?.auth === 'signedOut' && (
+              {provider === 'codex' && status?.auth === 'signedOut' && (
                 <p className="mt-2 text-xs text-muted">
                   Run codex login in your terminal, then check sign-in again.
                 </p>
+              )}
+              {provider === 'claude' && (
+                <ClaudeKeyForm
+                  saved={status !== undefined && status.auth !== 'noKey'}
+                  disabled={blocked}
+                  onChange={(key) => configure('claude_set_key', { key })}
+                />
               )}
               {settingsError && (
                 <p className="mt-2 text-xs text-danger" role="alert">
@@ -792,12 +883,14 @@ export function CodexControls({ children }: { children: ReactNode }) {
                 </p>
               )}
             </section>
-            <LocalToolsSettings compact />
+            {provider === 'codex' && <LocalToolsSettings compact />}
             <p className="codex-privacy">
               <ShieldCheck size={15} strokeWidth={1.7} aria-hidden />
               <span>
-                Ask about mail in your active account. Relevant email text is shared with Codex when
-                mail context is on. Attachments stay out, and Codex cannot change or send mail.
+                Ask about mail in your active account. Relevant email text is shared with{' '}
+                {provider === 'claude' ? 'Anthropic' : 'Codex'} when mail context is on. Attachments
+                stay out, and {name} cannot change or send mail. Task questions include your
+                RevenueCat metrics only when you switch that on for the task.
               </span>
             </p>
           </div>

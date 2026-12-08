@@ -69,12 +69,15 @@ export function TaskConversation({
   controller,
   reviewChanges,
   back,
+  focusOnOpen = true,
 }: {
   task: RepositoryTask
   status: LocalRepositoryStatus
   controller: ReturnType<typeof useRepositoryTasks>
   reviewChanges: () => void
   back?: () => void
+  /** Lists that preview conversations keep focus on their own row. */
+  focusOnOpen?: boolean
 }) {
   const [reply, setReply] = useRepositoryPreference(
     task.repositoryId,
@@ -90,8 +93,8 @@ export function TaskConversation({
   )
   const heading = useRef<HTMLHeadingElement>(null)
   useEffect(() => {
-    heading.current?.focus({ preventScroll: true })
-  }, [task.id])
+    if (focusOnOpen) heading.current?.focus({ preventScroll: true })
+  }, [task.id, focusOnOpen])
   const [away, setAway] = useState(false)
   const attachments = useTaskImages(task)
   const picker = useRef<HTMLInputElement>(null)
