@@ -97,7 +97,7 @@ export function QaScreenMap({
             </div>
             {probeApp !== undefined && (
               <button type="button" className="qa-hub-button" onClick={() => probe(probeApp)}>
-                Probe screens
+                Explore app
               </button>
             )}
           </div>

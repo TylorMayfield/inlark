@@ -20,6 +20,7 @@ mod storage_commands;
 mod subscription_commands;
 mod subscription_store;
 
+mod appstore_commands;
 mod github_commands;
 mod gmail_cleanup_commands;
 mod gmail_commands;
@@ -37,6 +38,7 @@ mod repository_checks;
 mod repository_commands;
 mod repository_dependencies;
 mod repository_project_commands;
+mod repository_task_claude;
 mod repository_task_events;
 mod repository_task_images;
 mod repository_tasks;
@@ -164,6 +166,13 @@ fn main() {
             project_commands::projects_link,
             project_commands::projects_open,
             project_commands::projects_link_repository,
+            appstore_commands::appstore_connected,
+            appstore_commands::appstore_connect,
+            appstore_commands::appstore_disconnect,
+            appstore_commands::appstore_apps,
+            appstore_commands::appstore_versions,
+            appstore_commands::appstore_reviews,
+            appstore_commands::appstore_builds,
             revenuecat_commands::revenuecat_connected,
             revenuecat_commands::revenuecat_connect,
             revenuecat_commands::revenuecat_disconnect,
@@ -288,6 +297,9 @@ fn main() {
             app.manage(contacts::Store::new(profile.clone()));
             app.manage(projects::Store::new(profile.clone()));
             app.manage(std::sync::Arc::new(github::GitHub::new(&profile)?));
+            app.manage(std::sync::Arc::new(
+                inlark_tauri_preview::appstore::AppStore::new(&profile)?,
+            ));
             app.manage(std::sync::Arc::new(
                 inlark_tauri_preview::revenuecat::RevenueCat::new(&profile)?,
             ));

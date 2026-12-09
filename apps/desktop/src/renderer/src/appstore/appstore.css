@@ -1,0 +1,68 @@
+.appstore-scroll > .revenue-error {
+  margin: 12px 20px 0;
+}
+.appstore-scroll {
+  border-top: 1px solid var(--border-strong);
+}
+.appstore-content {
+  width: auto;
+  margin: 16px 20px;
+  max-width: 1060px;
+}
+.appstore-select {
+  min-width: 0;
+  max-width: 220px;
+  margin-left: 8px;
+  padding: 4px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 11px;
+}
+.appstore-name {
+  display: block;
+  color: var(--text-strong);
+  font-weight: 550;
+}
+.appstore-attention {
+  color: var(--text-strong);
+  border-color: var(--accent);
+}
+.appstore-reviews li {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+}
+.appstore-reviews p {
+  margin: 6px 0;
+  max-width: 680px;
+  line-height: 1.6;
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.appstore-review-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+.appstore-review-heading time {
+  margin-left: auto;
+  flex: none;
+  font-size: 10px;
+  color: var(--faint);
+}
+.appstore-stars {
+  flex: none;
+  letter-spacing: 1px;
+  color: var(--text-strong);
+}
+.appstore-stars i {
+  font-style: normal;
+  color: var(--border-strong);
+}
+.appstore-scroll .revenue-project-link {
+  display: block;
+  text-align: left;
+}

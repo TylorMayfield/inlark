@@ -4,6 +4,7 @@ pub mod jmap;
 
 pub mod jmap_live;
 
+pub mod appstore;
 pub mod github;
 pub mod gmail;
 pub mod repositories;

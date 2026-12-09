@@ -6,7 +6,15 @@ import type {
   RepositoryTaskDraft,
 } from '@inlark/core'
 import { IconButton } from '@inlark/ui'
-import { AlertCircle, GitBranch, Play, RefreshCw, Search, Shuffle } from '@inlark/ui/icons'
+import {
+  AlertCircle,
+  ChevronDown,
+  GitBranch,
+  Play,
+  RefreshCw,
+  Search,
+  Shuffle,
+} from '@inlark/ui/icons'
 import { useEffect, useRef, useState } from 'react'
 import { useRepositoryCache, useRepositoryServices } from '../runtime'
 import { repositoryButton, repositoryError } from '../presentation'
@@ -60,13 +68,7 @@ function Recording({
       if (alive.current) setBusy(false)
     }
   }
-  if (!recording)
-    return (
-      <p className="flow-recording-missing">
-        <Play size={13} aria-hidden />
-        No recording yet. The documented steps are available below.
-      </p>
-    )
+  if (!recording) return null
   return (
     <section className="flow-recording" aria-label="Flow recording">
       {source ? (
@@ -130,14 +132,20 @@ function Metadata({
       <span className="flow-status" data-state={entry.status}>
         {labels[entry.status]}
       </span>
-      <span>{entry.platform}</span>
-      <span>Updated {date(entry.updatedAt)}</span>
-      <span title={entry.sourceCommit}>
-        <GitBranch size={12} aria-hidden /> {entry.sourceCommit.slice(0, 10)}
+      <span className="flow-platform" title={entry.platform}>
+        {entry.platform}
       </span>
-      {head && entry.sourceCommit !== 'unknown' && entry.sourceCommit !== head && (
-        <span className="flow-revision-note">Evidence from a different revision</span>
-      )}
+      <span
+        title={`${entry.sourceCommit} · updated ${date(entry.updatedAt)}`}
+        data-stale={
+          !!head && entry.sourceCommit !== 'unknown' && entry.sourceCommit !== head
+            ? 'true'
+            : undefined
+        }
+      >
+        <GitBranch size={12} aria-hidden /> {entry.sourceCommit.slice(0, 7)}
+        {head && entry.sourceCommit !== 'unknown' && entry.sourceCommit !== head && ' · older'}
+      </span>
     </div>
   )
 }
@@ -166,15 +174,20 @@ function FlowDetail({ flow, explore }: { flow: ApplicationFlow; explore: () => v
         </section>
       )}
       <section className="flow-document-section">
-        <h4>Steps & expected results</h4>
+        <h4>Steps</h4>
         <ol className="flow-steps">
           {flow.steps.map((step, i) => (
             <li key={i}>
-              <span aria-hidden>{i + 1}</span>
-              <div>
-                <strong>{step.action}</strong>
-                <p>{step.expected}</p>
-              </div>
+              <details>
+                <summary>
+                  <span aria-hidden>{i + 1}</span>
+                  <strong>{step.action}</strong>
+                  <ChevronDown size={13} aria-hidden />
+                </summary>
+                <p>
+                  <em>Expected:</em> {step.expected}
+                </p>
+              </details>
             </li>
           ))}
         </ol>
@@ -408,7 +421,7 @@ export function RepositoryFlows({
             onClick={() => prepareTask(discoverFlowsTask())}
           >
             <Play size={13} aria-hidden />
-            Discover & record flows
+            Find flows
           </button>
         </div>
       </header>
@@ -478,10 +491,10 @@ export function RepositoryFlows({
                   <strong>{entry.title}</strong>
                   {entry.recording && <Play size={12} aria-label="Has recording" />}
                 </div>
-                <span>{entry.platform}</span>
-                <small data-state={entry.status}>
-                  {labels[entry.status]}
+                <small>
+                  <span data-state={entry.status}>{labels[entry.status]}</span>
                   {'findings' in entry && ` · ${entry.findings.length} findings`}
+                  <span title={entry.platform}> · {entry.platform}</span>
                 </small>
               </button>
             ))}

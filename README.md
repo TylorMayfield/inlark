@@ -49,6 +49,8 @@ directly.
 - Create Projects for a connected Gmail account and link conversations from
   the reader. A project stores local links, not email bodies. Unlinking or
   deleting a project does not change Gmail.
+- Connect App Store Connect to follow releases, customer reviews and TestFlight
+  builds under Code → App Store. Read-only; see [the notes](docs/appstore-integration.md).
 - Link GitHub repositories to Projects. Paste a public repository URL without
   signing in, or connect GitHub in Settings → Integrations to browse accessible
   repositories, including private ones. Use a fine-grained personal access token
@@ -65,7 +67,9 @@ directly.
 - Choose Codex (your local CLI) or Claude (your own Anthropic API key, stored in
   the system credential store) as the assistant. With Claude, requests go directly
   to the Anthropic API and are billed to your account. Repository coding tasks
-  still run on the Codex CLI.
+  run in the assistant you chose: Claude uses the Claude Code CLI with its own
+  sign-in (in a sandbox where supported, never committing or pushing), and Codex
+  uses the Codex CLI.
 - Enable the optional assistant command bar in the native Settings. It can show
   local CLI version and sign-in status. With mail context on, questions about
   email search the active account and include up to five matching message excerpts.

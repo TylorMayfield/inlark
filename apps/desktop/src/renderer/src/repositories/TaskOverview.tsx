@@ -1,33 +1,39 @@
 import type { LocalRepositoryStatus, RepositoryTask } from '@inlark/core'
 import {
   Check,
-  ChevronRight,
   AlertCircle,
   GitBranch,
   LoaderCircle,
   Plus,
   Search,
+  Sparkles,
   Terminal,
 } from '@inlark/ui/icons'
 import { useRef, type RefObject } from 'react'
 import { useRepositoryPreference } from './useRepositoryPreference'
 import {
-  taskFilters,
   taskGroup,
   taskHasFollowUp,
   taskSummary,
   taskUpdatedAt,
   tasksForOverview,
-  type TaskFilter,
 } from './task-overview'
-import { taskStateLabel } from './task-model'
+import './plan.css'
 
-const stateLabel = (task: RepositoryTask) =>
-  task.state === 'running'
-    ? 'In progress'
-    : task.state === 'completed'
-      ? 'Completed'
-      : taskStateLabel(task.state)
+type Group = ReturnType<typeof taskGroup>
+/** The roadmap reads left to right: what is happening, what is coming, what is finished. */
+const roadmap: { id: string; label: string; hint: string; groups: Group[] }[] = [
+  { id: 'now', label: 'Now', hint: 'Nothing in progress.', groups: ['attention', 'running'] },
+  { id: 'next', label: 'Next', hint: 'Nothing queued.', groups: ['queued'] },
+  { id: 'done', label: 'Done', hint: 'Finished work shows up here.', groups: ['completed'] },
+]
+const owner = (group: Group) => (group === 'attention' ? 'you' : 'codex')
+const ownerLabel: Record<Group, string> = {
+  running: 'Codex is working',
+  attention: 'Needs you',
+  queued: 'Queued for Codex',
+  completed: 'Done',
+}
 const updated = new Intl.DateTimeFormat(undefined, {
   month: 'short',
   day: 'numeric',
@@ -60,12 +66,6 @@ export function TaskOverview({
   retry: () => void
   root: RefObject<HTMLElement | null>
 }) {
-  const [filter, setFilter] = useRepositoryPreference<TaskFilter>(
-    repositoryId,
-    'task-filter',
-    'all',
-    (value): value is TaskFilter => taskFilters.some((filter) => filter.id === value),
-  )
   const [query, setQuery] = useRepositoryPreference<string>(
     repositoryId,
     'task-search',
@@ -73,8 +73,8 @@ export function TaskOverview({
     (value): value is string => typeof value === 'string' && value.length <= 200,
   )
   const search = useRef<HTMLInputElement>(null)
-  const visible = tasksForOverview(tasks, filter, query)
-  const counts = tasks.reduce<Record<TaskFilter, number>>(
+  const visible = tasksForOverview(tasks, 'all', query)
+  const counts = tasks.reduce<Record<'all' | Group, number>>(
     (counts, task) => {
       counts.all++
       counts[taskGroup(task)]++
@@ -83,7 +83,6 @@ export function TaskOverview({
     { all: 0, running: 0, queued: 0, attention: 0, completed: 0 },
   )
   function reset() {
-    setFilter('all')
     setQuery('')
   }
   return (
@@ -112,33 +111,26 @@ export function TaskOverview({
       <header className="repo-task-overview-heading">
         <div>
           <h2>
-            Tasks <span>{tasks.length}</span>
+            Plan <span>{tasks.length}</span>
           </h2>
         </div>
         <button type="button" className="repo-codex-primary" disabled={busy} onClick={create}>
-          <Plus size={14} aria-hidden /> {hasDraft ? 'Resume draft' : 'New task'}
+          <Plus size={14} aria-hidden /> {hasDraft ? 'Resume draft' : 'New feature'}
         </button>
       </header>
       <div className="repo-task-overview-toolbar">
-        <div className="repo-task-filters" role="group" aria-label="Filter tasks by status">
-          {taskFilters.map(({ id, label }) => (
-            <button
-              key={id}
-              type="button"
-              aria-pressed={filter === id}
-              onClick={() => setFilter(id)}
-            >
-              {label}
-              <span>{counts[id]}</span>
-            </button>
-          ))}
-        </div>
+        <p className="plan-summary">
+          {counts.running > 0 && <span>{counts.running} with Codex</span>}
+          {counts.attention > 0 && <span data-needs-you>{counts.attention} waiting on you</span>}
+          {counts.queued > 0 && <span>{counts.queued} queued</span>}
+          {counts.running + counts.attention + counts.queued === 0 && <span>All caught up</span>}
+        </p>
         <label className="input-group repo-task-search">
           <Search size={14} aria-hidden />
           <input
             ref={search}
             aria-label="Search tasks"
-            placeholder="Search tasks…"
+            placeholder="Search…"
             maxLength={200}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
@@ -161,23 +153,19 @@ export function TaskOverview({
         ) : !tasks.length && !error ? (
           <div className="repo-task-overview-empty">
             <Terminal size={28} strokeWidth={1.4} aria-hidden />
-            <h3>No tasks yet</h3>
-            <p>Create a task to start a conversation with Codex.</p>
+            <h3>Nothing planned yet</h3>
+            <p>Describe a feature or a fix and it shows up here as a card.</p>
             <button type="button" className="repo-codex-primary" disabled={busy} onClick={create}>
-              <Plus size={14} aria-hidden /> {hasDraft ? 'Resume draft' : 'New task'}
+              <Plus size={14} aria-hidden /> {hasDraft ? 'Resume draft' : 'New feature'}
             </button>
           </div>
         ) : !visible.length && tasks.length > 0 ? (
           <div className="repo-task-overview-empty">
             <Search size={24} strokeWidth={1.4} aria-hidden />
             <h3>No tasks found</h3>
-            <p>
-              {query.trim()
-                ? 'Try another search or status.'
-                : 'There are no tasks with this status.'}
-            </p>
+            <p>{query.trim() ? 'Try another search.' : 'Nothing matches.'}</p>
             <button type="button" className="repo-task-reset" onClick={reset}>
-              Show all tasks
+              Clear search
             </button>
           </div>
         ) : !tasks.length && error ? (
@@ -189,87 +177,68 @@ export function TaskOverview({
             </button>
           </div>
         ) : (
-          <table className="repo-task-table" aria-label="Repository tasks">
-            <thead>
-              <tr>
-                <th scope="col">Task</th>
-                <th scope="col">Status</th>
-                <th scope="col">Branch</th>
-                <th scope="col">Last activity</th>
-                <th scope="col">
-                  <span className="sr-only">Open task</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {visible.map((task) => (
-                <tr
-                  key={task.id}
-                  data-state={task.state}
-                  onClick={() => {
-                    if (!busy) open(task.id)
-                  }}
-                >
-                  <td>
-                    <div className="repo-task-title-cell">
-                      <span className="repo-task-status-icon" data-state={task.state}>
-                        {task.state === 'running' ? (
-                          <LoaderCircle size={16} className="repo-codex-spinner" aria-hidden />
-                        ) : task.state === 'completed' ? (
-                          <Check size={16} aria-hidden />
-                        ) : taskGroup(task) === 'attention' ? (
-                          <AlertCircle size={16} aria-hidden />
-                        ) : (
-                          <Terminal size={16} aria-hidden />
-                        )}
-                      </span>
-                      <div>
-                        <button
-                          type="button"
-                          data-task-id={task.id}
-                          className="repo-task-open"
-                          disabled={busy}
-                          title={task.title}
-                          onClick={(event) => {
-                            event.stopPropagation()
-                            open(task.id)
-                          }}
-                        >
-                          {task.title}
-                        </button>
-                        <p title={taskSummary(task)}>{taskSummary(task)}</p>
-                      </div>
-                    </div>
-                  </td>
-                  <td>
-                    <span className="repo-task-status" data-state={task.state}>
-                      {stateLabel(task)}
-                    </span>
-                    {taskHasFollowUp(task) && (
-                      <span className="repo-task-follow-up">Follow-up queued</span>
-                    )}
-                  </td>
-                  <td>
-                    <span className="repo-task-branch" title={task.path}>
-                      <GitBranch size={12} aria-hidden />
-                      <span>{task.branch ?? 'Detached HEAD'}</span>
-                    </span>
-                    {(task.path !== status.path || task.branch !== status.branch) && (
-                      <span className="repo-task-other-checkout">Other checkout</span>
-                    )}
-                  </td>
-                  <td>
-                    <time dateTime={new Date(taskUpdatedAt(task)).toISOString()}>
-                      {updated.format(taskUpdatedAt(task))}
-                    </time>
-                  </td>
-                  <td>
-                    <ChevronRight size={14} className="repo-task-row-arrow" aria-hidden />
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <div className="plan-roadmap">
+            {roadmap.map(({ id, label, hint, groups }) => {
+              const items = visible
+                .filter((task) => groups.includes(taskGroup(task)))
+                .sort((a, b) => groups.indexOf(taskGroup(a)) - groups.indexOf(taskGroup(b)))
+              return (
+                <section className="plan-column" key={id} aria-label={label}>
+                  <h3>
+                    {label} <span>{items.length}</span>
+                  </h3>
+                  {items.length ? (
+                    <ul className="plan-cards">
+                      {items.map((task) => {
+                        const group = taskGroup(task)
+                        return (
+                          <li key={task.id}>
+                            <button
+                              type="button"
+                              data-task-id={task.id}
+                              data-state={task.state}
+                              data-owner={owner(group)}
+                              className="plan-card"
+                              disabled={busy}
+                              onClick={() => open(task.id)}
+                            >
+                              <strong>{task.title}</strong>
+                              <span className="plan-card-summary">{taskSummary(task)}</span>
+                              <span className="plan-card-owner">
+                                {group === 'running' ? (
+                                  <LoaderCircle
+                                    size={12}
+                                    className="repo-codex-spinner"
+                                    aria-hidden
+                                  />
+                                ) : group === 'completed' ? (
+                                  <Check size={12} aria-hidden />
+                                ) : group === 'attention' ? (
+                                  <AlertCircle size={12} aria-hidden />
+                                ) : (
+                                  <Sparkles size={12} aria-hidden />
+                                )}
+                                {ownerLabel[group]}
+                                {taskHasFollowUp(task) && ' · Follow-up queued'}
+                                {(task.path !== status.path || task.branch !== status.branch) && (
+                                  <span title={task.path}> · Other checkout</span>
+                                )}
+                                <time dateTime={new Date(taskUpdatedAt(task)).toISOString()}>
+                                  {updated.format(taskUpdatedAt(task))}
+                                </time>
+                              </span>
+                            </button>
+                          </li>
+                        )
+                      })}
+                    </ul>
+                  ) : (
+                    <p className="plan-column-empty">{hint}</p>
+                  )}
+                </section>
+              )
+            })}
+          </div>
         )}
       </div>
       <footer className="repo-task-overview-footer">
@@ -277,7 +246,7 @@ export function TaskOverview({
           <GitBranch size={12} aria-hidden /> {status.branch ?? 'Detached HEAD'}
         </span>
         <span>
-          {visible.length} of {tasks.length} tasks
+          {visible.length} of {tasks.length}
         </span>
         {counts.running > 0 && (
           <span className="repo-task-running-note">

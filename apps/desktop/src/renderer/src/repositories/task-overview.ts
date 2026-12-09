@@ -2,11 +2,11 @@ import type { RepositoryTask, RepositoryTaskEntry } from '@inlark/core'
 
 export type TaskFilter = 'all' | 'running' | 'queued' | 'attention' | 'completed'
 export const taskFilters: { id: TaskFilter; label: string }[] = [
-  { id: 'all', label: 'All tasks' },
+  { id: 'all', label: 'All' },
   { id: 'running', label: 'In progress' },
-  { id: 'queued', label: 'Ready' },
+  { id: 'queued', label: 'Up next' },
   { id: 'attention', label: 'Needs attention' },
-  { id: 'completed', label: 'Completed' },
+  { id: 'completed', label: 'Done' },
 ]
 
 export const taskGroup = (task: RepositoryTask): Exclude<TaskFilter, 'all'> =>

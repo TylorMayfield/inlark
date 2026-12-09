@@ -92,7 +92,7 @@ def dependencies():
     elif (ROOT / "yarn.lock").is_file():
         args = ["corepack", "yarn", "install", "--frozen-lockfile"]
     elif (ROOT / "package-lock.json").is_file():
-        args = ["npm", "ci", "--legacy-peer-deps", "--prefer-offline", "--no-audit", "--no-fund"]
+        args = ["npm", "ci", "--prefer-offline", "--no-audit", "--no-fund"]
     else:
         raise ValueError("Add a dependency lockfile before building this Android app.")
     call(args)

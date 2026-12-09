@@ -76,8 +76,7 @@ function screenScan(id) {
           {
             id: 'missing',
             title: 'Navigation to a missing screen: /upgrade',
-            detail:
-              'app/settings.tsx:41 navigates to “/upgrade”, but no route file matches it.',
+            detail: 'app/settings.tsx:41 navigates to “/upgrade”, but no route file matches it.',
             screenId: '#settings',
             ...at('app/settings.tsx', 41),
           },
@@ -261,6 +260,37 @@ tasks.set('qa-repo-1', [
 tasks.set('qa-repo-2', [
   sampleTask('qa-repo-2', 'sample-done', 'Fix the feeding timer', 'completed', 'Sample result.'),
 ])
+const firstRepository = projects[0].repositories[0].id
+tasks.set(firstRepository, [
+  {
+    ...sampleTask(firstRepository, 'plan-running', 'Add a daily streak counter', 'running', null),
+    prompt: 'Show how many days in a row the player has finished the daily puzzle.',
+  },
+  {
+    ...sampleTask(
+      firstRepository,
+      'plan-failed',
+      'Fix hint count after undo',
+      'failed',
+      'The hint total resets after Undo.',
+    ),
+    prompt: 'Hints used should not reset when a move is undone.',
+  },
+  {
+    ...sampleTask(firstRepository, 'plan-queued', 'Share a finished puzzle', 'queued', null),
+    prompt: 'Let players share a result card after completing a puzzle.',
+  },
+  {
+    ...sampleTask(
+      firstRepository,
+      'plan-done',
+      'Redesign the difficulty picker',
+      'completed',
+      'Picker updated.',
+    ),
+    prompt: 'Make the difficulty picker easier to scan.',
+  },
+])
 const catalog = (id) => ({
   warnings: [],
   flows: [
@@ -388,6 +418,7 @@ const fixtureDevices =
     : [
         { id: 'FIXTURE-IOS', name: 'iPhone simulator (fixture)', platform: 'ios' },
         { id: 'FIXTURE-ANDROID', name: 'Android emulator (fixture)', platform: 'android' },
+        { id: 'inlark-headless-36', name: 'Headless Android · API 36', platform: 'android' },
       ]
 function maestroEnvironment() {
   return {

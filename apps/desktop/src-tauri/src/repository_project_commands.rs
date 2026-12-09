@@ -1,5 +1,5 @@
 use crate::{
-    codex_hook::CodexHook,
+    codex_hook::{CodexHook, Provider},
     repository_dependencies::{self, Report},
     repository_task_images::{Image, Input},
     repository_tasks::{self, Draft, Store, Task},
@@ -75,15 +75,29 @@ pub async fn repository_task_start(
     let tasks = tasks.inner().clone();
     let worker = tasks.clone();
     let checkout = local.clone();
-    let (task, lease) =
-        run(move || tasks.begin(&repository_id, &task_id, images.unwrap_or_default(), &local))
-            .await?;
-    launch(worker, checkout, task, lease);
+    let provider = codex.provider()?;
+    let (task, lease) = run(move || {
+        tasks.begin(
+            &repository_id,
+            &task_id,
+            images.unwrap_or_default(),
+            &local,
+            provider,
+        )
+    })
+    .await?;
+    launch(worker, checkout, task, lease, provider);
     Ok(())
 }
-fn launch(worker: Arc<Store>, checkout: Arc<Worktrees>, mut task: Task, lease: std::fs::File) {
+fn launch(
+    worker: Arc<Store>,
+    checkout: Arc<Worktrees>,
+    mut task: Task,
+    lease: std::fs::File,
+    provider: Provider,
+) {
     tauri::async_runtime::spawn_blocking(move || loop {
-        let result = repository_tasks::execute(&task, &checkout, &lease, &worker);
+        let result = repository_tasks::execute(&task, &checkout, &lease, &worker, provider);
         // Failed saves retain running state for recovery. Keep the lease through the final save.
         match worker.finish_turn(&task.id, result) {
             Ok(Some(next)) => task = next,
@@ -108,6 +122,7 @@ pub async fn repository_task_reply(
     let tasks = tasks.inner().clone();
     let worker = tasks.clone();
     let checkout = local.clone();
+    let provider = codex.provider()?;
     if let Some((task, lease)) = run(move || {
         tasks.reply(
             &repository_id,
@@ -115,11 +130,12 @@ pub async fn repository_task_reply(
             &message,
             images.unwrap_or_default(),
             &local,
+            provider,
         )
     })
     .await?
     {
-        launch(worker, checkout, task, lease);
+        launch(worker, checkout, task, lease, provider);
     }
     Ok(())
 }

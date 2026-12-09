@@ -102,11 +102,11 @@ export function RepositoryTasks({
         {creating && draft ? (
           <div className="repo-codex-new">
             <button type="button" className="repo-task-back" onClick={back} disabled={busy}>
-              <ArrowLeft size={14} aria-hidden /> All tasks
+              <ArrowLeft size={14} aria-hidden /> Plan
             </button>
             <div className="repo-codex-new-heading">
               <Terminal size={24} aria-hidden />
-              <h2>{draft.summary ? draft.title : 'New task'}</h2>
+              <h2>{draft.summary ? draft.title : 'New feature'}</h2>
               <p>{draft.summary ?? 'Describe the outcome you want.'}</p>
               <span className="repo-task-new-branch">
                 <GitBranch size={12} aria-hidden />
@@ -121,7 +121,7 @@ export function RepositoryTasks({
               }}
             >
               <label>
-                Task title
+                Title
                 <input
                   className="repo-worktree-input"
                   autoFocus
@@ -204,7 +204,7 @@ export function RepositoryTasks({
                       : 'Creating…'
                     : draft.summary
                       ? 'Start task'
-                      : 'Create task'}
+                      : 'Add to plan'}
                 </button>
               </div>
               {draft.summary && (controller.running || status.operation) && (

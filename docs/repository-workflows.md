@@ -49,7 +49,9 @@ Dependency checks are saved atomically per repository in the native app profile.
 
 The commit dialog offers **Generate with Codex** alongside the message field. It sends a bounded excerpt of the staged diff through the installed, signed-in Codex CLI, using the Codex opt-in in Settings. Unstaged and untracked content is excluded. Generation runs without repository tools or write access; the message remains editable and committing requires the Commit button. Failures preserve the existing draft. The native adapter checks the branch, HEAD, and staging snapshot before and after generation, rejecting results if the reviewed changes moved.
 
-## Codex task conversations
+## Task conversations
+
+Tasks run in the assistant chosen in Settings → Integrations. Codex uses the Codex CLI. Claude uses the Claude Code CLI (`claude`) installed on this computer and its own sign-in; on macOS and Linux it runs in Claude Code's sandbox with file edits auto-approved, and on Windows only a short list of read-only and test commands is pre-approved. Commits, pushes and pull requests are always denied. A session belongs to one assistant: after switching, a follow-up continues from the saved conversation instead of resuming.
 
 Tasks use a searchable list beside a persistent conversation. Create a task, then explicitly run it. Follow-ups resume the same Codex session; older tasks without a session continue using their saved conversation. Messages sent while Codex is working are saved immediately and queued for its next turn. They do not interrupt the current turn. A failed turn retains queued replies for an explicit retry.
 
@@ -143,11 +145,11 @@ Gaps stay on Screens. The one code problem reported in Findings is literal navig
 
 ## Probe runs
 
-**Probe screens** generates Maestro flows from the screen map and runs them with the Android runner, for the app at the repository root. Every step is listed before the run. The flows are written only into the private build snapshot, never into the checkout.
+**Explore app** is one action. inlark generates Maestro flows from the screen map and runs them with the Android runner, for the app at the repository root. It chooses the throwaway device, the time limit and how to get past first-run screens; there is nothing to configure. The steps can be inspected before starting, and the flows are written only into the private build snapshot, never into the checkout.
 
-Each probe starts from a fresh state (or a chosen existing Maestro flow), reaches one screen, takes a screenshot, types long non-Latin text into inputs that have a testID, rotates, and goes back. A launch-and-relaunch probe always runs. A screen is reached by an Expo deep link, or by tapping controls whose navigation is written literally and that have a testID or visible text. A `<name>-screen` testID, where present, confirms arrival. Screens without such a path are listed as not probed. At most 20 probes run.
+Each probe starts from a fresh install, reaches one screen, takes a screenshot, types long non-Latin text into inputs that have a testID, rotates, and goes back. A launch-and-relaunch probe always runs. First-run screens are dismissed by tapping skip-style buttons found in the code (Skip, Continue, Not now…) until the starting screen shows. A screen is reached by an Expo deep link, or by tapping controls whose navigation is written literally and that have a testID or visible text. A `<name>-screen` testID, where present, confirms arrival. Screens without such a path are listed as not reachable. At most 20 probes run.
 
-Safety: only a throwaway headless Android device is used; controls flagged as destructive are never part of a path; the device is taken offline (verified) unless you confirm that the build talks to a test backend. A setup flow you choose runs as written. The flagging is a heuristic on labels and handlers, so the offline device and its disposal are the real protection.
+Safety: only a throwaway headless Android device is used, always offline (verified, otherwise nothing is probed); controls flagged as destructive are never part of a path. The flagging is a heuristic on labels and handlers, so the offline device and its disposal are the real protection. The build needs a computer that can run the Android container; on Apple Silicon a first build is slow because the container is x86.
 
 Only an entry in Android's crash log for the app is a finding, with the crash excerpt and the probe's steps. A probe that cannot finish is **inconclusive** and is not reported as a defect; a probe that finishes shows only that those steps did not crash.
 

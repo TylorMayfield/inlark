@@ -18,6 +18,7 @@ import { SidebarItem } from './native-mail/navigation/WorkspaceSidebar'
 import { RepositoryWorkspace } from './repositories/RepositoryWorkspace'
 import { useRepositoryServices } from './repositories/runtime'
 import { preloadRepository } from './repositories/useCodePreload'
+import { AppStoreIcon } from './appstore/AppStoreIcon'
 import { RevenueIcon } from './revenuecat/RevenueIcon'
 import type { CodeHomeView } from './CodeLanding'
 import { useAttention } from './code-attention/useAttention'
@@ -79,6 +80,7 @@ export function CodeSidebar({
           { id: 'overview', label: 'All repositories', icon: Terminal },
           { id: 'qa', label: 'QA', icon: ShieldCheck },
           { id: 'revenue', label: 'Revenue', icon: RevenueIcon },
+          { id: 'app-store', label: 'App Store', icon: AppStoreIcon },
         ] as const
       ).map(({ id, label, icon: Icon }) => (
         <SidebarItem
@@ -168,6 +170,7 @@ export function CodeProjects({
   loading,
   error,
   retry,
+  changeView,
 }: {
   accountId: string
   projects: Project[]
@@ -177,6 +180,7 @@ export function CodeProjects({
   loading: boolean
   error: boolean
   retry: () => void
+  changeView?: (view: CodeHomeView) => void
 }) {
   const services = useRepositoryServices()
   const [filter, setFilter] = useRepositoryPreference(
@@ -210,6 +214,14 @@ export function CodeProjects({
         projectName={opened.project.name}
         target={active ?? undefined}
         backLabel="All repositories"
+        openHome={
+          changeView
+            ? (view) => {
+                select(null)
+                changeView(view)
+              }
+            : undefined
+        }
         close={() => {
           select(null)
           requestAnimationFrame(() =>

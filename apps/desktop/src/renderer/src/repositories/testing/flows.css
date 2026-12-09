@@ -40,7 +40,7 @@
 .flows-navigation button {
   width: 100%;
   border-radius: 6px;
-  padding: 12px;
+  padding: 9px 12px;
   text-align: left;
   margin-bottom: 3px;
 }
@@ -60,19 +60,22 @@
 .flows-navigation strong {
   font-size: 12px;
   font-weight: 500;
+  line-height: 1.45;
   overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
 }
-.flows-navigation button > span,
 .flows-navigation small {
   display: block;
   color: var(--muted);
   font-size: 10px;
-  line-height: 1.6;
-  margin-top: 5px;
-  overflow-wrap: anywhere;
-}
-.flows-navigation small {
-  margin-top: 7px;
+  line-height: 1.5;
+  margin-top: 3px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .flows-workspace [data-state='verified'],
 .flows-workspace [data-state='passed'] {
@@ -90,17 +93,27 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px 16px;
+  gap: 4px 14px;
   color: var(--muted);
-  font-size: 10px;
+  font-size: 11px;
   line-height: 1.6;
-  margin-bottom: 18px;
+  margin-bottom: 12px;
 }
 .flow-metadata > span {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  overflow-wrap: anywhere;
+}
+.flow-metadata .flow-platform {
+  min-width: 0;
+  max-width: 28ch;
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.flow-metadata [data-stale='true'] {
+  color: var(--secondary);
 }
 .flow-status {
   font-size: 10px;
@@ -199,15 +212,15 @@
   overflow-wrap: anywhere;
 }
 .flow-detail-title p {
-  margin-top: 7px;
+  margin-top: 4px;
   color: var(--secondary);
   font-size: 12px;
-  line-height: 1.8;
+  line-height: 1.6;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 .flow-document-section {
-  margin-top: 27px;
+  margin-top: 22px;
 }
 .flow-document-section h4 {
   display: flex;
@@ -238,38 +251,68 @@
   gap: 0;
 }
 .flow-steps li {
-  display: flex;
-  gap: 13px;
-  padding: 14px 0;
   border-top: 1px solid var(--border);
 }
-.flow-steps li > span {
+.flow-steps summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 0;
+  cursor: pointer;
+  list-style: none;
+}
+.flow-steps summary::-webkit-details-marker {
+  display: none;
+}
+.flow-steps summary > strong {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.flow-steps summary > svg {
+  flex: none;
+  color: var(--muted);
+  transition: transform 120ms;
+}
+.flow-steps details[open] summary > svg {
+  transform: rotate(180deg);
+}
+.flow-steps summary:hover > svg {
+  color: var(--secondary);
+}
+.flow-steps summary > span {
   display: flex;
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 23px;
-  height: 23px;
-  margin-top: 1px;
+  width: 22px;
+  height: 22px;
   border: 1px solid var(--border-strong);
   border-radius: 50%;
   font-size: 10px;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
+.flow-steps details > p {
+  margin: 0 0 12px 34px;
+}
+.flow-steps em {
+  font-style: normal;
+  color: var(--muted);
+}
 .flow-steps strong,
 .flow-experiments strong {
   font-size: 12px;
   font-weight: 500;
-  line-height: 1.8;
+  line-height: 1.6;
   color: var(--strong);
 }
 .flow-steps p,
 .flow-experiments p,
 .flow-prose {
-  margin-top: 4px;
+  margin-top: 2px;
   font-size: 12px;
-  line-height: 1.85;
+  line-height: 1.6;
   color: var(--secondary);
   white-space: pre-wrap;
   overflow-wrap: anywhere;

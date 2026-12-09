@@ -22,6 +22,38 @@ type Placed = { message: NativeMessage; identity: string; updatedAt: number }
 const rowIdentity = (message: NativeMessage) =>
   message.threadSize != null ? `thread:${message.threadId}` : `message:${message.id}`
 
+type Shared = { index: number; joined: number }
+
+/**
+ * The shared rows that can line two windows up: the most of them that keep the same order in both.
+ * A conversation that moved between the loads, by a new reply or by losing its latest message,
+ * is out of order with the rest, and lining up on it would drop or skip everything in between.
+ * Between equally long choices, the rows nearest where the positions put them win.
+ */
+function anchors(shared: Shared[], expected: number): Shared[] {
+  type Chain = { row: Shared; length: number; distance: number; previous?: Chain }
+  const better = (a: Chain, b?: Chain) =>
+    !b || a.length > b.length || (a.length === b.length && a.distance < b.distance)
+  const chains: Chain[] = []
+  let best: Chain | undefined
+  for (const row of shared) {
+    let previous: Chain | undefined
+    for (const chain of chains)
+      if (chain.row.joined < row.joined && better(chain, previous)) previous = chain
+    const chain = {
+      row,
+      previous,
+      length: (previous?.length ?? 0) + 1,
+      distance: (previous?.distance ?? 0) + Math.abs(row.joined - row.index - expected),
+    }
+    chains.push(chain)
+    if (better(chain, best)) best = chain
+  }
+  const result: Shared[] = []
+  for (let chain = best; chain; chain = chain.previous) result.unshift(chain.row)
+  return result
+}
+
 /**
  * Adds the window of the next page to the rows joined so far. Where the two overlap, the one
  * loaded more recently decides which rows are there and in what order, so a row that has left
@@ -34,8 +66,11 @@ function join(rows: Placed[], window: ListWindow, base: number): Placed[] {
     updatedAt: window.updatedAt,
   }))
   const at = new Map(rows.map((row, index) => [row.identity, index]))
-  const shared = incoming.flatMap((row, index) =>
-    at.has(row.identity) ? [{ index, joined: at.get(row.identity)! }] : [],
+  const shared = anchors(
+    incoming.flatMap((row, index) =>
+      at.has(row.identity) ? [{ index, joined: at.get(row.identity)! }] : [],
+    ),
+    window.shown.position - base,
   )
   if (!shared.length) {
     // No row anchors the two, as when every overlapping row has gone: align them by position.
@@ -48,7 +83,7 @@ function join(rows: Placed[], window: ListWindow, base: number): Placed[] {
     return [...rows, ...incoming.slice(overlap).filter((row) => !known.has(row.identity))]
   }
   const last = shared[shared.length - 1]
-  const start = Math.min(...shared.map((row) => row.joined))
+  const start = shared[0].joined
   const overlap = rows.slice(start)
   const incomingIsNewer = window.updatedAt >= Math.max(...overlap.map((row) => row.updatedAt))
   if (incomingIsNewer) {
@@ -56,10 +91,18 @@ function join(rows: Placed[], window: ListWindow, base: number): Placed[] {
     // there: then the joined rows after its last shared row lie beyond what it saw.
     const reachesPast = window.endsList || last.index < incoming.length - 1
     const kept = reachesPast ? [] : rows.slice(last.joined + 1)
-    const known = new Set(incoming.map((row) => row.identity))
+    // A conversation that jumped up stays where a load newer than this one put it.
+    const jumped = new Set(
+      rows
+        .slice(0, start)
+        .filter((row) => row.updatedAt > window.updatedAt)
+        .map((row) => row.identity),
+    )
+    const placed = incoming.filter((row) => !jumped.has(row.identity))
+    const known = new Set(placed.map((row) => row.identity))
     return [
       ...rows.slice(0, start).filter((row) => !known.has(row.identity)),
-      ...incoming,
+      ...placed,
       ...kept.filter((row) => !known.has(row.identity)),
     ]
   }

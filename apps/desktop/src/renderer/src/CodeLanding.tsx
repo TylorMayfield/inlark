@@ -1,13 +1,14 @@
 import type { ComponentProps } from 'react'
 import { CodeProjects } from './CodeProjects'
 import { CodeAttention } from './code-attention/CodeAttention'
+import { AppStoreWorkspace } from './appstore/AppStoreWorkspace'
 import { QaWorkspace } from './qa/QaWorkspace'
 import { RevenueWorkspace } from './revenuecat/RevenueWorkspace'
 import './code-landing.css'
 
-export type CodeHomeView = 'attention' | 'overview' | 'qa' | 'revenue'
+export type CodeHomeView = 'attention' | 'overview' | 'qa' | 'revenue' | 'app-store'
 export const codeHomeView = (value: unknown): value is CodeHomeView =>
-  value === 'attention' || value === 'overview' || value === 'qa' || value === 'revenue'
+  ['attention', 'overview', 'qa', 'revenue', 'app-store'].includes(value as string)
 
 /** The Code sidebar chooses the view; each view supplies its own single header. */
 export function CodeLanding({
@@ -33,6 +34,8 @@ export function CodeLanding({
           retry={props.retry}
           openCode={(location) => props.select(location ?? null)}
         />
+      ) : view === 'app-store' ? (
+        <AppStoreWorkspace settings={settings} />
       ) : view === 'revenue' ? (
         <RevenueWorkspace settings={settings} />
       ) : (

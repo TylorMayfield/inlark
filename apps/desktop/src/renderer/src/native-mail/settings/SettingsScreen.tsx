@@ -23,6 +23,7 @@ import { useCodexControls } from '../../CodexControls'
 import { LocalToolsSettings } from '../../local-tools/LocalToolsSettings'
 import { DockerManager } from '../../docker/DockerManager'
 import { RepositorySettings } from '../../repositories/RepositorySettings'
+import { AppStoreSettings } from '../../appstore/AppStoreSettings'
 import { RevenueCatSettings } from '../../revenuecat/RevenueCatSettings'
 import { StorageSettings } from '../../storage/StorageSettings'
 import type { NativeMailProvider, NativeSession } from '../contracts'
@@ -324,6 +325,7 @@ export function SettingsScreen({
               )}
               <RepositorySettings />
               <RevenueCatSettings />
+              <AppStoreSettings />
             </div>
           )}
           {section === 'tools' && <LocalToolsSettings manageDocker={() => navigate('docker')} />}

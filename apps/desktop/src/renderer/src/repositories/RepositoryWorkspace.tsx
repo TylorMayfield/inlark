@@ -5,11 +5,20 @@ import {
   type Repository,
 } from '@inlark/core'
 import { IconButton, Modal } from '@inlark/ui'
-import { ArrowLeft, Box, ExternalLink, GitBranch, ShieldCheck, Terminal } from '@inlark/ui/icons'
+import {
+  ArrowLeft,
+  ExternalLink,
+  GitBranch,
+  Monitor,
+  Send,
+  ShieldCheck,
+  Sparkles,
+} from '@inlark/ui/icons'
 import { useEffect, useRef, useState } from 'react'
 import { useRepositoryServices } from './runtime'
 import { useLocalRepository } from './useLocalRepository'
 import { retainDiffSelection, type DiffSelection } from './worktree-model'
+import { RevenueIcon } from '../revenuecat/RevenueIcon'
 import { repositoryButton } from './presentation'
 import { RepositorySetup } from './RepositorySetup'
 import { RepositoryFiles } from './RepositoryFiles'
@@ -22,7 +31,35 @@ import { useRepositoryTasks } from './useRepositoryTasks'
 import { RepositoryToolbar } from './RepositoryToolbar'
 import { useRepositoryPreference } from './useRepositoryPreference'
 import { RepositoryQA } from './testing/RepositoryQA'
+import { RepositoryScreens } from './testing/RepositoryScreens'
+import { RepositoryFlows } from './testing/RepositoryFlows'
+import { UnderstandOverview } from './testing/UnderstandOverview'
+import { FeatureInventory } from './testing/FeatureInventory'
 import './repository-workspace.css'
+
+type Stage = 'understand' | 'plan' | 'test' | 'release' | 'income'
+const stageIds: Stage[] = ['understand', 'plan', 'test', 'release', 'income']
+// Earlier versions stored tool-named tabs; map them onto the stage that now holds them.
+const legacyStages: Record<string, Stage> = {
+  changes: 'release',
+  dependencies: 'release',
+  qa: 'test',
+  tests: 'test',
+  screens: 'understand',
+  flows: 'understand',
+  tasks: 'plan',
+}
+const toStage = (value: string): Stage =>
+  (stageIds as string[]).includes(value) ? (value as Stage) : (legacyStages[value] ?? 'understand')
+const stageValue = (v: unknown): v is string =>
+  typeof v === 'string' && (stageIds.includes(v as Stage) || v in legacyStages)
+const stages: { id: Stage; label: string; icon: typeof Monitor }[] = [
+  { id: 'understand', label: 'Understand', icon: Monitor },
+  { id: 'plan', label: 'Plan', icon: Sparkles },
+  { id: 'test', label: 'Test', icon: ShieldCheck },
+  { id: 'release', label: 'Release', icon: Send },
+  { id: 'income', label: 'Income', icon: RevenueIcon },
+]
 
 export function RepositoryWorkspace({
   repository,
@@ -30,6 +67,7 @@ export function RepositoryWorkspace({
   projectName,
   backLabel,
   target,
+  openHome,
 }: {
   repository: Repository
   close: () => void
@@ -40,19 +78,32 @@ export function RepositoryWorkspace({
     taskId?: string
     sequence?: number
   }
+  openHome?: (view: 'revenue' | 'app-store') => void
 }) {
   const services = useRepositoryServices()
   const controller = useLocalRepository(repository.id)
   const tasks = useRepositoryTasks(repository.id)
-  const [tab, setTab] = useRepositoryPreference<
-    'changes' | 'dependencies' | 'qa' | 'tests' | 'screens' | 'flows' | 'tasks'
-  >(
+  const [storedTab, setTab] = useRepositoryPreference<string>(
     repository.id,
     'workspace-tab',
+    'understand',
+    stageValue,
+  )
+  const tab = toStage(storedTab)
+  const [understandView, setUnderstandView] = useRepositoryPreference<
+    'overview' | 'screens' | 'flows'
+  >(
+    repository.id,
+    'understand-view',
+    'overview',
+    (v): v is 'overview' | 'screens' | 'flows' =>
+      v === 'overview' || v === 'screens' || v === 'flows',
+  )
+  const [releaseView, setReleaseView] = useRepositoryPreference<'changes' | 'dependencies'>(
+    repository.id,
+    'release-view',
     'changes',
-    (v): v is 'changes' | 'dependencies' | 'qa' | 'tests' | 'screens' | 'flows' | 'tasks' =>
-      typeof v === 'string' &&
-      ['changes', 'dependencies', 'qa', 'tests', 'screens', 'flows', 'tasks'].includes(v),
+    (v): v is 'changes' | 'dependencies' => v === 'changes' || v === 'dependencies',
   )
   const [taskDraft, setTaskDraft] = useRepositoryPreference<RepositoryTaskDraft | null>(
     repository.id,
@@ -70,8 +121,11 @@ export function RepositoryWorkspace({
         (!('summary' in v) || (typeof v.summary === 'string' && v.summary.length <= 1000))),
   )
   useEffect(() => {
-    if (target?.section) setTab(target.section)
-  }, [target?.section, target?.sequence, setTab])
+    if (!target?.section) return
+    setTab(toStage(target.section))
+    if (target.section === 'dependencies' || target.section === 'changes')
+      setReleaseView(target.section)
+  }, [target?.section, target?.sequence, setTab, setReleaseView])
   const { status, busy, error, feedback, run } = controller
   const [selected, setSelected] = useState<DiffSelection | null>(null)
   const [relocate, setRelocate] = useState(false)
@@ -105,7 +159,7 @@ export function RepositoryWorkspace({
   const isDefault = status?.branch === repository.defaultBranch
   function prepareTask(draft: RepositoryTaskDraft) {
     setTaskDraft(draft)
-    setTab('tasks')
+    setTab('plan')
   }
   const workspaceMessage =
     busy ||
@@ -122,7 +176,7 @@ export function RepositoryWorkspace({
       tabIndex={-1}
       onKeyDown={(event) => {
         if (
-          tab !== 'tasks' ||
+          tab !== 'plan' ||
           event.defaultPrevented ||
           event.nativeEvent.isComposing ||
           event.key !== '/' ||
@@ -167,152 +221,218 @@ export function RepositoryWorkspace({
           </IconButton>
         </div>
       </header>
-      <nav className="repo-workspace-tabs" aria-label="Repository sections">
-        {(
-          [
-            { id: 'changes', label: 'Changes', icon: GitBranch },
-            { id: 'dependencies', label: 'Dependencies', icon: Box },
-            { id: 'qa', label: 'QA', icon: ShieldCheck },
-            { id: 'tasks', label: 'Codex tasks', icon: Terminal },
-          ] as const
-        ).map(({ id, label, icon: Icon }) => (
+      <nav className="repo-workspace-tabs" aria-label="Project stages">
+        {stages.map(({ id, label, icon: Icon }) => (
           <button
             key={id}
             type="button"
-            aria-current={
-              tab === id || (id === 'qa' && ['tests', 'screens', 'flows'].includes(tab))
-                ? 'page'
-                : undefined
-            }
-            disabled={id !== 'changes' && (!status || relocate)}
+            aria-current={tab === id ? 'page' : undefined}
+            disabled={id !== 'income' && (!status || relocate)}
             onClick={() => setTab(id)}
           >
             <Icon size={14} aria-hidden />
             {label}
-            {id === 'changes' && !!status?.changes.length && <span>{status.changes.length}</span>}
-            {id === 'tasks' && !!tasks.tasks?.length && <span>{tasks.tasks.length}</span>}
+            {id === 'release' && !!status?.changes.length && <span>{status.changes.length}</span>}
+            {id === 'plan' && !!tasks.tasks?.length && <span>{tasks.tasks.length}</span>}
           </button>
         ))}
       </nav>
+      {tab === 'income' && (
+        <div className="repo-tab-content repo-stage-empty">
+          <h2>Income</h2>
+          <p>See what your apps earn, across every project.</p>
+          <button
+            type="button"
+            className={repositoryButton + ' bg-primary-solid text-white'}
+            onClick={() => openHome?.('revenue')}
+          >
+            Open revenue
+          </button>
+        </div>
+      )}
       {status && !relocate ? (
         <>
           <div
-            hidden={tab !== 'changes'}
+            hidden={tab !== 'release'}
             className="repo-tab-content"
-            style={tab !== 'changes' ? { display: 'none' } : undefined}
+            style={tab !== 'release' ? { display: 'none' } : undefined}
           >
-            <RepositoryToolbar
-              repository={repository}
-              status={status}
-              disabled={disabled}
-              run={run}
-              refresh={controller.refresh}
-              createBranch={() => {
-                rememberTrigger()
-                setBranchName('')
-                setBranchDialog(true)
-              }}
-              changeFolder={() => setRelocate(true)}
-              feedback={controller.setFeedback}
-            />
-            {status.operation && (
-              <p role="status" className="border-b border-border px-5 py-3 text-[12px] text-muted">
-                {status.operation}
-              </p>
-            )}
-            <div className="repo-worktree-grid">
-              <RepositoryFiles
-                changes={status.changes}
-                selected={selected}
-                select={setSelected}
-                disabled={disabled || !idle}
-                stage={(paths, staged) =>
-                  void run(
-                    staged ? 'Staging files…' : 'Unstaging files…',
-                    () => services.local.stage(repository.id, paths, staged, status.indexVersion),
-                    staged ? 'Selected files staged.' : 'Selected files unstaged.',
-                  )
-                }
-              />
-              <RepositoryDiff
-                repositoryId={repository.id}
-                selected={selected}
-                revision={`${status.head}:${status.indexVersion}:${status.worktreeVersion}`}
-              />
+            <div className="repo-stage-bar" role="group" aria-label="Release views">
+              <button
+                type="button"
+                aria-pressed={releaseView === 'changes'}
+                onClick={() => setReleaseView('changes')}
+              >
+                Changes{!!status.changes.length && <span>{status.changes.length}</span>}
+              </button>
+              <button
+                type="button"
+                aria-pressed={releaseView === 'dependencies'}
+                onClick={() => setReleaseView('dependencies')}
+              >
+                Dependencies
+              </button>
+              <button type="button" className="ml-auto" onClick={() => openHome?.('app-store')}>
+                App Store
+              </button>
             </div>
-            <div className="flex flex-wrap items-center gap-3 border-t border-border px-5 py-3">
-              <div className="mr-auto min-w-0">
-                <p className="text-[11px] text-secondary">
-                  {status.changes.length
-                    ? `${status.changes.length} changed ${status.changes.length === 1 ? 'file' : 'files'}`
-                    : 'Working tree clean'}
+            <div
+              className="repo-release-changes"
+              style={releaseView !== 'changes' ? { display: 'none' } : undefined}
+            >
+              <RepositoryToolbar
+                repository={repository}
+                status={status}
+                disabled={disabled}
+                run={run}
+                refresh={controller.refresh}
+                createBranch={() => {
+                  rememberTrigger()
+                  setBranchName('')
+                  setBranchDialog(true)
+                }}
+                changeFolder={() => setRelocate(true)}
+                feedback={controller.setFeedback}
+              />
+              {status.operation && (
+                <p
+                  role="status"
+                  className="border-b border-border px-6 py-3 text-[12px] text-muted"
+                >
+                  {status.operation}
                 </p>
-                <p className="mt-1 text-[10px] text-faint">
-                  {status.requiresSigning
-                    ? 'Signed commits are configured. Use your Git tools to commit.'
-                    : 'Changes on disk are checked automatically.'}
-                </p>
+              )}
+              <div className="repo-worktree-grid">
+                <RepositoryFiles
+                  changes={status.changes}
+                  selected={selected}
+                  select={setSelected}
+                  disabled={disabled || !idle}
+                  stage={(paths, staged) =>
+                    void run(
+                      staged ? 'Staging files…' : 'Unstaging files…',
+                      () => services.local.stage(repository.id, paths, staged, status.indexVersion),
+                      staged ? 'Selected files staged.' : 'Selected files unstaged.',
+                    )
+                  }
+                />
+                <RepositoryDiff
+                  repositoryId={repository.id}
+                  selected={selected}
+                  revision={`${status.head}:${status.indexVersion}:${status.worktreeVersion}`}
+                />
               </div>
-              <button
-                type="button"
-                className={repositoryButton}
-                disabled={disabled || !idle || !staged || !status.branch || status.requiresSigning}
-                onClick={() => {
-                  rememberTrigger()
-                  setCommitSnapshot(status)
-                }}
-              >
-                Commit {staged || ''} staged {staged === 1 ? 'file' : 'files'}
-              </button>
-              <button
-                type="button"
-                className={
-                  repositoryButton + ' bg-primary-solid text-white hover:bg-primary-solid/90'
-                }
-                disabled={disabled || !clean || !status.head || !status.branch || isDefault}
-                onClick={() => {
-                  rememberTrigger()
-                  setPrSnapshot(status)
-                }}
-              >
-                Create pull request
-              </button>
+              <div className="flex flex-wrap items-center gap-3 border-t border-border px-6 py-3">
+                <div className="mr-auto min-w-0">
+                  <p className="text-[11px] text-secondary">
+                    {status.changes.length
+                      ? `${status.changes.length} changed ${status.changes.length === 1 ? 'file' : 'files'}`
+                      : 'No changes'}
+                  </p>
+                  <p className="mt-1 text-[10px] text-faint">
+                    {status.requiresSigning
+                      ? 'Signed commits are configured. Use your Git tools to commit.'
+                      : 'Changes are checked automatically.'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className={repositoryButton}
+                  disabled={
+                    disabled || !idle || !staged || !status.branch || status.requiresSigning
+                  }
+                  onClick={() => {
+                    rememberTrigger()
+                    setCommitSnapshot(status)
+                  }}
+                >
+                  Commit {staged || ''} {staged === 1 ? 'file' : 'files'}
+                </button>
+                <button
+                  type="button"
+                  className={
+                    repositoryButton + ' bg-primary-solid text-white hover:bg-primary-solid/90'
+                  }
+                  disabled={disabled || !clean || !status.head || !status.branch || isDefault}
+                  onClick={() => {
+                    rememberTrigger()
+                    setPrSnapshot(status)
+                  }}
+                >
+                  Create pull request
+                </button>
+              </div>
             </div>
+            {releaseView === 'dependencies' && (
+              <RepositoryDependencies
+                key={`${status.path}:${status.branch}:${status.head}`}
+                repositoryId={repository.id}
+                prepareTask={prepareTask}
+              />
+            )}
           </div>
-          {['qa', 'tests', 'screens', 'flows'].includes(tab) && (
+          {tab === 'understand' && (
+            <div className="repo-tab-content">
+              <div className="repo-stage-bar" role="group" aria-label="Understand views">
+                <button
+                  type="button"
+                  aria-pressed={understandView === 'overview'}
+                  onClick={() => setUnderstandView('overview')}
+                >
+                  Overview
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={understandView === 'screens'}
+                  onClick={() => setUnderstandView('screens')}
+                >
+                  Screens
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={understandView === 'flows'}
+                  onClick={() => setUnderstandView('flows')}
+                >
+                  Flows
+                </button>
+              </div>
+              {understandView === 'overview' ? (
+                <UnderstandOverview
+                  repositoryId={repository.id}
+                  prepareTask={prepareTask}
+                  open={setUnderstandView}
+                />
+              ) : understandView === 'screens' ? (
+                <RepositoryScreens repositoryId={repository.id} prepareTask={prepareTask} />
+              ) : (
+                <>
+                  <RepositoryFlows
+                    repositoryId={repository.id}
+                    head={status.head}
+                    prepareTask={prepareTask}
+                    initialMode="flows"
+                  />
+                  <FeatureInventory repositoryId={repository.id} />
+                </>
+              )}
+            </div>
+          )}
+          {tab === 'test' && (
             <RepositoryQA
               repositoryId={repository.id}
               status={status}
               prepareTask={prepareTask}
-              initialView={
-                tab === 'tests'
-                  ? 'checks'
-                  : tab === 'screens'
-                    ? 'screens'
-                    : tab === 'flows'
-                      ? 'flows'
-                      : 'overview'
-              }
+              initialView="overview"
+              openUnderstand={(view) => {
+                setUnderstandView(view)
+                setTab('understand')
+              }}
             />
           )}
           <div
-            hidden={tab !== 'dependencies'}
-            className="repo-tab-content"
-            style={tab !== 'dependencies' ? { display: 'none' } : undefined}
-          >
-            <RepositoryDependencies
-              key={`${status.path}:${status.branch}:${status.head}`}
-              repositoryId={repository.id}
-              prepareTask={(draft) => {
-                setTaskDraft(draft)
-                setTab('tasks')
-              }}
-            />
-          </div>
-          <div
-            hidden={tab !== 'tasks'}
+            hidden={tab !== 'plan'}
             className="repo-tab-content repo-tasks-tab"
-            style={tab !== 'tasks' ? { display: 'none' } : undefined}
+            style={tab !== 'plan' ? { display: 'none' } : undefined}
           >
             <RepositoryTasks
               target={target}
@@ -321,7 +441,10 @@ export function RepositoryWorkspace({
               status={status}
               draft={taskDraft}
               setDraft={setTaskDraft}
-              reviewChanges={() => setTab('changes')}
+              reviewChanges={() => {
+                setReleaseView('changes')
+                setTab('release')
+              }}
             />
           </div>
         </>

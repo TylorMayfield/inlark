@@ -22,6 +22,10 @@ import { TaskImages } from './TaskImages'
 import { useTaskImages } from './useTaskImages'
 import { taskImageAccept, taskImageCount, taskImageMessageText } from './task-images'
 import { TaskText } from './TaskText'
+function agentName(task: RepositoryTask) {
+  if (task.agent === 'claude') return 'Claude'
+  return task.agent || task.sessionId ? 'Codex' : 'Assistant'
+}
 function Activity({ entries }: { entries: RepositoryTaskEntry[] }) {
   const active = entries.some((e) => e.state === 'in_progress')
   return (
@@ -96,6 +100,7 @@ export function TaskConversation({
     if (focusOnOpen) heading.current?.focus({ preventScroll: true })
   }, [task.id, focusOnOpen])
   const [away, setAway] = useState(false)
+  const assistantName = agentName(task)
   const attachments = useTaskImages(task)
   const picker = useRef<HTMLInputElement>(null)
   const [dragging, setDragging] = useState(false)
@@ -164,7 +169,7 @@ export function TaskConversation({
               onClick={back}
               disabled={controller.busy || attachments.adding}
             >
-              <ArrowLeft size={14} aria-hidden /> All tasks
+              <ArrowLeft size={14} aria-hidden /> Plan
             </button>
           )}
           <h2 ref={heading} tabIndex={-1}>
@@ -230,7 +235,7 @@ export function TaskConversation({
                         ? 'You'
                         : group.role === 'system'
                           ? 'Task update'
-                          : 'Codex'}
+                          : assistantName}
                     </strong>
                     <time dateTime={new Date(group.createdAt).toISOString()}>
                       {new Date(group.createdAt).toLocaleTimeString(undefined, {
@@ -261,7 +266,7 @@ export function TaskConversation({
             {working && (
               <div className="repo-codex-working" role="status">
                 <LoaderCircle size={13} className="repo-codex-spinner" aria-hidden />
-                Codex is working<span>You can leave and come back.</span>
+                {assistantName} is working<span>You can leave and come back.</span>
               </div>
             )}
             {queued && (
@@ -390,7 +395,7 @@ export function TaskConversation({
           >
             <textarea
               ref={textarea}
-              aria-label="Reply to Codex"
+              aria-label={`Reply to ${assistantName}`}
               value={reply}
               maxLength={16000}
               rows={1}

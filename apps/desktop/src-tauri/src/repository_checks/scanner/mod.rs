@@ -4,6 +4,7 @@ mod probes;
 
 use super::{model::Result, screens, snapshot};
 use parse::{Facts, Target};
+pub(crate) use probes::skip_taps;
 pub use probes::Tap;
 use serde::Serialize;
 use std::{

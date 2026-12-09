@@ -3,7 +3,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 10px 20px;
-  padding: 12px 20px;
+  padding: 12px 24px;
   border-block: 1px solid var(--border);
   background: color-mix(in srgb, var(--sidebar) 35%, transparent);
 }

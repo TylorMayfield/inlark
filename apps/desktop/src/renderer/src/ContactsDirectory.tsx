@@ -1,4 +1,5 @@
 import { ActiveSubscriptions } from './ActiveSubscriptions'
+import type { useSenderCleanup } from './SenderCleanup'
 import { invoke } from '@tauri-apps/api/core'
 import { Download, Mail, Search, Trash2, UserRound, X } from '@inlark/ui/icons'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -935,10 +936,14 @@ export function ContactsDirectory({
   close,
   compose,
   gmailAccountId,
+  accountName,
+  cleanup,
 }: {
   close: () => void
   compose?: (email: string) => void
   gmailAccountId?: string
+  accountName?: string
+  cleanup?: ReturnType<typeof useSenderCleanup>
 }) {
   const [subscriptions, selectSubscriptions] = useState(false)
   const tab = 'border-b-2 px-2 py-2 text-xs font-medium focus-visible:outline-2 hover:text-strong'
@@ -971,6 +976,8 @@ export function ContactsDirectory({
         <ActiveSubscriptions
           key={gmailAccountId ?? 'offline'}
           accountId={gmailAccountId}
+          accountName={accountName}
+          cleanup={cleanup}
           close={close}
         />
       )}

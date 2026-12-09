@@ -8,6 +8,7 @@ export type MailPanel =
   | 'qa'
   | 'code-projects'
   | 'revenue'
+  | 'app-store'
   | 'tasks'
 export type MailNavigationState = {
   accountId: string
@@ -57,6 +58,7 @@ export function mailNavigation(
         landing: homeIsActive(state) ? 'home' : 'mail',
         panel:
           state.panel === 'revenue' ||
+          state.panel === 'app-store' ||
           state.panel === 'tasks' ||
           (action.codeAvailable &&
             (state.panel === 'code' || state.panel === 'code-projects' || state.panel === 'qa'))

@@ -49,8 +49,8 @@ export function scanDigest(run: CheckRun | undefined) {
     return 'The scan could not start. Open its report to resolve the blocker.'
   const failed = run.tests.filter((test) => test.state === 'failed').length
   const details = run.tests.length
-    ? `${failed} ${run.profile.kind === 'diagnostic' ? 'findings' : 'tests'} marked failed across ${run.tests.length} reported results.`
-    : 'No structured findings were captured. Review the recorded output.'
+    ? `${failed} of ${run.tests.length} failed.`
+    : 'No results were captured. Open the output to see why.'
   return (run.partial ? 'Partial report. ' : '') + details
 }
 

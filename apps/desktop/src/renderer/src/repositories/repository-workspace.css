@@ -7,7 +7,7 @@
 .repo-files {
   min-width: 0;
   overflow: auto;
-  padding: 0 4px 12px;
+  padding: 0 0 12px;
   border-right: 1px solid var(--border);
   background: color-mix(in srgb, var(--sidebar) 45%, transparent);
 }
@@ -279,7 +279,7 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 16px 20px 12px;
+  padding: 16px 24px 12px;
   flex: none;
 }
 .repo-workspace-title {
@@ -311,7 +311,7 @@
   flex: none;
   align-items: center;
   gap: 2px;
-  padding: 0 12px;
+  padding: 0 14px;
   border-bottom: 1px solid var(--border-strong);
   overflow-x: auto;
 }
@@ -676,4 +676,60 @@
   .repo-task-title {
     flex-basis: 55%;
   }
+}
+
+.repo-stage-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border);
+}
+.repo-stage-bar > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.repo-stage-bar > button:hover {
+  background: var(--hover);
+  color: var(--text-strong);
+}
+.repo-stage-bar > button[aria-pressed='true'] {
+  background: var(--selected);
+  color: var(--text-strong);
+}
+.repo-stage-bar > button span {
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.repo-release-changes {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+}
+.repo-stage-empty {
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-height: 260px;
+  padding: 40px 28px;
+  text-align: center;
+}
+.repo-stage-empty h2 {
+  font-size: 15px;
+  font-weight: 550;
+  letter-spacing: -0.015em;
+  color: var(--strong);
+}
+.repo-stage-empty p {
+  max-width: 55ch;
+  font-size: 12px;
+  line-height: 1.75;
+  color: var(--muted);
 }

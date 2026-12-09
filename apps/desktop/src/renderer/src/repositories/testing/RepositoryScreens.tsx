@@ -162,7 +162,7 @@ export function RepositoryScreens({
       <header className="checks-section-heading">
         <div>
           <h2>Screens</h2>
-          <p>Explore your application across devices, orientations, and themes.</p>
+          <p>Your app on every device, orientation and theme.</p>
         </div>
         <div className="checks-heading-actions">
           <IconButton
@@ -361,9 +361,8 @@ export function RepositoryScreens({
             <FileImage size={28} aria-hidden />
             <h3>A visual map of your application</h3>
             <p>
-              Codex can identify the screens, add a repeatable capture workflow, and save the images
-              and manifest in .inlark/screens/. Capture the real app with safe fixture data, then
-              browse it here.
+              Codex finds your app’s screens and captures each one with sample data. Captures are
+              saved in .inlark/screens/.
             </p>
             <button
               type="button"
@@ -372,9 +371,6 @@ export function RepositoryScreens({
             >
               Discover screens with Codex
             </button>
-            <p className="checks-help">
-              Images stay in the repository, ready for review and version control.
-            </p>
           </div>
         )
       )}

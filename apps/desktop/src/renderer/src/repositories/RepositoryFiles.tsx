@@ -22,9 +22,9 @@ export function RepositoryFiles({
         const files = changes.filter((file) => (staged ? file.index : file.worktree))
         return (
           <section key={String(staged)} className="mb-4">
-            <header className="flex items-center gap-2 px-3 py-3">
+            <header className="flex items-center gap-2 px-6 py-3">
               <h3 className="flex-1 text-[11px] font-medium text-secondary">
-                {staged ? 'Staged changes' : 'Working tree'}{' '}
+                {staged ? 'Ready to commit' : 'Changes'}{' '}
                 <span className="ml-1 text-faint">{files.length}</span>
               </h3>
               {files.length > 0 && (
@@ -39,13 +39,13 @@ export function RepositoryFiles({
                   }
                   className="rounded px-1 text-[10px] text-muted hover:text-strong focus-visible:outline-2 disabled:opacity-40"
                 >
-                  {staged ? 'Unstage all' : 'Stage all'}
+                  {staged ? 'Remove all' : 'Add all'}
                 </button>
               )}
             </header>
             {!files.length && (
-              <p className="px-3 pb-2 text-[11px] text-faint">
-                {staged ? 'Choose files to include in your commit.' : 'No unstaged changes.'}
+              <p className="px-6 pb-2 text-[11px] text-faint">
+                {staged ? 'Add files to include them in your commit.' : 'Nothing else has changed.'}
               </p>
             )}
             {files.map((file) => {
@@ -65,7 +65,7 @@ export function RepositoryFiles({
                   ]}
                 >
                   <div
-                    className={`mx-1 flex items-center gap-1 rounded-md ${active ? 'bg-selected' : 'hover:bg-hover'}`}
+                    className={`mx-4 flex items-center gap-1 rounded-md ${active ? 'bg-selected' : 'hover:bg-hover'}`}
                   >
                     <button
                       type="button"

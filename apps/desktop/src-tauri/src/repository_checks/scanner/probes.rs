@@ -20,8 +20,61 @@ pub struct ProbeScreen {
     pub initial: bool,
     pub edges: Vec<Edge>,
     pub inputs: Vec<String>,
+    /// Unflagged buttons: (testID, visible text).
+    pub buttons: Vec<(Option<String>, Option<String>)>,
     /// A `<name>-screen` ID, when the screen declares one to prove arrival.
     pub marker: Option<String>,
+}
+
+/// Buttons that normally dismiss a first-run screen, never anything flagged.
+pub(crate) fn skip_taps(screens: &[ProbeScreen]) -> Vec<Tap> {
+    let words = [
+        "skip",
+        "continue",
+        "next",
+        "got it",
+        "not now",
+        "later",
+        "get started",
+        "dismiss",
+    ];
+    let mut taps: Vec<(bool, Tap)> = vec![];
+    for screen in screens {
+        let intro = ["onboarding", "welcome", "intro", "tutorial", "tour"]
+            .iter()
+            .any(|word| screen.name.to_lowercase().contains(word));
+        for (id, text) in &screen.buttons {
+            let hit = |value: &str| {
+                let value = value.to_lowercase();
+                words.iter().any(|word| value.contains(word))
+            };
+            let tap = match (id, text) {
+                (Some(id), _) if hit(id) => Tap::Id(id.clone()),
+                // Translation keys such as `onboarding.continue` are not on screen.
+                (_, Some(text))
+                    if hit(text)
+                        && text.chars().count() <= 30
+                        && !(text.contains('.') && !text.contains(' ')) =>
+                {
+                    Tap::Text(text.clone())
+                }
+                _ => continue,
+            };
+            if !taps.iter().any(|(_, t)| t.same(&tap)) {
+                taps.push((intro, tap));
+            }
+        }
+    }
+    taps.sort_by_key(|(intro, tap)| (!matches!(tap, Tap::Id(_)), !intro));
+    taps.into_iter().map(|(_, tap)| tap).take(4).collect()
+}
+impl Tap {
+    fn same(&self, other: &Tap) -> bool {
+        match (self, other) {
+            (Tap::Id(a), Tap::Id(b)) | (Tap::Text(a), Tap::Text(b)) => a == b,
+            _ => false,
+        }
+    }
 }
 
 /// Controls that navigate, directly or through a handler passed down as a prop.
@@ -102,6 +155,17 @@ impl Report {
                 expo: s.framework == "Expo Router",
                 initial: s.initial,
                 edges: s.edges.clone(),
+                buttons: s
+                    .controls
+                    .iter()
+                    .filter(|c| c.kind == "button" && !c.risky)
+                    .map(|c| {
+                        (
+                            c.test_id.clone(),
+                            Some(c.label.clone()).filter(|l| !l.is_empty()),
+                        )
+                    })
+                    .collect(),
                 inputs: s
                     .controls
                     .iter()

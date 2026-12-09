@@ -6,8 +6,8 @@ use super::{
 use mailparse::MailHeaderMap;
 use serde::{Deserialize, Serialize};
 
-const SCAN_LIMIT: u32 = 200;
-pub(super) const LIST_HEADERS: &str = "(UID FLAGS INTERNALDATE BODY.PEEK[HEADER.FIELDS (LIST-ID LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST DKIM-SIGNATURE AUTHENTICATION-RESULTS)]<0.32768>)";
+pub const SCAN_LIMIT: u32 = 1000;
+pub(super) const LIST_HEADERS: &str = "(UID FLAGS INTERNALDATE BODY.PEEK[HEADER.FIELDS (FROM SUBJECT LIST-ID LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST DKIM-SIGNATURE AUTHENTICATION-RESULTS)]<0.32768>)";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -17,6 +17,57 @@ pub struct Subscription {
     pub seen_at: i64,
     pub(crate) email_id: String,
     pub host: Option<String>,
+    /// Sender address of the newest message, used to offer sender cleanup.
+    #[serde(default)]
+    pub sender: Option<String>,
+    #[serde(default)]
+    pub sender_name: Option<String>,
+    /// Newest subject lines from this list, newest first.
+    #[serde(default)]
+    pub samples: Vec<Sample>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Sample {
+    pub subject: String,
+    pub at: i64,
+}
+
+const SAMPLES: usize = 3;
+
+fn clean(text: &str, max: usize) -> String {
+    text.chars()
+        .filter(|c| !c.is_control())
+        .take(max)
+        .collect::<String>()
+        .trim()
+        .to_owned()
+}
+
+fn sender_details(raw: &[u8]) -> (Option<String>, Option<String>, Option<String>) {
+    let Ok((headers, _)) = mailparse::parse_headers(raw) else {
+        return (None, None, None);
+    };
+    let subject = headers
+        .get_first_value("Subject")
+        .map(|v| clean(&v, 140))
+        .filter(|v| !v.is_empty());
+    let from = headers
+        .get_first_value("From")
+        .and_then(|v| mailparse::addrparse(&v).ok());
+    let Some(mailparse::MailAddr::Single(info)) = from.as_ref().and_then(|a| a.first()) else {
+        return (None, None, subject);
+    };
+    let addr = info.addr.trim().to_ascii_lowercase();
+    let addr = (addr.len() <= 254 && addr.contains('@') && !addr.chars().any(char::is_control))
+        .then_some(addr);
+    let name = info
+        .display_name
+        .as_deref()
+        .map(|n| clean(n, 96))
+        .filter(|n| !n.is_empty());
+    (addr, name, subject)
 }
 
 impl Subscription {
@@ -130,19 +181,37 @@ fn scan<T: std::io::Read + std::io::Write>(
         };
         let host = unsubscribe::list_destination(raw, true)
             .and_then(|url| url.host_str().map(str::to_owned));
+        let (sender, sender_name, subject) = sender_details(raw);
         let next = Subscription {
             list_id: list_id.clone(),
             label,
             seen_at: seen.timestamp(),
             email_id: email_id(&folder, epoch, uid),
             host,
+            sender,
+            sender_name,
+            samples: vec![],
         };
+        let sample = subject.map(|subject| Sample {
+            subject,
+            at: seen.timestamp(),
+        });
         let entry = found.entry(list_id).or_insert_with(|| next.clone());
         if next.seen_at > entry.seen_at {
-            *entry = next;
+            let samples = std::mem::take(&mut entry.samples);
+            *entry = Subscription { samples, ..next };
+        }
+        if let Some(sample) = sample {
+            if entry.samples.len() < SAMPLES
+                && !entry.samples.iter().any(|s| s.subject == sample.subject)
+            {
+                entry.samples.push(sample);
+                entry.samples.sort_by_key(|s| std::cmp::Reverse(s.at));
+            }
         }
     }
-    Ok(found.into_values().collect())
+    // Only lists with a verified one-click unsubscribe are actionable.
+    Ok(found.into_values().filter(|s| s.host.is_some()).collect())
 }
 
 #[cfg(test)]
@@ -164,17 +233,17 @@ mod tests {
     fn discovers_distinct_newest_lists_read_only_and_never_returns_tokens() {
         use super::super::tests::ScriptedImap;
         let raw = |label: &str, id: &str, signed_id: bool| {
-            format!("List-ID: {label} <{id}>\r\nList-Unsubscribe: <https://sender.com/u?private=token>\r\nList-Unsubscribe-Post: List-Unsubscribe=One-Click\r\nAuthentication-Results: mx.google.com; dkim=pass header.i=@sender.com header.s=key header.b=12345678\r\nDKIM-Signature: v=1; d=sender.com; s=key; h=from:list-unsubscribe:list-unsubscribe-post{}; b=123456789012\r\n\r\n", if signed_id {":list-id"} else {""})
+            format!("From: Sender <news@sender.com>\r\nSubject: Hello {label}\r\nList-ID: {label} <{id}>\r\nList-Unsubscribe: <https://sender.com/u?private=token>\r\nList-Unsubscribe-Post: List-Unsubscribe=One-Click\r\nAuthentication-Results: mx.google.com; dkim=pass header.i=@sender.com header.s=key header.b=12345678\r\nDKIM-Signature: v=1; d=sender.com; s=key; h=from:list-unsubscribe:list-unsubscribe-post{}; b=123456789012\r\n\r\n", if signed_id {":list-id"} else {""})
         };
         let row = |seq: u32, uid: u32, day: usize, flags: &str, header: String| {
-            format!("* {seq} FETCH (UID {uid} FLAGS ({flags}) INTERNALDATE \"{:02}-Dec-2026 09:31:00 +0000\" BODY[HEADER.FIELDS (LIST-ID LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST DKIM-SIGNATURE AUTHENTICATION-RESULTS)]<0> {{{}}}\r\n{} RFC822.SIZE 100)\r\n",
+            format!("* {seq} FETCH (UID {uid} FLAGS ({flags}) INTERNALDATE \"{:02}-Dec-2026 09:31:00 +0000\" BODY[HEADER.FIELDS (FROM SUBJECT LIST-ID LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST DKIM-SIGNATURE AUTHENTICATION-RESULTS)]<0> {{{}}}\r\n{} RFC822.SIZE 100)\r\n",
                 day, header.len(), header)
         };
-        let script = format!("* OK Offline IMAP fixture\r\na1 OK Logged in\r\n* LIST (\\All) \"/\" \"[Gmail]/Archive local\"\r\na2 OK LIST\r\n* 203 EXISTS\r\n* OK [UIDVALIDITY 42] UIDs valid\r\na3 OK EXAMINE\r\n{}{}{}{}a4 OK FETCH\r\n",
-            row(199, 50, 1, "", raw("Older","news.sender.com",true)),
-            row(201, 52, 2, "", raw("Latest","news.sender.com",true)),
-            row(202, 53, 2, "", raw("Unsigned ID","other.sender.com",false)),
-            row(203, 54, 2, "\\Draft", raw("Draft","draft.sender.com",true)));
+        let script = format!("* OK Offline IMAP fixture\r\na1 OK Logged in\r\n* LIST (\\All) \"/\" \"[Gmail]/Archive local\"\r\na2 OK LIST\r\n* 1203 EXISTS\r\n* OK [UIDVALIDITY 42] UIDs valid\r\na3 OK EXAMINE\r\n{}{}{}{}a4 OK FETCH\r\n",
+            row(1199, 50, 1, "", raw("Older","news.sender.com",true)),
+            row(1201, 52, 2, "", raw("Latest","news.sender.com",true)),
+            row(1202, 53, 2, "", raw("Unsigned ID","other.sender.com",false)),
+            row(1203, 54, 2, "\\Draft", raw("Draft","draft.sender.com",true)));
         let wire = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let mut client = imap::Client::new(ScriptedImap {
             responses: std::io::Cursor::new(script.into_bytes()),
@@ -186,17 +255,18 @@ mod tests {
             .ok()
             .unwrap();
         let entries = scan(&mut session).unwrap();
-        assert_eq!(entries.len(), 2);
+        assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].label, "Latest");
         assert_eq!(entries[0].host.as_deref(), Some("sender.com"));
-        assert_eq!(entries[1].host, None);
+        assert_eq!(entries[0].sender.as_deref(), Some("news@sender.com"));
+        assert_eq!(entries[0].samples.len(), 2);
         assert!(!serde_json::to_string(&entries)
             .unwrap()
             .contains("private=token"));
         let commands = String::from_utf8(wire.lock().unwrap().clone()).unwrap();
         assert!(commands.contains("EXAMINE \"[Gmail]/Archive local\""));
-        assert!(commands.contains("FETCH 4:203"));
-        assert!(commands.contains("BODY.PEEK[HEADER.FIELDS (LIST-ID"));
+        assert!(commands.contains("FETCH 204:1203"));
+        assert!(commands.contains("BODY.PEEK[HEADER.FIELDS (FROM SUBJECT LIST-ID"));
         assert!(!commands.contains(" STORE "));
     }
 }

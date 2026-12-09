@@ -14,7 +14,7 @@
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 16px;
-  padding: 22px 24px;
+  padding: 16px 24px;
   border-bottom: 1px solid var(--border);
   flex: none;
 }

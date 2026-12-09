@@ -83,7 +83,7 @@ describe('QA dashboard evidence', () => {
   })
   it('keeps missing, partial, blocked and unstructured results distinct from a clean scan', () => {
     expect(scanDigest(undefined)).toContain('No run recorded')
-    expect(scanDigest(run())).toContain('No structured findings')
+    expect(scanDigest(run())).toContain('No results were captured')
     expect(scanDigest(run({ partial: true }))).toContain('Partial report')
     expect(scanDigest(run({ state: 'failed', exitCode: null }))).toContain('could not start')
     expect(scanDigest(run({ state: 'running' }))).toContain('in progress')

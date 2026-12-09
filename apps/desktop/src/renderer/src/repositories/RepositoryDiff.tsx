@@ -58,10 +58,8 @@ export function RepositoryDiff({
     return (
       <div className="repo-diff-empty">
         <GitBranch size={27} aria-hidden />
-        <p className="mt-3 text-[13px] text-secondary">Your working tree is clean</p>
-        <p className="mt-1 text-[12px] text-muted">
-          Changes made on disk appear here automatically.
-        </p>
+        <p className="mt-3 text-[13px] text-secondary">No changes</p>
+        <p className="mt-1 text-[12px] text-muted">Edits to your files show up here.</p>
       </div>
     )
   return (
@@ -74,7 +72,7 @@ export function RepositoryDiff({
           {selected.path}
         </span>
         <span className="text-[10px] text-muted">
-          {selected.staged ? 'Staged' : 'Working tree'}
+          {selected.staged ? 'Ready to commit' : 'Not added yet'}
         </span>
         {diff?.images && (
           <div className="repo-diff-view" role="group" aria-label="File view">

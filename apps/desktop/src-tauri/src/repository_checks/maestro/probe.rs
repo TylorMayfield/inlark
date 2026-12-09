@@ -23,16 +23,8 @@ pub struct Options {
     pub setup: Option<String>,
     pub start_screen: Option<String>,
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ProbeRequest {
-    pub setup: Option<String>,
-    pub start_screen: Option<String>,
-    pub device_id: String,
-    pub timeout_seconds: u64,
-    /// Otherwise the person has confirmed the build talks to a test backend.
-    pub offline: bool,
-}
+/// Everything else is decided here: device, offline, and the time limit.
+pub type ProbeRequest = Options;
 #[derive(Serialize)]
 pub struct Probe {
     pub file: String,
@@ -156,6 +148,13 @@ pub fn plan(root: &Path, options: &Options) -> Result<Plan> {
         }
     }
 
+    // Fresh installs usually open on onboarding. Without a chosen flow, tap the
+    // skip-like buttons the code contains until the starting screen shows.
+    let skips = scanner::skip_taps(&screens);
+    let start_marker = screens[start]
+        .marker
+        .clone()
+        .and_then(|id| selector(&scanner::Tap::Id(id)));
     let begin = || match &options.setup {
         Some(setup) => (
             json!({ "runFlow": format!("../{}", setup.trim_start_matches(".maestro/")) }),
@@ -166,10 +165,34 @@ pub fn plan(root: &Path, options: &Options) -> Result<Plan> {
             "Launch a fresh install, permissions denied".into(),
         ),
     };
+    let onboarding = match (&options.setup, &start_marker) {
+        (None, Some(marker)) if !skips.is_empty() => {
+            let taps: Vec<Value> = skips
+                .iter()
+                .filter_map(selector)
+                .map(|mut select| {
+                    select["optional"] = json!(true);
+                    json!({ "tapOn": select })
+                })
+                .collect();
+            Some((
+                json!({ "repeat": { "times": 4, "commands": [
+                    "waitForAnimationToEnd",
+                    { "runFlow": { "when": { "notVisible": marker }, "commands": taps } }
+                ] } }),
+                "Get past first-run screens if they appear".to_string(),
+            ))
+        }
+        _ => None,
+    };
     let flow = |number: usize, title: String, mut commands: Vec<Value>, mut steps: Vec<String>| {
         let (command, step) = begin();
         commands.insert(0, command);
         steps.insert(0, step);
+        if let Some((command, step)) = onboarding.clone() {
+            commands.insert(1, command);
+            steps.insert(1, step);
+        }
         let yaml = std::iter::once(format!(
             "appId: {}\nname: {}\n---",
             json!(app_id),
@@ -311,22 +334,21 @@ pub fn start(
     repository: String,
     request: ProbeRequest,
 ) -> Result<Run> {
-    if !super::headless::managed(&request.device_id) {
-        return Err("Probe runs use only a throwaway headless Android device.");
-    }
     let root = local.project_path(&repository)?;
-    let plan = plan(
-        &root,
-        &Options {
-            setup: request.setup.clone(),
-            start_screen: request.start_screen,
-        },
-    )?;
+    let device = environment::environment(&root)?
+        .devices
+        .into_iter()
+        .find(|device| super::headless::managed(&device.id))
+        .ok_or(
+            "Install an Android system image in Android Studio to get a throwaway test device.",
+        )?;
+    let plan = plan(&root, &request)?;
     let run = Request {
         flow_id: None,
         files: plan.probes.iter().map(|p| p.file.clone()).collect(),
-        device_id: request.device_id,
-        timeout_seconds: request.timeout_seconds,
+        device_id: device.id,
+        // Time to run one probe, within what the runner allows.
+        timeout_seconds: (plan.probes.len() as u64 * 90).clamp(300, 1800),
     };
     runner::start_probes(
         store,
@@ -335,7 +357,8 @@ pub fn start(
         run,
         runner::Probes {
             app_id: plan.app_id,
-            offline: request.offline,
+            // Always offline: the device is verified offline or nothing is probed.
+            offline: true,
             files: plan.probes.into_iter().map(|p| (p.file, p.yaml)).collect(),
         },
     )
@@ -411,5 +434,41 @@ mod tests {
             }
         )
         .is_err());
+    }
+
+    #[test]
+    fn gets_past_onboarding_by_itself_and_never_taps_a_flagged_control() {
+        let dir = project(&[
+            ("package.json", r#"{"dependencies":{"@react-navigation/native":"1"}}"#),
+            ("app.json", r#"{"expo":{"android":{"package":"com.example.app"}}}"#),
+            (
+                "App.tsx",
+                "import Home from './Home'\nimport Intro from './Intro'\nconst S = createStackNavigator()\nexport default () => <S.Navigator><S.Screen name='Onboarding' component={Intro}/><S.Screen name='Home' component={Home}/></S.Navigator>",
+            ),
+            ("Home.tsx", "export default () => <View testID='home-screen'/>"),
+            (
+                "Intro.tsx",
+                "export default ({navigation}) => <><Pressable testID='btn-skip-tutorial' onPress={() => navigation.navigate('Home')}/><Pressable testID='skip-and-delete-all' onPress={() => navigation.navigate('Home')}/></>",
+            ),
+        ]);
+        let plan = plan(
+            dir.path(),
+            &Options {
+                setup: None,
+                start_screen: None,
+            },
+        )
+        .unwrap();
+        let yaml = &plan.probes[0].yaml;
+        assert!(
+            yaml.contains(r#""notVisible":{"id":"home\\-screen"}"#),
+            "{yaml}"
+        );
+        assert!(
+            yaml.contains(r#"{"tapOn":{"id":"btn\\-skip\\-tutorial","optional":true}}"#),
+            "{yaml}"
+        );
+        assert!(!yaml.contains("skip\\-and"), "{yaml}");
+        assert!(plan.probes[0].steps.iter().any(|s| s.contains("first-run")));
     }
 }

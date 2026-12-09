@@ -12,7 +12,6 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
-  FileImage,
   GitBranch,
   Play,
   Plus,
@@ -41,7 +40,6 @@ import { digestQaTask, documentWorkflowsTask, securityAuditTask, setupQaTask } f
 import { exploratoryTestingTask } from './flow-tasks'
 import { RepositoryChecks } from './RepositoryChecks'
 import { RepositoryFlows } from './RepositoryFlows'
-import { RepositoryScreens } from './RepositoryScreens'
 import { QaCheckDetail } from './QaCheckDetail'
 import { QaReportDetail } from './QaReportDetail'
 import { useRepositoryChecks } from './useRepositoryChecks'
@@ -54,9 +52,7 @@ const views: { id: QaView; label: string; icon: IconComponent }[] = [
   { id: 'expo-doctor', label: 'Expo Doctor', icon: Terminal },
   { id: 'security', label: 'Security audit', icon: ShieldCheck },
   { id: 'maestro', label: 'Maestro device tests', icon: Play },
-  { id: 'flows', label: 'Features & workflows', icon: GitBranch },
   { id: 'exploratory', label: 'Exploratory testing', icon: Shuffle },
-  { id: 'screens', label: 'Screens', icon: FileImage },
   { id: 'checks', label: 'All checks & history', icon: Terminal },
 ]
 
@@ -66,6 +62,7 @@ function SourceRow({
   label,
   state = 'unknown',
   digest,
+  detail = false,
   timestamp,
   open,
   action,
@@ -76,6 +73,8 @@ function SourceRow({
   label: string
   state?: string
   digest: string
+  /** Only rows that need a closer look spell out their digest; the rest keep it in a tooltip. */
+  detail?: boolean
   timestamp?: number
   open: () => void
   action?: () => void
@@ -86,6 +85,7 @@ function SourceRow({
       <button
         type="button"
         className="qa-source-open"
+        title={digest}
         onClick={open}
         aria-label={`${title}: ${label}. ${digest}`}
       >
@@ -97,7 +97,7 @@ function SourceRow({
               {label}
             </span>
           </div>
-          <p title={digest}>{digest}</p>
+          {detail && <p title={digest}>{digest}</p>}
         </div>
         {timestamp !== undefined && (
           <time
@@ -130,22 +130,30 @@ export function RepositoryQA({
   status,
   prepareTask,
   initialView = 'overview',
+  openUnderstand,
 }: {
   repositoryId: string
   status: LocalRepositoryStatus
   prepareTask: (draft: RepositoryTaskDraft) => void
   initialView?: QaView
+  /** Screens and flows are documentation, so they live under Understand. */
+  openUnderstand?: (view: 'screens' | 'flows') => void
 }) {
   const services = useRepositoryServices()
   const cache = useRepositoryCache()
   const controller = useRepositoryChecks(repositoryId)
   const { environment, runs = [], error } = controller
-  const [view, setView] = useRepositoryPreference(
+  const [storedView, setStoredView] = useRepositoryPreference(
     repositoryId,
     'qa-view',
     initialView,
     qaViewPreference,
   )
+  const view: QaView = storedView === 'screens' || storedView === 'flows' ? 'overview' : storedView
+  const setView = (next: QaView) => {
+    if (next === 'screens' || next === 'flows') openUnderstand?.(next)
+    else setStoredView(next)
+  }
   const [flowResource, setFlows] = useState<
     { repositoryId: string; data: FlowCatalog } | undefined
   >(() => {
@@ -237,19 +245,6 @@ export function RepositoryQA({
     const profile = doctor(id)
     if (profile) setCheckRequest({ profileId: profile.id, runId: run?.id, sequence: Date.now() })
     setView(id as QaView)
-  }
-  function showCheck(run: CheckRun) {
-    const known = views.find(
-      (item) =>
-        (item.id === 'react-doctor' || item.id === 'expo-doctor') &&
-        doctor(item.id)?.id === run.profile.id,
-    )
-    if (known) {
-      openDoctor(known.id, run)
-      return
-    }
-    setCheckRequest({ profileId: run.profile.id, runId: run.id, sequence: Date.now() })
-    setView('checks')
   }
   return (
     <section className="qa-workspace" aria-label="Repository quality assurance">
@@ -419,7 +414,7 @@ export function RepositoryQA({
                 )}
               </div>
               <section className="qa-source-list" aria-label="Latest scans">
-                <h3>Scans</h3>
+                <h3>Checks</h3>
                 {(['react-doctor', 'expo-doctor'] as const).map((id) => {
                   const profile = doctor(id)
                   const run = profile ? latestCheck(runs, profile.id, status.branch) : undefined
@@ -442,6 +437,7 @@ export function RepositoryQA({
                             : 'Not configured'
                       }
                       digest={scanDigest(run)}
+                      detail={!!attention}
                       timestamp={run?.startedAt}
                       open={() => openDoctor(id, run)}
                       action={() => void runDoctor(id)}
@@ -451,8 +447,9 @@ export function RepositoryQA({
                 })}
                 <SourceRow
                   icon={ShieldCheck}
-                  title="Cloudflare audit"
+                  title="Security audit"
                   state={reportNeedsAttention(security) ? 'attention' : 'unknown'}
+                  detail={reportNeedsAttention(security)}
                   label={security?.status ?? 'Not run'}
                   digest={reportDigest(security)}
                   timestamp={security ? Date.parse(security.updatedAt) : undefined}
@@ -462,8 +459,9 @@ export function RepositoryQA({
                 />
                 <SourceRow
                   icon={Play}
-                  title="Maestro"
+                  title="Device tests"
                   state={reportNeedsAttention(maestro) ? 'attention' : 'unknown'}
+                  detail={reportNeedsAttention(maestro)}
                   label={maestro?.status ?? 'Not run'}
                   digest={reportDigest(maestro)}
                   timestamp={maestro ? Date.parse(maestro.updatedAt) : undefined}
@@ -476,38 +474,16 @@ export function RepositoryQA({
                 className="qa-source-list qa-behavior-list"
                 aria-label="Application behavior"
               >
-                <h3>App behavior</h3>
-                <SourceRow
-                  icon={GitBranch}
-                  title="Features & workflows"
-                  label={
-                    environment.featureError || flowError
-                      ? 'Unavailable'
-                      : flows?.flows.length
-                        ? 'Documented'
-                        : 'Not discovered'
-                  }
-                  digest={
-                    environment.featureError
-                      ? 'Repair the feature manifest to restore the inventory.'
-                      : flows
-                        ? `${environment.features.length} features mapped · ${flows.flows.length} ${flows.flows.length === 1 ? 'workflow' : 'workflows'} · ${flows.flows.filter((flow) => flow.status === 'verified').length} verified`
-                        : flowError
-                          ? 'Workflow evidence could not be loaded.'
-                          : 'Loading workflow evidence…'
-                  }
-                  open={() => setView('flows')}
-                  action={() => prepareTask(documentWorkflowsTask())}
-                  actionLabel="Discover"
-                />
+                <h3>Behavior</h3>
                 <SourceRow
                   icon={Shuffle}
                   title="Exploratory testing"
+                  detail={latestSession?.status === 'blocked'}
                   state={latestSession?.status === 'blocked' ? 'attention' : 'unknown'}
                   label={latestSession?.status ?? 'Not tested'}
                   digest={
                     latestSession
-                      ? `${latestSession.cases.length} experiments · ${latestSession.findings.length} findings. ${latestSession.summary}`
+                      ? `${latestSession.cases.length} ${latestSession.cases.length === 1 ? 'experiment' : 'experiments'} · ${latestSession.findings.length} ${latestSession.findings.length === 1 ? 'finding' : 'findings'}. ${latestSession.summary}`
                       : 'Try edge cases, interruptions, and recovery paths.'
                   }
                   timestamp={latestSession ? Date.parse(latestSession.updatedAt) : undefined}
@@ -516,35 +492,9 @@ export function RepositoryQA({
                   actionLabel="Explore"
                 />
               </section>
-              {attentionRuns.length > 0 && (
-                <section className="qa-issue-list" aria-label="Check findings">
-                  <h3>Needs attention</h3>
-                  {attentionRuns.slice(0, 3).map((run) => (
-                    <button type="button" key={run.id} onClick={() => showCheck(run)}>
-                      <AlertCircle size={13} aria-hidden />
-                      <strong>{run.profile.name}</strong>
-                      <span>{scanDigest(run)}</span>
-                      <ArrowUpRight size={12} aria-hidden />
-                    </button>
-                  ))}
-                  {attentionRuns.length > 3 && (
-                    <button
-                      type="button"
-                      className="qa-quiet-action"
-                      onClick={() => setView('checks')}
-                    >
-                      View all check results
-                    </button>
-                  )}
-                </section>
-              )}
               <div className="qa-overview-footer">
                 <button type="button" onClick={() => setView('checks')}>
                   All checks & run history
-                  <ChevronRight size={12} aria-hidden />
-                </button>
-                <button type="button" onClick={() => setView('screens')}>
-                  Screens
                   <ChevronRight size={12} aria-hidden />
                 </button>
               </div>
@@ -580,8 +530,6 @@ export function RepositoryQA({
           head={status.head}
           prepareTask={prepareTask}
         />
-      ) : view === 'screens' ? (
-        <RepositoryScreens repositoryId={repositoryId} prepareTask={prepareTask} />
       ) : (
         <>
           <RepositoryFlows
@@ -589,34 +537,9 @@ export function RepositoryQA({
             repositoryId={repositoryId}
             head={status.head}
             prepareTask={prepareTask}
-            initialMode={view === 'exploratory' ? 'explorations' : 'flows'}
-            openFlows={() => setView('flows')}
+            initialMode="explorations"
+            openFlows={() => openUnderstand?.('flows')}
           />
-          {view === 'flows' && environment && (
-            <details className="qa-feature-drawer">
-              <summary>
-                Feature inventory ·{' '}
-                {environment.featureError ? 'unavailable' : environment.features.length}
-              </summary>
-              {environment.featureError ? (
-                <p>{environment.featureError}</p>
-              ) : environment.features.length ? (
-                <ul>
-                  {environment.features.map((feature) => (
-                    <li key={feature.id}>
-                      <strong>{feature.name}</strong>
-                      <span>
-                        {feature.unit.length} unit mappings · {feature.e2e.length} E2E mappings ·{' '}
-                        {feature.screens.length} screens
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p>No feature inventory yet. Use New run → Discover features & workflows.</p>
-              )}
-            </details>
-          )}
         </>
       )}
     </section>

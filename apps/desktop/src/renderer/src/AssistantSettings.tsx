@@ -136,8 +136,10 @@ export function AssistantSettings({
         {provider === 'codex' && !openTools && <LocalToolsSettings compact />}
 
         <p id={`${id}-help`} className="text-xs leading-relaxed text-muted">
-          The switch turns on Ask {name} (Ctrl/⌘ + J) and repository tasks. Tasks that work in a
-          repository, including QA setup, always run in the Codex CLI.
+          The switch turns on Ask {name} (Ctrl/⌘ + J) and repository tasks.{' '}
+          {provider === 'claude'
+            ? 'Tasks that work in a repository, including QA setup, run in Claude Code on this computer, using its own sign-in. Install it and run claude once to sign in.'
+            : 'Tasks that work in a repository, including QA setup, run in the Codex CLI.'}
         </p>
         <p className="codex-privacy">
           <ShieldCheck size={15} strokeWidth={1.7} aria-hidden />

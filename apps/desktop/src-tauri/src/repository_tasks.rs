@@ -1,6 +1,9 @@
 //! Durable repository task queue. Execution is explicit, local, and never bypasses the sandbox.
+use crate::codex_hook::Provider;
 use crate::repository_task_images::{self as images, Image, Input};
-use crate::{local_process, local_tools, repository_task_events as events};
+use crate::{
+    local_process, local_tools, repository_task_claude as claude, repository_task_events as events,
+};
 use inlark_tauri_preview::repository_worktree::{Result, Worktrees};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -39,6 +42,9 @@ pub struct Task {
     pub entries: Vec<Entry>,
     #[serde(default)]
     pub session_id: Option<String>,
+    /// Assistant that owns `session_id`. Absent on older tasks, which always ran in Codex.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
     #[serde(default)]
     pub pending_prompt: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -188,6 +194,7 @@ impl Store {
             pending_prompt: None,
             pending_images: vec![],
             active_images: vec![],
+            agent: None,
         };
         let _guard = self
             .operation
@@ -208,9 +215,10 @@ impl Store {
         task_id: &str,
         attachments: Vec<Image>,
         local: &Worktrees,
+        provider: Provider,
     ) -> Result<(Task, File)> {
-        if local_tools::find_tool(local_tools::Tool::Codex).is_none() {
-            return Err("Install Codex in Settings → Tools before running a task.");
+        if find_agent(provider).is_none() {
+            return Err(missing_agent(provider));
         }
         let _guard = self
             .operation
@@ -218,7 +226,7 @@ impl Store {
             .map_err(|_| "Project tasks are unavailable.")?;
         let mut tasks = load(&self.file)?;
         if tasks.iter().any(|task| task.state == "running") {
-            return Err("A Codex project task is already running. Wait for it to finish.");
+            return Err("Another project task is already running. Wait for it to finish.");
         }
         let task = tasks
             .iter_mut()
@@ -251,13 +259,14 @@ impl Store {
         message: &str,
         attachments: Vec<Image>,
         local: &Worktrees,
+        provider: Provider,
     ) -> Result<Option<(Task, File)>> {
         let message = message.trim();
         if (message.is_empty() && attachments.is_empty()) || message.len() > 16_000 {
             return Err("Add a message or image, with up to 16,000 characters.");
         }
-        if local_tools::find_tool(local_tools::Tool::Codex).is_none() {
-            return Err("Install Codex in Settings → Tools before replying.");
+        if find_agent(provider).is_none() {
+            return Err(missing_agent(provider));
         }
         let _guard = self
             .operation
@@ -273,9 +282,7 @@ impl Store {
             return Err("Run this task before sending a follow-up.");
         }
         if another_running {
-            return Err(
-                "Wait for the other Codex task to finish before continuing this conversation.",
-            );
+            return Err("Wait for the other task to finish before continuing this conversation.");
         }
         events::migrate(task);
         if task.entries.iter().filter(|e| e.role == "user").count() >= 100 {
@@ -303,7 +310,9 @@ impl Store {
             None => message.to_owned(),
         };
         if pending.len() > 16_000 {
-            return Err("The next turn is full. Wait for Codex to read your queued messages.");
+            return Err(
+                "The next turn is full. Wait for the assistant to read your queued messages.",
+            );
         }
         let mut reply = events::entry("user", message);
         reply.state = Some(if running { "queued" } else { "sent" }.into());
@@ -364,7 +373,7 @@ impl Store {
         }
         Err("This image is no longer available.")
     }
-    pub fn record(&self, id: &str, line: &str) -> Result<()> {
+    pub fn record(&self, id: &str, line: &str, agent: &str) -> Result<()> {
         let _guard = self
             .operation
             .lock()
@@ -374,7 +383,11 @@ impl Store {
             .iter_mut()
             .find(|t| t.id == id)
             .ok_or("This task is unavailable.")?;
+        let session = task.session_id.clone();
         if events::apply(task, line) {
+            if task.session_id != session {
+                task.agent = Some(agent.to_owned());
+            }
             // Copy referenced screenshots now so saved chat survives checkout changes.
             if let Some(root) = self.file.parent() {
                 for entry in task
@@ -511,13 +524,39 @@ fn execution_args<'a>(task: &'a Task, image_paths: &'a [String]) -> Vec<&'a str>
     }
     args
 }
-pub fn execute(task: &Task, local: &Worktrees, lease: &File, store: &Store) -> Result<String> {
+fn agent_name(provider: Provider) -> &'static str {
+    match provider {
+        Provider::Codex => "codex",
+        Provider::Claude => "claude",
+    }
+}
+fn find_agent(provider: Provider) -> Option<PathBuf> {
+    match provider {
+        Provider::Codex => local_tools::find_tool(local_tools::Tool::Codex),
+        Provider::Claude => local_tools::find_program("claude"),
+    }
+}
+fn missing_agent(provider: Provider) -> &'static str {
+    match provider {
+        Provider::Codex => "Install Codex in Settings → Tools before running this task.",
+        Provider::Claude => {
+            "Claude Code was not found. Install it from claude.com/claude-code, run claude once to sign in, then try again."
+        }
+    }
+}
+pub fn execute(
+    task: &Task,
+    local: &Worktrees,
+    lease: &File,
+    store: &Store,
+    provider: Provider,
+) -> Result<String> {
     let path = local.project_path(&task.repository_id)?;
     if path != Path::new(&task.path) {
         return Err("The repository folder changed. No task was run.");
     }
-    let codex = local_tools::find_tool(local_tools::Tool::Codex)
-        .ok_or("Codex CLI was not found. Install it in Settings → Tools.")?;
+    let program = find_agent(provider).ok_or(missing_agent(provider))?;
+    let name = agent_name(provider);
     let (followup, attachments) = store.take_prompt(&task.id)?;
     let root = store.file.parent().ok_or("This image is unavailable.")?;
     images::validate(root, &task.id, &attachments)?;
@@ -525,31 +564,70 @@ pub fn execute(task: &Task, local: &Worktrees, lease: &File, store: &Store) -> R
         .iter()
         .map(|image| images::path(root, &task.id, image).map(|p| p.to_string_lossy().into_owned()))
         .collect::<Result<_>>()?;
-    let prompt = execution_prompt(task, followup);
-    let args = execution_args(task, &image_paths);
+    // A session belongs to one assistant. After switching, continue from the saved history.
+    let mut effective = task.clone();
+    if effective.agent.as_deref().unwrap_or("codex") != name {
+        effective.session_id = None;
+    }
+    let prompt = execution_prompt(&effective, followup);
     let mut final_message = None;
-    let output = local_process::invoke_leased_streamed(
-        &codex,
-        &args,
-        &prompt,
-        &path,
-        Duration::from_secs(15 * 60),
-        lease,
-        &mut |line| {
-            store.record(&task.id, line)?;
-            if let Ok(value) = serde_json::from_str::<serde_json::Value>(line) {
+    let mut stream = claude::Stream::default();
+    let mut handle = |line: &str| -> Result<()> {
+        let lines = if provider == Provider::Claude {
+            stream.feed(line)
+        } else {
+            vec![line.to_owned()]
+        };
+        for line in lines {
+            store.record(&task.id, &line, name)?;
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(&line) {
                 if value["type"] == "item.completed" && value["item"]["type"] == "agent_message" {
                     final_message = value["item"]["text"].as_str().map(str::to_owned);
                 }
             }
-            Ok(())
-        },
-    )?;
+        }
+        Ok(())
+    };
+    let output = if provider == Provider::Claude {
+        let dir = root.to_string_lossy().into_owned();
+        let owned = claude::args(
+            effective.session_id.as_deref(),
+            (!image_paths.is_empty()).then_some(dir.as_str()),
+        );
+        let args: Vec<&str> = owned.iter().map(String::as_str).collect();
+        let prompt = claude::with_images(prompt, &image_paths);
+        local_process::invoke_leased_streamed(
+            &program,
+            &args,
+            &prompt,
+            &path,
+            Duration::from_secs(15 * 60),
+            lease,
+            &mut handle,
+        )?
+    } else {
+        let args = execution_args(&effective, &image_paths);
+        local_process::invoke_leased_streamed(
+            &program,
+            &args,
+            &prompt,
+            &path,
+            Duration::from_secs(15 * 60),
+            lease,
+            &mut handle,
+        )?
+    };
     if !output.success {
-        return Err("Codex could not finish this turn. Review the activity, check its sign-in in Settings, and send a reply to try again.");
+        return Err(match provider {
+            Provider::Codex => "Codex could not finish this turn. Review the activity, check its sign-in in Settings, and send a reply to try again.",
+            Provider::Claude => "Claude could not finish this turn. Review the activity, make sure Claude Code is signed in (run claude in a terminal), and send a reply to try again.",
+        });
+    }
+    if provider == Provider::Claude {
+        final_message = stream.result.take().or(final_message);
     }
     final_message.filter(|s| !s.trim().is_empty()).ok_or(
-        "Codex finished without a reply. Review local changes, then send a follow-up to continue.",
+        "The assistant finished without a reply. Review local changes, then send a follow-up to continue.",
     )
 }
 
@@ -575,6 +653,7 @@ mod tests {
             pending_prompt: None,
             pending_images: vec![],
             active_images: vec![],
+            agent: None,
         };
         save(&file, &[task]).unwrap();
         let store = Store::new(root.path().to_owned());
@@ -608,6 +687,7 @@ mod conversation_tests {
             pending_prompt: None,
             pending_images: vec![],
             active_images: vec![],
+            agent: None,
         }
     }
     #[test]

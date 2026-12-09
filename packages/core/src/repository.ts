@@ -150,6 +150,8 @@ export interface RepositoryTask {
   result: string | null
   entries?: RepositoryTaskEntry[]
   sessionId?: string | null
+  /** The assistant that ran this task: 'claude' or 'codex'. Absent before a session starts. */
+  agent?: 'claude' | 'codex' | null
   pendingPrompt?: string | null
   pendingImages?: RepositoryTaskImage[]
   activeImages?: RepositoryTaskImage[]

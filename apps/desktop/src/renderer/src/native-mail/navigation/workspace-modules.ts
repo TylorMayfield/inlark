@@ -23,8 +23,7 @@ export function activeWorkspaceModule(
 ): WorkspaceModule {
   if (calendarOpen) return 'calendar'
   if (panel === 'tasks') return 'tasks'
-  if (panel === 'code' || panel === 'code-projects' || panel === 'qa' || panel === 'revenue')
-    return 'code'
+  if (['code', 'code-projects', 'qa', 'revenue', 'app-store'].includes(panel ?? '')) return 'code'
   if (panel === 'contacts') return 'contacts'
   return 'mail'
 }

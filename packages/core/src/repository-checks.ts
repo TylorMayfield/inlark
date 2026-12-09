@@ -151,11 +151,8 @@ export interface ProbeOptions {
   setup: string | null
   startScreen: string | null
 }
-export interface ProbeRequest extends ProbeOptions {
-  deviceId: string
-  timeoutSeconds: number
-  offline: boolean
-}
+/** Device, network, and time limit are chosen by inlark. */
+export type ProbeRequest = ProbeOptions
 export interface ProbePlan {
   appId: string
   startScreen: string | null

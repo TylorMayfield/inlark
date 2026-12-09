@@ -173,7 +173,8 @@ export function MailWorkspace({
   const showOutbox = panel === 'scheduled'
   const showFollowUps = panel === 'follow-ups'
   const showRevenue = panel === 'revenue'
-  const showCode = panel === 'code' || panel === 'qa' || panel === 'revenue'
+  const showAppStore = panel === 'app-store'
+  const showCode = panel === 'code' || panel === 'qa' || showRevenue || showAppStore
   const showQa = panel === 'qa'
   const showProjects = panel === 'projects' || panel === 'code-projects'
   const showContacts = panel === 'contacts'
@@ -311,7 +312,13 @@ export function MailWorkspace({
     navigation.closePanel()
   }
   const codeNavigation = {
-    landingView: (showRevenue ? 'revenue' : showQa ? 'qa' : codeView) as CodeHomeView,
+    landingView: (showAppStore
+      ? 'app-store'
+      : showRevenue
+        ? 'revenue'
+        : showQa
+          ? 'qa'
+          : codeView) as CodeHomeView,
     changeView: changeCodeView,
     projects: projectDirectory.value?.projects ?? [],
     active: codeRepositories(projectDirectory.value?.projects ?? []).some(
@@ -1551,6 +1558,8 @@ export function MailWorkspace({
           ) : showContacts ? (
             <ContactsDirectory
               gmailAccountId={provider === 'gmail' ? accountId : undefined}
+              accountName={account?.name || 'this account'}
+              cleanup={cleanupEnabled ? cleanup : undefined}
               close={() => navigation.closePanel()}
               compose={
                 canCompose
