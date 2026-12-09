@@ -14,6 +14,7 @@ export function useMailShortcuts(options: {
   closeReader?: () => void
   trash?: (focusedId?: string) => void
   codex?: () => void
+  undo?: () => void
 }) {
   const current = useRef(options)
   useLayoutEffect(() => {
@@ -70,6 +71,22 @@ export function useMailShortcuts(options: {
             return
           }
         }
+      }
+      if (
+        event.key.toLowerCase() === 'z' &&
+        !modified &&
+        !event.shiftKey &&
+        !event.altKey &&
+        !event.repeat &&
+        state.undo &&
+        !(
+          event.target instanceof Element &&
+          event.target.closest('input, textarea, select, [contenteditable]')
+        )
+      ) {
+        event.preventDefault()
+        state.undo()
+        return
       }
       if (!state.canNavigateList || modified || event.altKey || event.shiftKey) return
       const key = event.key.toLowerCase()

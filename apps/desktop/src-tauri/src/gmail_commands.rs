@@ -144,7 +144,7 @@ pub async fn gmail_archive(
     account_id: String,
     email_id: String,
     conversation: Option<bool>,
-) -> Result<()> {
+) -> Result<Option<mail::UndoReceipt>> {
     let state = state.inner().clone();
     blocking(move || {
         mail::archive(
@@ -163,7 +163,7 @@ pub async fn gmail_trash(
     account_id: String,
     email_id: String,
     conversation: Option<bool>,
-) -> Result<()> {
+) -> Result<Option<mail::UndoReceipt>> {
     let state = state.inner().clone();
     blocking(move || {
         mail::trash(
@@ -174,6 +174,16 @@ pub async fn gmail_trash(
         )
     })
     .await
+}
+
+#[tauri::command]
+pub async fn gmail_undo_move(
+    state: State<'_, GmailState>,
+    account_id: String,
+    receipt: mail::UndoReceipt,
+) -> Result<()> {
+    let state = state.inner().clone();
+    blocking(move || mail::undo_move(&state, &account_id, &receipt)).await
 }
 
 #[tauri::command]

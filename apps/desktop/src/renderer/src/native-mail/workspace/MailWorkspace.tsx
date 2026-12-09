@@ -893,6 +893,7 @@ export function MailWorkspace({
           }
         : undefined,
     codex: !compose && !disconnecting ? codexControls?.open : undefined,
+    undo: !compose && !disconnecting ? () => mailCache.activity.undoLatest(accountId) : undefined,
   })
 
   function chooseMessage(id: string) {

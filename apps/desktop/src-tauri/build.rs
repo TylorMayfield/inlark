@@ -143,6 +143,7 @@ fn main() {
             "gmail_set_starred",
             "gmail_archive",
             "gmail_trash",
+            "gmail_undo_move",
             "gmail_drafts_supported",
             "gmail_draft_load",
             "gmail_draft_save",

@@ -92,6 +92,19 @@ export function MailActivityStatus({
           fallback
         )}
       </div>
+      {summary.undoable && (
+        <button
+          type="button"
+          className={control + ' inline-flex items-center gap-1.5 text-primary'}
+          aria-keyshortcuts="Z"
+          onClick={() => activity.undoLatest(accountId)}
+        >
+          Undo
+          <kbd aria-hidden className="rounded bg-hover px-1 font-sans text-[10px] text-muted">
+            Z
+          </kbd>
+        </button>
+      )}
       {current?.state === 'error' && refresh && (
         <button
           type="button"

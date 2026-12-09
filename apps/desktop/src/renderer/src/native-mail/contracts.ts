@@ -144,6 +144,9 @@ export interface NativeMailClient {
   ): Promise<NativeSend>
 }
 
+/** Opaque to the UI: handed back to the provider to reverse an archive or Trash. */
+export type UndoReceipt = { trashed: boolean; folder: string; messageIds: string[] }
+
 /** Optional Gmail operations are explicit; a JMAP client need not pretend to support them. */
 export interface NativeGmailClient extends NativeMailClient {
   openAppPasswordSettings?(): Promise<void>
@@ -157,8 +160,9 @@ export interface NativeGmailClient extends NativeMailClient {
     starred: boolean,
     conversation?: boolean,
   ): Promise<void>
-  archive(accountId: string, emailId: string, conversation?: boolean): Promise<void>
-  trash(accountId: string, emailId: string, conversation?: boolean): Promise<void>
+  archive(accountId: string, emailId: string, conversation?: boolean): Promise<UndoReceipt | null>
+  trash(accountId: string, emailId: string, conversation?: boolean): Promise<UndoReceipt | null>
+  undo(accountId: string, receipt: UndoReceipt): Promise<void>
   unsubscribe(accountId: string, emailId: string, expectedHost: string): Promise<void>
 }
 

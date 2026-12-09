@@ -1,6 +1,6 @@
 import { updateNativeMessage, type NativeMailCache } from '../native-mail-cache'
 import type { NativePendingChange } from '../native-mail-changes'
-import type { NativeGmailClient, NativeMessage } from './contracts'
+import type { NativeGmailClient, NativeMessage, UndoReceipt } from './contracts'
 
 type MutationClient = Pick<NativeGmailClient, 'archive' | 'trash' | 'setRead' | 'setStarred'>
 
@@ -27,9 +27,11 @@ export async function commitNativeMailChange(
 ) {
   const { accountId, emailId, change, conversation } = input
   const grouped = !!conversation
-  if ('archive' in change) await client.archive(accountId, emailId, grouped)
-  else if ('trash' in change) await client.trash(accountId, emailId, grouped)
+  let receipt: UndoReceipt | null = null
+  if ('archive' in change) receipt = await client.archive(accountId, emailId, grouped)
+  else if ('trash' in change) receipt = await client.trash(accountId, emailId, grouped)
   else if ('read' in change) await client.setRead(accountId, emailId, change.read, grouped)
   else await client.setStarred(accountId, emailId, change.starred, grouped)
   await updateNativeMessage(cache, accountId, emailId, change, conversation)
+  return receipt
 }

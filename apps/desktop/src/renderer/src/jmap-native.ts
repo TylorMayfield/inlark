@@ -9,6 +9,7 @@ import type {
   NativeBody,
   NativeConnect,
   NativeConversation,
+  UndoReceipt,
   NativeDraftStore,
   NativeFolder,
   NativeFollowUpStore,
@@ -117,17 +118,19 @@ export function nativeGmail(invoke: Invoke): NativeGmailClient {
         ...(conversation ? { conversation } : {}),
       }),
     archive: (accountId: string, emailId: string, conversation = false) =>
-      invoke<void>('gmail_archive', {
+      invoke<UndoReceipt | null>('gmail_archive', {
         accountId,
         emailId,
         ...(conversation ? { conversation } : {}),
       }),
     trash: (accountId: string, emailId: string, conversation = false) =>
-      invoke<void>('gmail_trash', {
+      invoke<UndoReceipt | null>('gmail_trash', {
         accountId,
         emailId,
         ...(conversation ? { conversation } : {}),
       }),
+    undo: (accountId: string, receipt: UndoReceipt) =>
+      invoke<void>('gmail_undo_move', { accountId, receipt }),
     unsubscribe: (accountId: string, emailId: string, expectedHost: string) =>
       invoke<void>('gmail_unsubscribe', { accountId, emailId, expectedHost }),
   }

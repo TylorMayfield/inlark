@@ -72,7 +72,7 @@ pub(super) fn act(
     id: &str,
     action: Action,
     conversation: bool,
-) -> Result<()> {
+) -> Result<Option<UndoReceipt>> {
     let (_, name, validity, uid) = email_location(id)?;
     action.valid_in(&name)?;
     let credentials = session(state, account)?;
@@ -112,8 +112,8 @@ fn run<T: Read + Write>(
     mut current: impl FnMut() -> Result<()>,
     mut perform_store: impl FnMut(&mut imap::Session<T>, &str) -> Result<()>,
     pause: impl FnMut(Duration),
-) -> Result<()> {
-    let mut prepared = None;
+) -> Result<Option<UndoReceipt>> {
+    let mut prepared: Option<PreparedChange> = None;
     quietly_retry(
         || {
             current()?;
@@ -150,7 +150,151 @@ fn run<T: Read + Write>(
             outcome
         },
         pause,
+    )?;
+    Ok(prepared.and_then(UndoReceipt::from_change))
+}
+
+/// What is needed to put archived or trashed mail back. Gmail message IDs are
+/// stable across folders, unlike UIDs. Sent as strings to survive JavaScript.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UndoReceipt {
+    trashed: bool,
+    folder: String,
+    message_ids: Vec<String>,
+}
+
+impl UndoReceipt {
+    fn from_change(change: PreparedChange) -> Option<Self> {
+        if change.message_ids.is_empty() {
+            return None;
+        }
+        Some(Self {
+            trashed: matches!(change.action, Action::Trash),
+            folder: change.name,
+            message_ids: change
+                .message_ids
+                .iter()
+                .map(|(_, id)| id.to_string())
+                .collect(),
+        })
+    }
+
+    fn parsed_ids(&self) -> Result<Vec<u64>> {
+        const INVALID: &str = "This change can no longer be undone.";
+        if self.folder.is_empty()
+            || self.folder.len() > 256
+            || self.folder.chars().any(char::is_control)
+            || self.message_ids.is_empty()
+            || (!self.trashed && !self.folder.eq_ignore_ascii_case("INBOX"))
+        {
+            return Err(INVALID);
+        }
+        self.message_ids
+            .iter()
+            .map(|id| id.parse().map_err(|_| INVALID))
+            .collect()
+    }
+}
+
+pub fn undo_move(state: &GmailState, account: &str, receipt: &UndoReceipt) -> Result<()> {
+    let ids = receipt.parsed_ids()?;
+    let credentials = session(state, account)?;
+    quietly_retry(
+        || {
+            current_session(state, &credentials)?;
+            let mut imap = imap_session(&credentials)?;
+            restore_once(&mut imap, receipt, &ids, |imap, command| {
+                store_for_session(state, &credentials, imap, command)
+            })?;
+            let _ = imap.logout();
+            Ok(())
+        },
+        std::thread::sleep,
     )
+    .map_err(|error| {
+        if retryable(error) {
+            "Gmail couldn’t confirm the undo. Refresh mail to check its status."
+        } else {
+            error
+        }
+    })
+}
+
+/// Safe to repeat: only members still missing from the original folder are written.
+fn restore_once<T: Read + Write>(
+    imap: &mut imap::Session<T>,
+    receipt: &UndoReceipt,
+    ids: &[u64],
+    mut perform_store: impl FnMut(&mut imap::Session<T>, &str) -> Result<()>,
+) -> Result<()> {
+    let capabilities = imap
+        .capabilities()
+        .map_err(|_| "Could not verify Gmail's message action support.")?;
+    if !capabilities.has_str("X-GM-EXT-1") || (receipt.trashed && !capabilities.has_str("MOVE")) {
+        return Err("This IMAP connection does not support undoing this change.");
+    }
+    imap.examine(&receipt.folder).map_err(|_| RECOVERY_READ)?;
+    let present = locate(imap, ids)?
+        .into_iter()
+        .map(|(_, id)| id)
+        .collect::<HashSet<_>>();
+    let missing = ids
+        .iter()
+        .copied()
+        .filter(|id| !present.contains(id))
+        .collect::<Vec<_>>();
+    if missing.is_empty() {
+        return Ok(());
+    }
+    let holding = special_folder(imap, if receipt.trashed { "trash" } else { "archive" })?;
+    let mailbox = imap.select(&holding).map_err(|_| RECOVERY_READ)?;
+    if mailbox.is_read_only {
+        return Err("This Gmail folder is read-only. No messages were changed.");
+    }
+    let found = locate(imap, &missing)?;
+    if found.len() != missing.len() {
+        return Err("Some of this mail has since moved. Find it in All Mail or Trash.");
+    }
+    let set = found
+        .iter()
+        .map(|(uid, _)| uid.to_string())
+        .collect::<Vec<_>>()
+        .join(",");
+    let command = if receipt.trashed {
+        let quoted = receipt.folder.replace('\\', "\\\\").replace('"', "\\\"");
+        format!("UID MOVE {set} \"{quoted}\"")
+    } else {
+        format!(r#"UID STORE {set} +X-GM-LABELS.SILENT ("\\Inbox")"#)
+    };
+    perform_store(imap, &command)?;
+    imap.examine(&receipt.folder).map_err(|_| RECOVERY_READ)?;
+    verify_destination(imap, &missing, false)
+}
+
+/// (UID, Gmail message ID) for whichever of these messages the selected folder holds.
+fn locate<T: Read + Write>(imap: &mut imap::Session<T>, ids: &[u64]) -> Result<Vec<(u32, u64)>> {
+    let mut found = Vec::new();
+    for batch in ids.chunks(50) {
+        let uids = imap
+            .uid_search(message_query(batch))
+            .map_err(|_| RECOVERY_READ)?
+            .into_iter()
+            .filter(|uid| *uid > 0)
+            .collect::<Vec<_>>();
+        if !uids.is_empty() {
+            found.extend(threads::action_message_ids(imap, &uids)?);
+        }
+    }
+    Ok(found)
+}
+
+fn message_query(batch: &[u64]) -> String {
+    let mut query = format!("X-GM-MSGID {}", batch[0]);
+    for message_id in &batch[1..] {
+        query = format!("OR X-GM-MSGID {message_id} {query}");
+    }
+    query
 }
 
 fn select_source<T: Read + Write>(
@@ -231,10 +375,14 @@ fn remaining<T: Read + Write>(
 }
 
 fn archive_folder<T: Read + Write>(imap: &mut imap::Session<T>) -> Result<String> {
+    special_folder(imap, "archive")
+}
+
+fn special_folder<T: Read + Write>(imap: &mut imap::Session<T>, role: &str) -> Result<String> {
     let folders = imap.list(None, Some("*")).map_err(|_| RECOVERY_READ)?;
     let mut candidates = folders.iter().filter(|folder| {
         !folder.attributes().contains(&NameAttribute::NoSelect)
-            && folder_role(folder.name(), folder.attributes()) == Some("archive")
+            && folder_role(folder.name(), folder.attributes()) == Some(role)
             && !folder.name().is_empty()
             && folder.name().len() <= 256
             && !folder.name().chars().any(char::is_control)
@@ -242,9 +390,13 @@ fn archive_folder<T: Read + Write>(imap: &mut imap::Session<T>) -> Result<String
     let name = candidates
         .next()
         .map(|folder| folder.name().to_owned())
-        .ok_or("Gmail All Mail is not available over IMAP.")?;
+        .ok_or(if role == "trash" {
+            "Gmail Trash is not available."
+        } else {
+            "Gmail All Mail is not available over IMAP."
+        })?;
     if candidates.next().is_some() {
-        return Err("Gmail advertised multiple All Mail folders.");
+        return Err("Gmail advertised multiple copies of a system folder.");
     }
     Ok(name)
 }
@@ -256,10 +408,7 @@ fn verify_destination<T: Read + Write>(
 ) -> Result<()> {
     // Bound both the search expression and fetch size for large conversations.
     for batch in message_ids.chunks(50) {
-        let mut query = format!("X-GM-MSGID {}", batch[0]);
-        for message_id in &batch[1..] {
-            query = format!("OR X-GM-MSGID {message_id} {query}");
-        }
+        let mut query = message_query(batch);
         if archived {
             query.push_str(" X-GM-RAW \"-in:inbox\"");
         }
@@ -287,6 +436,17 @@ fn verify_destination<T: Read + Write>(
 mod tests {
     use super::super::tests::{client_fixture, fixture, wire};
     use super::*;
+
+    // Most cases here assert recovery, not the receipt.
+    fn run<T: Read + Write>(
+        request: Request,
+        connect: impl FnMut() -> Result<imap::Session<T>>,
+        current: impl FnMut() -> Result<()>,
+        perform_store: impl FnMut(&mut imap::Session<T>, &str) -> Result<()>,
+        pause: impl FnMut(Duration),
+    ) -> Result<()> {
+        super::run(request, connect, current, perform_store, pause).map(drop)
+    }
 
     fn change(action: Action, grouped: bool) -> PreparedChange {
         PreparedChange {
@@ -756,5 +916,60 @@ mod tests {
             assert!(result.is_err());
             assert_eq!(writes, 1);
         }
+    }
+
+    fn receipt(trashed: bool) -> UndoReceipt {
+        UndoReceipt {
+            trashed,
+            folder: "INBOX".into(),
+            message_ids: vec!["8001".into()],
+        }
+    }
+
+    #[test]
+    fn undo_restores_the_inbox_label_or_moves_out_of_trash() {
+        for (trashed, role, holding, write) in [
+            (
+                false,
+                "All",
+                "All Mail",
+                r#"UID STORE 901 +X-GM-LABELS.SILENT ("\\Inbox")"#,
+            ),
+            (true, "Trash", "Trash", r#"UID MOVE 901 "INBOX""#),
+        ] {
+            let (mut imap, commands) = fixture(&format!(
+                "* CAPABILITY IMAP4rev1 X-GM-EXT-1 MOVE\r\na2 OK CAPABILITY\r\n\
+                 * OK [UIDVALIDITY 42]\r\na3 OK EXAMINE\r\n\
+                 * SEARCH\r\na4 OK SEARCH\r\n\
+                 * LIST (\\{role}) \"/\" \"[Gmail]/{holding}\"\r\na5 OK LIST\r\n\
+                 * OK [UIDVALIDITY 43]\r\na6 OK [READ-WRITE] SELECT\r\n\
+                 * SEARCH 901\r\na7 OK SEARCH\r\n\
+                 * 1 FETCH (UID 901 FLAGS () X-GM-THRID 900 X-GM-MSGID 8001)\r\na8 OK FETCH\r\n\
+                 a9 OK WRITE\r\n\
+                 * OK [UIDVALIDITY 42]\r\na10 OK EXAMINE\r\n\
+                 * SEARCH 777\r\na11 OK SEARCH\r\n\
+                 * 1 FETCH (UID 777 FLAGS () X-GM-THRID 900 X-GM-MSGID 8001)\r\na12 OK FETCH\r\n"
+            ));
+            assert_eq!(
+                restore_once(&mut imap, &receipt(trashed), &[8001], store),
+                Ok(())
+            );
+            assert!(wire(&commands).contains(write), "{}", wire(&commands));
+        }
+    }
+
+    #[test]
+    fn repeated_undo_writes_nothing_once_the_mail_is_back() {
+        let (mut imap, commands) = fixture(
+            "* CAPABILITY IMAP4rev1 X-GM-EXT-1 MOVE\r\na2 OK CAPABILITY\r\n\
+             * OK [UIDVALIDITY 42]\r\na3 OK EXAMINE\r\n\
+             * SEARCH 777\r\na4 OK SEARCH\r\n\
+             * 1 FETCH (UID 777 FLAGS () X-GM-THRID 900 X-GM-MSGID 8001)\r\na5 OK FETCH\r\n",
+        );
+        assert_eq!(
+            restore_once(&mut imap, &receipt(true), &[8001], store),
+            Ok(())
+        );
+        assert!(!wire(&commands).contains("UID MOVE"));
     }
 }

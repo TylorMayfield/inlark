@@ -8,7 +8,13 @@ import {
   runMailBatch,
   type BulkMailAction,
 } from '../../native-mail-selection'
-import type { NativeBody, NativeFolder, NativeMailProvider, NativeMessage } from '../contracts'
+import type {
+  NativeBody,
+  NativeFolder,
+  NativeMailProvider,
+  NativeMessage,
+  UndoReceipt,
+} from '../contracts'
 import { commitNativeMailChange, nativeMessageTarget } from '../mutations'
 import { useNativeMailCache, useNativeMailServices } from '../runtime'
 import type { MailSelection } from './useMailSelection'
@@ -55,6 +61,36 @@ export function useMailActions({
   const { checkedEntries } = selection
   const selectedItem = entries.find((item) => item.id === selected)
   const message = { value: body }
+  /**
+   * Offers Undo as soon as the user acts. Pressing it before Gmail confirms waits for the
+   * confirmation, then restores whatever actually moved.
+   */
+  function offerUndo(receipts: Promise<(UndoReceipt | null)[]>) {
+    const owner = accountId
+    const ownerProvider = provider
+    return () => {
+      const undoId = mailCache.activity.start({ accountId: owner, text: 'Undoing…' })
+      void (async () => {
+        const moved = (await receipts).filter((receipt) => receipt !== null)
+        if (!moved.length) {
+          mailCache.activity.finish(undoId, { state: 'success', text: 'Nothing to undo.' })
+          return
+        }
+        const errors: unknown[] = []
+        for (const receipt of moved)
+          await gmail.undo(owner, receipt).catch((error: unknown) => errors.push(error))
+        mailCache.activity.finish(undoId, {
+          state: errors.length ? 'error' : 'success',
+          text: errors.length ? 'Could not undo everything.' : 'Undone. Mail restored.',
+          detail: errors.length ? mailChangeErrorDetail(errors) : 'Confirmed by Gmail.',
+        })
+        void mailCache.client.invalidateQueries({
+          queryKey: nativeMailScope(ownerProvider, owner),
+        })
+      })()
+    }
+  }
+
   async function changeSelection(action: BulkMailAction) {
     if (
       !checkedEntries.length ||
@@ -101,6 +137,13 @@ export function useMailActions({
     )
     if (action === 'archive' || action === 'trash')
       setSelected((current) => (targets.some((item) => item.id === current) ? '' : current))
+    const removal = action === 'archive' || action === 'trash'
+    const receipts: (UndoReceipt | null)[] = []
+    let settle = () => {}
+    if (removal) {
+      const settled = new Promise<void>((resolve) => (settle = resolve))
+      mailCache.activity.offerUndo(activityId, offerUndo(settled.then(() => receipts)))
+    }
     try {
       const result = await runMailBatch(
         targets,
@@ -108,13 +151,15 @@ export function useMailActions({
           const { pendingId, change, conversation: group } = prepared.get(item.id)!
           if (pendingId === undefined) throw new Error('Conversation is already updating')
           try {
-            await commitNativeMailChange(mailCache, gmail, {
-              accountId,
-              emailId: item.id,
-              threadId: item.threadId,
-              change,
-              conversation: group,
-            })
+            receipts.push(
+              await commitNativeMailChange(mailCache, gmail, {
+                accountId,
+                emailId: item.id,
+                threadId: item.threadId,
+                change,
+                conversation: group,
+              }),
+            )
           } finally {
             mailCache.changes.end(pendingId)
           }
@@ -149,6 +194,8 @@ export function useMailActions({
         affectedSubjects: targets.map((item) => item.subject || '(No subject)'),
       })
     } finally {
+      settle()
+      if (!receipts.some(Boolean)) mailCache.activity.withdrawUndo(activityId)
       for (const id of pendingIds) if (id !== undefined) mailCache.changes.end(id)
       transaction.release()
       void mailCache.client.invalidateQueries({ queryKey: nativeMailScope(provider, accountId) })
@@ -233,12 +280,19 @@ export function useMailActions({
       setSelected((current) =>
         current === id || (group && selectedItem?.threadId === target.threadId) ? '' : current,
       )
+    const commit = commitNativeMailChange(mailCache, gmail, { accountId, ...target, change })
+    if (action === 'archive' || action === 'trash')
+      mailCache.activity.offerUndo(
+        activityId,
+        offerUndo(
+          commit.then(
+            (receipt) => [receipt],
+            () => [],
+          ),
+        ),
+      )
     try {
-      await commitNativeMailChange(mailCache, gmail, {
-        accountId,
-        ...target,
-        change,
-      })
+      if (!(await commit)) mailCache.activity.withdrawUndo(activityId)
       mailCache.activity.finish(activityId, {
         state: 'success',
         detail: 'Confirmed by Gmail.',
@@ -256,6 +310,7 @@ export function useMailActions({
                   : 'Marked as unread.',
       })
     } catch (error) {
+      mailCache.activity.withdrawUndo(activityId)
       mailCache.activity.finish(activityId, {
         state: 'error',
         text: bulkMailResult(resultAction, 0, 1, grouped ? 'conversation' : 'message'),

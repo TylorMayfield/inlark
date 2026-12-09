@@ -258,6 +258,7 @@ fn main() {
             gmail_commands::gmail_set_starred,
             gmail_commands::gmail_archive,
             gmail_commands::gmail_trash,
+            gmail_commands::gmail_undo_move,
             gmail_commands::gmail_drafts_supported,
             gmail_commands::gmail_draft_load,
             gmail_commands::gmail_draft_save,

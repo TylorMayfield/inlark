@@ -7,6 +7,8 @@ export type MailActivityEntry = {
   subject?: string
   affectedSubjects?: readonly string[]
   state: ActivityState
+  /** Reverses this change. Present only while it can still be used. */
+  undo?: () => void
 }
 
 /** Session activity stays available until dismissed; pending work and failures never time out. */
@@ -34,6 +36,29 @@ export class MailActivity {
     const entry = this.entries.find((entry) => entry.id === id)
     if (!entry) return
     this.publish([...this.entries.filter((entry) => entry.id !== id), { ...entry, ...result }])
+  }
+
+  offerUndo(id: number, undo: () => void) {
+    this.publish(this.entries.map((entry) => (entry.id === id ? { ...entry, undo } : entry)))
+  }
+
+  /** Single use: the offer is withdrawn before the reversal starts. */
+  takeUndo(id: number) {
+    const undo = this.entries.find((entry) => entry.id === id)?.undo
+    if (undo) this.withdrawUndo(id)
+    return undo
+  }
+
+  withdrawUndo(id: number) {
+    this.publish(
+      this.entries.map((entry) => (entry.id === id ? { ...entry, undo: undefined } : entry)),
+    )
+  }
+
+  /** The most recently started change that can still be reversed. */
+  undoLatest(accountId?: string) {
+    const latest = activitySummary(this.entries, accountId).undoable
+    if (latest) this.takeUndo(latest.id)?.()
   }
 
   dismiss(id: number) {
@@ -66,6 +91,11 @@ export function activitySummary(entries: readonly MailActivityEntry[], accountId
     entries: scoped,
     pending: pending.length,
     errors: errors.length,
+    // Entries move when they finish, so order by when the user acted.
+    undoable: scoped
+      .filter((entry) => entry.undo)
+      .sort((a, b) => a.id - b.id)
+      .at(-1),
     current: errors.at(-1) ?? pending.at(-1) ?? scoped.at(-1),
   }
 }

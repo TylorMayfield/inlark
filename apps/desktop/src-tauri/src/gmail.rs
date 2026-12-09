@@ -13,7 +13,7 @@ pub use followup_mail::{
 mod threads;
 pub use threads::{conversation, project_resolve_thread, project_thread_key, Conversation};
 mod gmail_actions;
-pub use gmail_actions::{archive, set_read, set_starred, trash};
+pub use gmail_actions::{archive, set_read, set_starred, trash, undo_move, UndoReceipt};
 mod subscriptions;
 mod unsubscribe;
 pub use subscriptions::{checked_list_target, scan_subscriptions, Subscription};

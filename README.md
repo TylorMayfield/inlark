@@ -29,6 +29,7 @@ directly.
   results in place. If Gmail doesn't expose All Mail over IMAP, the search stays
   in the current folder and says so.
 - Reply, forward, mark read or unread, and archive messages without deleting them.
+  Press Z or choose **Undo** to put archived or trashed mail back.
   Download or attach files explicitly.
 - Switch between Classic, Focused, and Unread inbox views. Focused and Unread
   group Gmail messages on the current page without changing Gmail labels.

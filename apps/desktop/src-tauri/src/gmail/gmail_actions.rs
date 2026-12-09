@@ -12,6 +12,7 @@ use std::{
 
 #[path = "gmail_action_retry.rs"]
 mod retry;
+pub use retry::{undo_move, UndoReceipt};
 
 #[derive(Clone, Copy)]
 enum Action {
@@ -55,7 +56,7 @@ pub fn set_read(
     read: bool,
     conversation: bool,
 ) -> Result<()> {
-    act(state, account, id, Action::SetRead(read), conversation)
+    act(state, account, id, Action::SetRead(read), conversation).map(drop)
 }
 
 pub fn set_starred(
@@ -72,13 +73,24 @@ pub fn set_starred(
         Action::SetStarred(starred),
         conversation,
     )
+    .map(drop)
 }
 
-pub fn archive(state: &GmailState, account: &str, id: &str, conversation: bool) -> Result<()> {
+pub fn archive(
+    state: &GmailState,
+    account: &str,
+    id: &str,
+    conversation: bool,
+) -> Result<Option<UndoReceipt>> {
     act(state, account, id, Action::Archive, conversation)
 }
 
-pub fn trash(state: &GmailState, account: &str, id: &str, conversation: bool) -> Result<()> {
+pub fn trash(
+    state: &GmailState,
+    account: &str,
+    id: &str,
+    conversation: bool,
+) -> Result<Option<UndoReceipt>> {
     act(state, account, id, Action::Trash, conversation)
 }
 
@@ -88,7 +100,7 @@ fn act(
     id: &str,
     action: Action,
     conversation: bool,
-) -> Result<()> {
+) -> Result<Option<UndoReceipt>> {
     retry::act(state, account, id, action, conversation)
 }
 
