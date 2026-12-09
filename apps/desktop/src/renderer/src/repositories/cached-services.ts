@@ -33,7 +33,7 @@ export function cachedRepositoryServices(
         ) {
           // A branch/checkout change invalidates evidence and dependency metadata, too.
           await Promise.all(
-            (['environment', 'flows', 'screens', 'dependencies'] as const).map((kind) =>
+            (['environment', 'flows', 'screens', 'scan', 'dependencies'] as const).map((kind) =>
               cache.invalidate(id, kind),
             ),
           )
@@ -74,6 +74,7 @@ export function cachedRepositoryServices(
       environment: (id) => cache.read(id, 'environment', () => source.checks.environment(id)),
       runs: (id) => cache.read(id, 'runs', () => source.checks.runs(id)),
       screens: (id) => cache.read(id, 'screens', () => source.checks.screens(id)),
+      scan: (id) => cache.read(id, 'scan', () => source.checks.scan(id)),
       configure: (id, configuration) =>
         mutate(id, () => source.checks.configure(id, configuration)),
       scaffold: (id) => mutate(id, () => source.checks.scaffold(id)),
@@ -90,6 +91,7 @@ export function cachedRepositoryServices(
       installMaestroApp: (id, request, output) =>
         mutate(id, () => source.flows.installMaestroApp(id, request, output)),
       runMaestro: (id, request) => mutate(id, () => source.flows.runMaestro(id, request)),
+      runProbes: (id, request) => mutate(id, () => source.flows.runProbes(id, request)),
     },
     dependenciesSaved: (id) => cache.read(id, 'dependencies', () => source.dependenciesSaved(id)),
     dependencies: async (id) => {

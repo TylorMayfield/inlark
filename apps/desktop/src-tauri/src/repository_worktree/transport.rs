@@ -8,11 +8,14 @@ use git2::{
     RemoteRedirect, Repository,
 };
 use std::{
+    cell::Cell,
     fs,
     path::Path,
     sync::OnceLock,
     time::{Duration, Instant},
 };
+
+const TRANSFER_LIMIT: Duration = Duration::from_secs(180);
 
 static NETWORK: OnceLock<Result<()>> = OnceLock::new();
 
@@ -164,9 +167,9 @@ fn callbacks<'a>(
                 received_bytes: stats.received_bytes(),
             });
         }
-        start.elapsed() < Duration::from_secs(180)
+        start.elapsed() < TRANSFER_LIMIT
     });
-    callbacks.sideband_progress(move |_| start.elapsed() < Duration::from_secs(180));
+    callbacks.sideband_progress(move |_| start.elapsed() < TRANSFER_LIMIT);
     callbacks.push_update_reference(|_, status| {
         if status.is_some() {
             Err(git2::Error::from_str(
@@ -234,9 +237,11 @@ pub(super) fn clone_from(
         })?;
     let mut fetch = fetch_options(repository, token);
     fetch.remote_callbacks(callbacks(repository, token, Some(progress)));
+    let checking_out = Cell::new(false);
     let mut checkout = CheckoutBuilder::new();
     let mut reporter = Reporter::new(progress);
-    checkout.progress(move |_, completed, total| {
+    checkout.progress(|_, completed, total| {
+        checking_out.set(true);
         reporter.report(CloneProgress {
             stage: CloneStage::Checkout,
             completed,
@@ -244,17 +249,76 @@ pub(super) fn clone_from(
             received_bytes: 0,
         });
     });
-    RepoBuilder::new().remote_create(|repo, name, url| {
-        let remote = repo.remote(name, url)?;
-        if !remote.url().is_ok_and(|actual| actual == url) || !remote.pushurl().is_ok_and(|actual| actual.is_none_or(|actual| actual == url)) { return Err(git2::Error::from_str("Git URL rewrites are unsupported.")); }
-        Ok(remote)
-    }).fetch_options(fetch).with_checkout(checkout).clone(remote_url, temporary.path())
-        .map_err(|_| "The repository could not be cloned. Check your connection and GitHub Contents read permission.")?;
+    let started = Instant::now();
+    RepoBuilder::new()
+        .remote_create(|repo, name, url| {
+            let remote = repo.remote(name, url)?;
+            if !remote.url().is_ok_and(|actual| actual == url)
+                || !remote
+                    .pushurl()
+                    .is_ok_and(|actual| actual.is_none_or(|actual| actual == url))
+            {
+                return Err(git2::Error::from_str("Git URL rewrites are unsupported."));
+            }
+            Ok(remote)
+        })
+        .fetch_options(fetch)
+        .with_checkout(checkout)
+        .clone(remote_url, temporary.path())
+        .map_err(|error| clone_error(&error, checking_out.get(), started.elapsed()))?;
     progress(CloneProgress::finalizing());
     rename_exclusive(temporary.path(), &destination).map_err(|_| {
         "The completed clone could not be moved into place. The destination may already exist."
     })?;
     Ok(destination)
+}
+
+/// Explains a failed clone without exposing libgit2's text, which can hold local paths.
+pub(super) fn clone_error(
+    error: &git2::Error,
+    checking_out: bool,
+    elapsed: Duration,
+) -> &'static str {
+    use git2::{ErrorClass as Class, ErrorCode as Code};
+    let message = error.message();
+    let status = message
+        .strip_prefix("unexpected http status code: ")
+        .and_then(|status| status.trim().parse::<u16>().ok());
+    if checking_out {
+        return "The repository downloaded, but its files could not be written. Check free disk space and the destination’s permissions.";
+    }
+    match status {
+        Some(403) => return "GitHub refused the download. Give your token Contents read permission for this repository, and check any organization approval or single sign-on.",
+        Some(404) => return "GitHub could not find this repository. Check that it still exists and that your token includes it.",
+        Some(429) => return "GitHub is limiting requests. Wait a few minutes, then try again.",
+        Some(500..=599) => return "GitHub is having trouble right now. Try again in a few minutes.",
+        _ => {}
+    }
+    // The first two messages come from this module's credential callback.
+    if error.code() == Code::Auth
+        || message.contains("GitHub credentials are unavailable")
+        || message.contains("Connect GitHub with repository Contents")
+        || message.contains("authentication")
+        || status == Some(401)
+    {
+        return "GitHub did not accept your sign-in. Reconnect GitHub with a current token that has Contents read permission.";
+    }
+    if message.contains("URL rewrites") {
+        return "Your Git configuration redirects GitHub URLs. Remove that URL rewrite, then try again.";
+    }
+    if error.code() == Code::Certificate || error.class() == Class::Ssl {
+        return "A secure connection to GitHub could not be established. Check your system clock, VPN, or network filtering.";
+    }
+    if elapsed >= TRANSFER_LIMIT {
+        return "The download took longer than 3 minutes and was stopped. Try a faster connection, or clone it with Git and use Open existing folder.";
+    }
+    if error.class() == Class::Net || error.class() == Class::Http {
+        return "The connection to GitHub failed or was interrupted. Check your connection and try again. Networks that require a proxy are not supported.";
+    }
+    if matches!(error.class(), Class::Os | Class::Filesystem) {
+        return "The repository could not be saved. Check free disk space and the destination’s permissions.";
+    }
+    "The repository could not be cloned. Try again, or clone it with Git and use Open existing folder."
 }
 
 pub(super) fn rename_exclusive(source: &Path, target: &Path) -> std::io::Result<()> {

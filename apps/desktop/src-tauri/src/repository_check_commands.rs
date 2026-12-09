@@ -122,6 +122,34 @@ pub async fn repository_flow_video(
     let local = local.inner().clone();
     run(move || checks::flows::video(&local.project_path(&repository_id)?, &kind, &entry_id)).await
 }
+#[tauri::command]
+pub async fn repository_screen_scan(
+    local: Local<'_>,
+    repository_id: String,
+) -> Result<checks::scanner::Report> {
+    let local = local.inner().clone();
+    run(move || checks::scanner::scan(&local.project_path(&repository_id)?)).await
+}
+#[tauri::command]
+pub async fn repository_probe_plan(
+    local: Local<'_>,
+    repository_id: String,
+    options: checks::maestro::probe::Options,
+) -> Result<checks::maestro::probe::Plan> {
+    let local = local.inner().clone();
+    run(move || checks::maestro::probe::plan(&local.project_path(&repository_id)?, &options)).await
+}
+#[tauri::command]
+pub async fn repository_probe_start(
+    local: Local<'_>,
+    checks: Checks<'_>,
+    repository_id: String,
+    request: checks::maestro::probe::ProbeRequest,
+) -> Result<Run> {
+    let local = local.inner().clone();
+    let checks = checks.inner().clone();
+    run(move || checks::maestro::probe::start(checks, local, repository_id, request)).await
+}
 async fn run<T: Send + 'static>(job: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
     tauri::async_runtime::spawn_blocking(job)
         .await

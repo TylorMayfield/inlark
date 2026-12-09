@@ -35,6 +35,88 @@ const projects = ['DokuDoku', 'PuppyOnTrack', 'LittleOnTrack'].map((name, index)
     },
   ],
 }))
+// Illustrative scan of an imaginary Expo app. Only the first app is mapped.
+function screenScan(id) {
+  const at = (file, line = 1) => ({ file, line })
+  const control = (label, testId, extra = {}) => ({
+    kind: 'button',
+    label,
+    testId,
+    identified: !!testId,
+    risky: false,
+    ...at('app/sample.tsx', 12),
+    ...extra,
+  })
+  const screen = (key, name, route, group, file, extra = {}) => ({
+    id: `#${key}`,
+    app: '',
+    framework: 'Expo Router',
+    name,
+    route,
+    group,
+    presentation: 'screen',
+    ...at(file),
+    params: [],
+    linksIn: [],
+    linksOut: [],
+    controls: [],
+    tests: [],
+    captures: [],
+    entry: false,
+    resolved: true,
+    ...extra,
+  })
+  const mapped = id.endsWith('0')
+  return {
+    scannedAt: now - 60000,
+    computedLinks: mapped ? 1 : 0,
+    notes: [],
+    problems: mapped
+      ? [
+          {
+            id: 'missing',
+            title: 'Navigation to a missing screen: /upgrade',
+            detail:
+              'app/settings.tsx:41 navigates to “/upgrade”, but no route file matches it.',
+            screenId: '#settings',
+            ...at('app/settings.tsx', 41),
+          },
+        ]
+      : [],
+    screens: mapped
+      ? [
+          screen('home', 'Home', '/', 'Tabs', 'app/(tabs)/index.tsx', {
+            presentation: 'tab',
+            entry: true,
+            tests: ['.maestro/home.yaml'],
+            linksOut: [{ target: '/book/*', screenId: '#book', ...at('app/(tabs)/index.tsx', 22) }],
+            controls: [control('Continue reading', 'continue-reading')],
+          }),
+          screen('library', 'Library', '/library', 'Tabs', 'app/(tabs)/library.tsx', {
+            presentation: 'tab',
+            entry: true,
+            controls: [control('Add book', null)],
+          }),
+          screen('book', 'Book · [id]', '/book/[id]', 'Stack', 'app/book/[id].tsx', {
+            params: ['id'],
+            linksIn: ['#home'],
+            tests: ['.maestro/home.yaml', '.maestro/reading.yaml'],
+          }),
+          screen('settings', 'Settings', '/settings', 'Stack', 'app/settings.tsx', {
+            presentation: 'modal',
+            linksIn: ['#home'],
+            linksOut: [{ target: '/upgrade', screenId: null, ...at('app/settings.tsx', 41) }],
+            controls: [
+              control('Daily goal', null, { kind: 'input' }),
+              control('Save changes', 'save-settings'),
+              control('Delete account', null, { risky: true }),
+            ],
+          }),
+          screen('import', 'Import', '/import', 'Stack', 'app/import.tsx'),
+        ]
+      : [],
+  }
+}
 const profiles = [
   {
     id: 'react',
@@ -396,6 +478,33 @@ async function invoke(command, args = {}) {
       }
     case 'repository_flows':
       return catalog(id)
+    case 'repository_probe_plan':
+      return {
+        appId: 'com.example.sample',
+        startScreen: '#home',
+        screens: [['#home', 'Home']],
+        setups: ['.maestro/subflows/skip-onboarding.yaml'],
+        probes: [
+          {
+            file: '00',
+            title: 'Launch and relaunch',
+            steps: ['Launch a fresh install, permissions denied', 'Close and reopen the app'],
+          },
+          {
+            file: '01',
+            title: 'Probe Settings',
+            steps: [
+              'Launch a fresh install, permissions denied',
+              'Tap “btn-settings”',
+              'Confirm the screen is shown',
+              'Rotate, rotate back, then go back',
+            ],
+          },
+        ],
+        skipped: [{ screen: 'Import', reason: 'No safe tap path.' }],
+      }
+    case 'repository_screen_scan':
+      return screenScan(id)
     case 'repository_screens':
       return { screens: [], warnings: [] }
     case 'repository_maestro_environment':

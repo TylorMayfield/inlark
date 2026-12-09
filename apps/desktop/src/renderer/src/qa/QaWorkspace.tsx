@@ -24,6 +24,8 @@ import { useQaPortfolio } from './useQaPortfolio'
 import { EvidenceLabel, QaEntryDetails, QaIssueDetails, QaIssueAction } from './QaDetails'
 import { QaNewRun, type QaRunRequest } from './QaNewRun'
 import { QaScreens } from './QaScreens'
+import { QaScreenDetails, QaScreenMap, screenKey } from './QaScreenMap'
+import { QaProbe } from './QaProbe'
 import './qa-hub.css'
 import {
   activeHistoryEntry,
@@ -36,6 +38,7 @@ import {
 const tabs: { id: QaHubTab; label: string }[] = [
   { id: 'overview', label: 'Overview' },
   { id: 'findings', label: 'Findings' },
+  { id: 'screens', label: 'Screens' },
   { id: 'workflows', label: 'Workflows' },
   { id: 'runs', label: 'Runs' },
 ]
@@ -49,7 +52,7 @@ const date = (value: number) =>
 function scanEntry(snapshot: QaSnapshot, source: string) {
   return currentEntries(snapshot).find((entry) =>
     source === 'maestro'
-      ? (entry.kind === 'check' && !!entry.value.maestro) ||
+      ? (entry.kind === 'check' && !!entry.value.maestro && !entry.value.maestro.probe) ||
         (entry.kind === 'report' && entry.value.provider === 'maestro')
       : source === 'security'
         ? entry.kind === 'report' && entry.value.provider === 'cloudflare-security'
@@ -104,6 +107,7 @@ export function QaWorkspace({
     stringListPreference,
   )
   const [historyNotice, setHistoryNotice] = useState('')
+  const [probing, setProbing] = useState<string | null>(null)
   const [selection, setSelection] = useState<QaSelection | null>(null)
   const [newRun, setNewRun] = useState<QaRunRequest | null>(null)
   const [limit, setLimit] = useState(50)
@@ -137,6 +141,14 @@ export function QaWorkspace({
     ? snapshots.find((snapshot) => snapshot.app.repository.id === selectedEntry.appId)
     : undefined
   const anyLoading = loading || snapshots.some((snapshot) => snapshot.loading)
+  const selectedRoute =
+    selection?.kind === 'route'
+      ? snapshots
+          .flatMap((snapshot) =>
+            (snapshot.scan?.screens ?? []).map((screen) => ({ snapshot, screen })),
+          )
+          .find((item) => screenKey(item.snapshot, item.screen) === selection.key)
+      : undefined
   const allUnavailable = snapshots.filter(
     (snapshot) => snapshot.errors.length || (snapshot.status === undefined && !snapshot.loading),
   )
@@ -145,7 +157,7 @@ export function QaWorkspace({
   )
   const dismissedCount = allUnavailable.length - unavailable.length
   const unattached = snapshots.filter((snapshot) => snapshot.status === null)
-  const runs = entries.filter((entry) => !['flow', 'screen'].includes(entry.kind))
+  const runs = entries.filter((entry) => !['flow', 'screen', 'scan'].includes(entry.kind))
   const blocked = snapshots
     .flatMap(currentEntries)
     .filter(
@@ -326,6 +338,7 @@ export function QaWorkspace({
           event.key === 'Escape' &&
           selection &&
           !newRun &&
+          probing === null &&
           !event.defaultPrevented &&
           !(event.target instanceof Element && event.target.closest('[role="dialog"]'))
         ) {
@@ -403,7 +416,7 @@ export function QaWorkspace({
       </nav>
       <div
         className="qa-hub-body"
-        data-detail={(!!selectedEntry && !!selectedSnapshot) || undefined}
+        data-detail={(!!selectedEntry && !!selectedSnapshot) || !!selectedRoute || undefined}
       >
         <div className="qa-hub-content">
           {error ? (
@@ -648,6 +661,39 @@ export function QaWorkspace({
                           : 'The latest recorded findings will appear here. Run history keeps earlier results.',
                       )}
                 </section>
+              ) : tab === 'screens' ? (
+                <>
+                  <QaScreenMap
+                    accountId={accountId}
+                    snapshots={snapshots}
+                    query={query}
+                    selected={selection?.kind === 'route' ? selection.key : undefined}
+                    select={(key) => choose({ kind: 'route', key })}
+                    probe={setProbing}
+                  />
+                  {entries.some((entry) => entry.kind === 'screen') && (
+                    <section className="qa-hub-section">
+                      <div className="qa-hub-section-title">
+                        <h2>Screen captures</h2>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            prepare({ appId: activeScope || undefined, mode: 'screens' })
+                          }
+                        >
+                          Capture screens
+                        </button>
+                      </div>
+                      <QaScreens
+                        accountId={accountId}
+                        entries={entries}
+                        query={query}
+                        appName={appName}
+                        select={selectEntry}
+                      />
+                    </section>
+                  )}
+                </>
               ) : tab === 'workflows' ? (
                 <>
                   <section className="qa-hub-section">
@@ -820,28 +866,6 @@ export function QaWorkspace({
                       )}
                     </section>
                   )}
-                  {entries.some((entry) => entry.kind === 'screen') && (
-                    <section className="qa-hub-section">
-                      <div className="qa-hub-section-title">
-                        <h2>Screen captures</h2>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            prepare({ appId: activeScope || undefined, mode: 'screens' })
-                          }
-                        >
-                          Capture screens
-                        </button>
-                      </div>
-                      <QaScreens
-                        accountId={accountId}
-                        entries={entries}
-                        query={query}
-                        appName={appName}
-                        select={selectEntry}
-                      />
-                    </section>
-                  )}
                   {snapshots.some((snapshot) => snapshot.environment?.features.length) && (
                     <details className="qa-hub-inventory">
                       <summary>Feature inventory</summary>
@@ -921,6 +945,23 @@ export function QaWorkspace({
             </>
           )}
         </div>
+        {selectedRoute && (
+          <aside ref={panel} tabIndex={-1} className="qa-hub-detail" aria-label="Screen details">
+            <QaScreenDetails
+              key={selection!.key}
+              snapshot={selectedRoute.snapshot}
+              screen={selectedRoute.screen}
+              select={(id) =>
+                setSelection({
+                  kind: 'route',
+                  key: screenKey(selectedRoute.snapshot, { id }),
+                })
+              }
+              prepare={prepare}
+              close={closeDetails}
+            />
+          </aside>
+        )}
         {selectedEntry && selectedSnapshot && (
           <aside
             ref={panel}
@@ -979,6 +1020,22 @@ export function QaWorkspace({
           </aside>
         )}
       </div>
+      {probing !== null && (
+        <QaProbe
+          initialApp={probing}
+          snapshots={portfolio.snapshots.filter((item) =>
+            item.scan?.screens.some((screen) => !screen.app),
+          )}
+          close={() => setProbing(null)}
+          started={async (appId, runId) => {
+            setProbing(null)
+            if (activeScope && activeScope !== appId) setScope(appId)
+            setTab('runs')
+            await portfolio.refresh(true)
+            setSelection({ kind: 'entry', key: JSON.stringify([appId, 'check', runId]) })
+          }}
+        />
+      )}
       {newRun && (
         <QaNewRun
           request={newRun}

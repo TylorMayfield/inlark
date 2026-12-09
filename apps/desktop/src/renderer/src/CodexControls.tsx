@@ -6,13 +6,16 @@ import {
   RefreshCw,
   Reply,
   Settings,
-  ShieldCheck,
   Sparkles,
-  Terminal,
   X,
 } from '@inlark/ui/icons'
-import { ClaudeKeyForm } from './ClaudeKeyForm'
-import './codex-settings.css'
+import { AssistantSettings } from './AssistantSettings'
+import type {
+  AssistantName,
+  AssistantProvider as Provider,
+  AssistantState,
+  AssistantStatus as Status,
+} from './assistant-status'
 import './codex-command.css'
 import { CodexEmailBridge, type CodexEmailSelection } from './codex-email'
 import { replyDraftPrompt } from './codex-reply'
@@ -25,7 +28,6 @@ import {
   type CodexMailboxScope,
   type CodexMailboxContext,
 } from './codex-mailbox'
-import { LocalToolsSettings } from './local-tools/LocalToolsSettings'
 import { CodexPlanningBridge } from './planning/bridge'
 import {
   createContext,
@@ -39,8 +41,7 @@ import {
   type RefObject,
 } from 'react'
 
-type Provider = 'codex' | 'claude'
-export type AssistantName = 'Codex' | 'Claude'
+export type { AssistantName }
 
 const CodexControlsContext = createContext<{
   name: AssistantName
@@ -49,6 +50,7 @@ const CodexControlsContext = createContext<{
   running: boolean
   open: () => void
   trigger: RefObject<HTMLButtonElement | null>
+  settings: AssistantState
 } | null>(null)
 
 export function useCodexControls() {
@@ -87,14 +89,6 @@ export function CodexSidebarControl({ disabled }: { disabled: boolean }) {
     </button>
   )
 }
-
-type Status = {
-  installed: boolean
-  version: string | null
-  auth: 'signedIn' | 'signedOut' | 'unknown' | 'unchecked' | 'noKey'
-}
-const button =
-  'rounded-md border border-border-strong bg-raised px-3 py-2 text-xs font-medium hover:bg-hover focus-visible:outline-2 disabled:opacity-40'
 
 function errorText(error: unknown) {
   return typeof error === 'string' && error.length < 240
@@ -173,6 +167,7 @@ export function CodexControls({ children }: { children: ReactNode }) {
     setRunError('')
     setExpanded(false)
   }, [])
+  const [dialogOpen, setDialogOpen] = useState(false)
   const dialog = useRef<HTMLDialogElement>(null)
   const commandDialog = useRef<HTMLDialogElement>(null)
   const commandOpener = useRef<HTMLElement | null>(null)
@@ -446,7 +441,7 @@ export function CodexControls({ children }: { children: ReactNode }) {
     commandDialog.current?.close()
     setExpanded(false)
     dialog.current?.showModal()
-    void check()
+    setDialogOpen(true)
   }
 
   function removeEmail() {
@@ -463,25 +458,19 @@ export function CodexControls({ children }: { children: ReactNode }) {
 
   const bytes = new TextEncoder().encode(text.trim()).length
   const blocked = busy || checking || running || preparingReply
-  const auth =
-    status?.auth === 'signedIn'
-      ? 'Signed in'
-      : status?.auth === 'signedOut'
-        ? provider === 'claude'
-          ? 'Key rejected'
-          : 'Not signed in'
-        : status?.auth === 'noKey'
-          ? 'No key added'
-          : 'Not verified'
-  const readiness = !enabled
-    ? 'Disabled'
-    : !status
-      ? 'Status unchecked'
-      : !status.installed
-        ? 'CLI not found'
-        : status.auth === 'signedIn'
-          ? 'Active'
-          : 'Not active'
+  const settings: AssistantState = {
+    provider,
+    name,
+    enabled,
+    status,
+    checking,
+    blocked,
+    error: settingsError,
+    check,
+    setEnabled: preference,
+    setProvider: (value) => configure('assistant_set_provider', { provider: value }),
+    setKey: (key) => configure('claude_set_key', { key }),
+  }
   const grip =
     'inline-grid size-9 place-items-center rounded-lg text-muted hover:bg-hover hover:text-foreground focus-visible:outline-2'
   return (
@@ -494,6 +483,7 @@ export function CodexControls({ children }: { children: ReactNode }) {
           running,
           open: openCodex,
           trigger: dock,
+          settings,
         }}
       >
         <CodexMailboxBridge.Provider value={{ register: registerMailbox }}>
@@ -761,140 +751,26 @@ export function CodexControls({ children }: { children: ReactNode }) {
       </dialog>
       <dialog
         ref={dialog}
-        aria-labelledby="codex-settings-title"
+        aria-label="Assistant settings"
         className="codex-settings m-auto rounded-2xl border border-border-strong bg-surface text-foreground"
+        onClose={() => setDialogOpen(false)}
       >
-        <div className="codex-settings-grid">
-          <aside aria-label="Settings section" className="codex-settings-rail">
-            <h2 id="codex-settings-title" className="px-2 text-sm font-semibold text-strong">
-              Settings
-            </h2>
-            <div className="codex-settings-section" aria-current="page">
-              <Terminal size={16} strokeWidth={1.7} aria-hidden />
-              Assistant
-            </div>
-          </aside>
+        {dialogOpen && (
           <div className="codex-settings-content">
-            <button
-              type="button"
-              className={grip + ' codex-settings-close'}
-              aria-label="Close Settings"
-              onClick={() => dialog.current?.close()}
-            >
-              <X size={17} aria-hidden />
-            </button>
-            <header className="codex-settings-heading">
-              <div className="codex-settings-mark" aria-hidden>
-                <Terminal size={24} strokeWidth={1.65} />
-              </div>
-              <div className="min-w-0 flex-1">
-                <h3 className="text-2xl leading-tight font-semibold tracking-tight text-strong">
-                  Assistant
-                </h3>
-                <p className="mt-1 text-sm text-muted">
-                  {provider === 'claude'
-                    ? 'Use Claude with your own API key.'
-                    : 'Use your local Codex CLI in inlark.'}
-                </p>
-              </div>
-              <span className="codex-health" data-active={readiness === 'Active'}>
-                <span aria-hidden />
-                {readiness}
-              </span>
-            </header>
-            <fieldset className="mb-4 flex gap-2" disabled={blocked || enabled === undefined}>
-              <legend className="mb-1.5 text-xs text-muted">Provider</legend>
-              {(['codex', 'claude'] as const).map((value) => (
-                <label
-                  key={value}
-                  className="flex-1 cursor-pointer rounded-md border border-border-strong px-3 py-2 text-xs font-medium text-muted hover:bg-hover has-checked:bg-raised has-checked:text-strong has-focus-visible:outline-2"
-                >
-                  <input
-                    type="radio"
-                    name="assistant-provider"
-                    className="sr-only"
-                    checked={provider === value}
-                    onChange={() => void configure('assistant_set_provider', { provider: value })}
-                  />
-                  <span className="flex items-center justify-between gap-2">
-                    {value === 'claude' ? 'Claude' : 'Codex'}
-                    {provider === value && <Check size={13} aria-hidden />}
-                  </span>
-                </label>
-              ))}
-            </fieldset>
-            <div className="codex-preference">
-              <div>
-                <label
-                  htmlFor="codex-enable-switch"
-                  className="block text-sm font-medium text-strong"
-                >
-                  Enable {name}
-                </label>
-                <p id="codex-enable-help" className="mt-1 text-xs leading-relaxed text-muted">
-                  Open Ask {name} from the sidebar or with Ctrl/⌘ + J.
-                </p>
-              </div>
+            <div className="mb-3 flex items-center justify-between gap-3">
+              <h2 className="text-sm font-semibold text-strong">Settings</h2>
               <button
-                id="codex-enable-switch"
-                className="codex-switch"
                 type="button"
-                role="switch"
-                aria-checked={enabled ?? false}
-                aria-describedby="codex-enable-help"
-                disabled={blocked || enabled === undefined}
-                onClick={() => void preference(!enabled)}
+                className={grip}
+                aria-label="Close Settings"
+                onClick={() => dialog.current?.close()}
               >
-                <span aria-hidden />
-                <span className="sr-only">Enable {name}</span>
+                <X size={17} aria-hidden />
               </button>
             </div>
-
-            <section aria-label={`${name} account`} className="mt-4 mb-6">
-              <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
-                <p className="text-muted">
-                  {provider === 'claude' ? 'Connection' : 'Account'}{' '}
-                  <span className="ml-2 text-strong">{checking ? 'Checking…' : auth}</span>
-                </p>
-                <button
-                  type="button"
-                  className={button}
-                  disabled={blocked}
-                  onClick={() => void check()}
-                >
-                  {provider === 'claude' ? 'Check key' : 'Check sign-in'}
-                </button>
-              </div>
-              {provider === 'codex' && status?.auth === 'signedOut' && (
-                <p className="mt-2 text-xs text-muted">
-                  Run codex login in your terminal, then check sign-in again.
-                </p>
-              )}
-              {provider === 'claude' && (
-                <ClaudeKeyForm
-                  saved={status !== undefined && status.auth !== 'noKey'}
-                  disabled={blocked}
-                  onChange={(key) => configure('claude_set_key', { key })}
-                />
-              )}
-              {settingsError && (
-                <p className="mt-2 text-xs text-danger" role="alert">
-                  {settingsError}
-                </p>
-              )}
-            </section>
-            {provider === 'codex' && <LocalToolsSettings compact />}
-            <p className="codex-privacy">
-              <ShieldCheck size={15} strokeWidth={1.7} aria-hidden />
-              <span>
-                Ask about mail in your active account. Relevant email text is shared with{' '}
-                {provider === 'claude' ? 'Anthropic' : 'Codex'} when mail context is on. Attachments
-                stay out, and {name} cannot change or send mail. Task questions include your
-                RevenueCat metrics only when you switch that on for the task.
-              </span>
-            </p>
+            <AssistantSettings assistant={settings} />
           </div>
-        </div>
+        )}
       </dialog>
     </>
   )

@@ -70,6 +70,7 @@ export interface CheckRun {
     deviceId: string
     platform?: 'ios' | 'android' | null
     phase?: 'preparing' | 'building' | 'installing' | 'testing' | null
+    probe?: boolean
     artifacts: import('./repository-qa').QaEvidence[]
   } | null
   partial?: boolean
@@ -102,6 +103,66 @@ export interface RepositoryScreen {
 export interface RepositoryScreens {
   screens: RepositoryScreen[]
   warnings: string[]
+}
+
+export interface ScannedLocation {
+  file: string
+  line: number
+}
+export interface ScannedControl extends ScannedLocation {
+  kind: 'button' | 'input'
+  label: string
+  testId: string | null
+  identified: boolean
+  risky: boolean
+}
+export interface ScannedScreen extends ScannedLocation {
+  id: string
+  app: string
+  framework: string
+  name: string
+  route: string
+  group: string
+  presentation: 'screen' | 'tab' | 'drawer' | 'modal'
+  params: string[]
+  linksIn: string[]
+  linksOut: (ScannedLocation & { target: string; screenId: string | null })[]
+  controls: ScannedControl[]
+  tests: string[]
+  captures: string[]
+  entry: boolean
+  resolved: boolean
+}
+export interface ScreenScanProblem extends ScannedLocation {
+  id: string
+  title: string
+  detail: string
+  screenId: string | null
+}
+export interface ScreenScan {
+  scannedAt: number
+  screens: ScannedScreen[]
+  problems: ScreenScanProblem[]
+  computedLinks: number
+  notes: string[]
+}
+
+export interface ProbeOptions {
+  setup: string | null
+  startScreen: string | null
+}
+export interface ProbeRequest extends ProbeOptions {
+  deviceId: string
+  timeoutSeconds: number
+  offline: boolean
+}
+export interface ProbePlan {
+  appId: string
+  startScreen: string | null
+  screens: [id: string, name: string][]
+  setups: string[]
+  probes: { file: string; title: string; steps: string[] }[]
+  skipped: { screen: string; reason: string }[]
 }
 
 export interface MaestroEnvironment {

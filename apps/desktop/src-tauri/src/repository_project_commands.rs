@@ -69,7 +69,7 @@ pub async fn repository_task_start(
     images: Option<Vec<Image>>,
 ) -> Result<()> {
     if !codex.enabled()? {
-        return Err("Enable Codex in Settings before running a task.");
+        return Err("Turn on the assistant in Settings → Integrations before running a task.");
     }
     let local = local.inner().clone();
     let tasks = tasks.inner().clone();
@@ -102,7 +102,7 @@ pub async fn repository_task_reply(
     images: Option<Vec<Image>>,
 ) -> Result<()> {
     if !codex.enabled()? {
-        return Err("Enable Codex in Settings before replying to a task.");
+        return Err("Turn on the assistant in Settings → Integrations before replying to a task.");
     }
     let local = local.inner().clone();
     let tasks = tasks.inner().clone();

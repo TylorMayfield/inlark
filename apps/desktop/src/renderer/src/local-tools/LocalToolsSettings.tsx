@@ -23,7 +23,7 @@ const definitions = [
     tool: 'codex' as const,
     name: 'Codex CLI',
     icon: Terminal,
-    description: 'The local tool behind Ask Codex in inlark.',
+    description: 'Runs repository tasks, and the assistant when Codex is chosen.',
   },
   {
     tool: 'docker' as const,

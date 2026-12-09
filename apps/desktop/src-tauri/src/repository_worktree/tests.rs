@@ -1352,3 +1352,30 @@ fn task_still_blocks_an_active_git_operation_or_detached_head() {
         .unwrap_err()
         .contains("Return to a branch"));
 }
+
+#[test]
+fn clone_errors_name_the_failure_without_leaking_git_details() {
+    use git2::{Error, ErrorClass, ErrorCode};
+    use std::time::Duration;
+    let explain = |class, message: &str, checking_out, seconds| {
+        let error = Error::new(ErrorCode::GenericError, class, message);
+        transport::clone_error(&error, checking_out, Duration::from_secs(seconds))
+    };
+    let status = |code: u16| {
+        let message = format!("unexpected http status code: {code}");
+        explain(ErrorClass::Http, &message, false, 1)
+    };
+    assert!(status(403).contains("Contents read permission"));
+    assert!(status(404).contains("could not find"));
+    assert!(status(429).contains("limiting"));
+    assert!(status(503).contains("having trouble"));
+    assert!(status(401).contains("sign-in"));
+    let credentials = "GitHub credentials are unavailable for this endpoint.";
+    assert!(explain(ErrorClass::None, credentials, false, 1).contains("sign-in"));
+    assert!(explain(ErrorClass::Ssl, "/private/path", false, 1).contains("secure connection"));
+    assert!(explain(ErrorClass::Net, "/private/path", false, 1).contains("interrupted"));
+    assert!(explain(ErrorClass::None, "stopped", false, 180).contains("3 minutes"));
+    assert!(explain(ErrorClass::Os, "/private/path", false, 1).contains("disk space"));
+    assert!(explain(ErrorClass::Checkout, "/private/path", true, 200).contains("downloaded"));
+    assert!(!explain(ErrorClass::Odb, "/private/path", false, 1).contains("/private"));
+}

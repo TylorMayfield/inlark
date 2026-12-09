@@ -9,6 +9,7 @@ import signal
 import subprocess
 import sys
 import time
+from xml.etree import ElementTree
 
 ROOT = Path("/cache/workspace")
 INPUT = Path("/input")
@@ -61,7 +62,8 @@ def prepare_source(source):
         shutil.rmtree(ROOT / "android", ignore_errors=True)
         (CACHE / "native-source.txt").unlink(missing_ok=True)
         shutil.rmtree(CACHE / "native-outputs", ignore_errors=True)
-    args = ["rsync", "-a", "--delete", "--exclude=node_modules", "--exclude=.gradle",
+    # No -o/-g: the container drops all capabilities, so it cannot chown.
+    args = ["rsync", "-rlptD", "--delete", "--exclude=node_modules", "--exclude=.gradle",
             "--exclude=.cxx", "--exclude=.kotlin", "--exclude=build", "--exclude=local.properties"]
     if generated:
         args.append("--exclude=/android")
@@ -90,7 +92,7 @@ def dependencies():
     elif (ROOT / "yarn.lock").is_file():
         args = ["corepack", "yarn", "install", "--frozen-lockfile"]
     elif (ROOT / "package-lock.json").is_file():
-        args = ["npm", "ci", "--prefer-offline", "--no-audit", "--no-fund"]
+        args = ["npm", "ci", "--legacy-peer-deps", "--prefer-offline", "--no-audit", "--no-fund"]
     else:
         raise ValueError("Add a dependency lockfile before building this Android app.")
     call(args)
@@ -202,11 +204,75 @@ def run(request):
             digest.update(chunk)
     (OUTPUT / "android-build.json").write_text(json.dumps({"sha256": digest.hexdigest(),
         "sourceSha256": source_key, "architecture": abi, "variant": variant, "builtAt": int(time.time())}))
+    if request.get("offline"):
+        go_offline(device)
     phase("testing")
+    if request.get("probe"):
+        return probe(request, device)
     args = ["maestro", "--no-ansi", "--device", device, "test", "--format", "junit",
             "--output", str(OUTPUT / "report.xml"), "--test-output-dir", str(OUTPUT),
             "--debug-output", str(OUTPUT), *request["files"]]
     return subprocess.run(args, cwd=ROOT, timeout=request["timeoutSeconds"]).returncode
+
+
+def adb(device, *args):
+    return subprocess.run(["adb", "-s", device, *args], check=True, text=True,
+                          stdout=subprocess.PIPE, timeout=30).stdout
+
+
+def go_offline(device):
+    adb(device, "shell", "cmd", "connectivity", "airplane-mode", "enable")
+    adb(device, "shell", "svc", "wifi", "disable")
+    adb(device, "shell", "svc", "data", "disable")
+    if adb(device, "shell", "settings", "get", "global", "airplane_mode_on").strip() != "1":
+        raise ValueError("The test device could not be taken offline. Nothing was probed.")
+    print("The test device is offline.", flush=True)
+
+
+def crash_for(log, app_ids):
+    # The crash buffer holds Java, JavaScript (release), and native crashes.
+    for app_id in app_ids:
+        match = re.search(r"(?:Process: |>>> )" + re.escape(app_id) + r"(?![\w.])", log)
+        if match:
+            lines = log[match.start():].splitlines()[:25]
+            return "\n".join(line.split(": ", 1)[-1] for line in lines)[:4000]
+    return None
+
+
+def probe(request, device):
+    """Run each probe alone so a crash is attributed to the steps that caused it."""
+    deadline = time.monotonic() + request["timeoutSeconds"]
+    suite = ElementTree.Element("testsuite", name="inlark probes")
+    for number, file in enumerate(request["files"]):
+        flow = (ROOT / file).read_text()
+        name = json.loads(re.search(r"^name: (.*)$", flow, re.M)[1])
+        case = ElementTree.SubElement(suite, "testcase", name=name, file=file)
+        remaining = deadline - time.monotonic()
+        if remaining < 5:
+            ElementTree.SubElement(case, "skipped")
+            continue
+        adb(device, "logcat", "-b", "crash", "-c")
+        output = OUTPUT / ("probe-" + str(number))
+        try:
+            code = subprocess.run(
+                ["maestro", "--no-ansi", "--device", device, "test", "--test-output-dir", str(output),
+                 "--debug-output", str(output), file], cwd=ROOT, timeout=min(180, remaining)).returncode
+        except subprocess.TimeoutExpired:
+            code = 1
+        crash = crash_for(adb(device, "logcat", "-b", "crash", "-d"), request["appIds"])
+        if crash:
+            steps = "\n".join(line for line in flow.splitlines() if line.startswith("- "))
+            ElementTree.SubElement(case, "failure", message="The app crashed.\n\n" + crash + "\n\nSteps:\n" + steps)
+            print("Crash during: " + name, flush=True)
+        elif code != 0:
+            ElementTree.SubElement(case, "skipped")
+            print("Could not finish (no crash recorded): " + name, flush=True)
+    # Control characters from device logs are not legal XML.
+    for element in suite.iter():
+        for key, value in element.attrib.items():
+            element.set(key, re.sub(r"[^\t\n\r\x20-\ud7ff\ue000-\ufffd]", " ", value))
+    ElementTree.ElementTree(suite).write(OUTPUT / "report.xml", encoding="utf-8")
+    return 0
 
 
 def export_results():

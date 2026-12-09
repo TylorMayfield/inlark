@@ -1,6 +1,6 @@
 //! Android builds and Maestro execute in reusable-toolchain Docker containers.
 //! Only a private source snapshot and a loopback ADB relay cross the boundary.
-use super::{adb_bridge::Bridge, environment, headless, RunDetails};
+use super::{adb_bridge::Bridge, environment, headless, runner::Probes, RunDetails};
 use crate::{
     local_tools::{find_tool, Tool},
     repository_checks::{model::Result, process, runner, snapshot},
@@ -174,6 +174,7 @@ pub(super) fn execute(
     output: &Path,
     timeout: u64,
     cancel: &AtomicBool,
+    probes: Option<&Probes>,
     mut phase: impl FnMut(&str) -> Result<()>,
     mut log: impl FnMut(&str),
 ) -> Result<process::Output> {
@@ -205,6 +206,17 @@ pub(super) fn execute(
         if path.is_dir() {
             fs::remove_dir_all(path)
                 .map_err(|_| "Could not exclude old Android outputs from the snapshot.")?;
+        }
+    }
+    if let Some(probes) = probes {
+        let folder = source.join(".maestro/inlark-probes");
+        // Never reuse a checked-in folder of the same name, or follow a link out.
+        if source.join(".maestro").is_symlink() || folder.symlink_metadata().is_ok() {
+            return Err("Remove .maestro/inlark-probes from this repository before probing.");
+        }
+        fs::create_dir_all(&folder).map_err(|_| "Could not prepare the probe flows.")?;
+        for (file, yaml) in &probes.files {
+            fs::write(source.join(file), yaml).map_err(|_| "Could not prepare the probe flows.")?;
         }
     }
     for file in &details.files {
@@ -313,14 +325,17 @@ pub(super) fn execute(
         .unwrap_or(&details.device_id);
     let _bridge = Bridge::start(port)?;
     let scripts = environment::scripts(&source)?;
-    let app_ids: Vec<_> = scripts
-        .iter()
-        .filter(|script| details.files.contains(&script.file))
-        .filter_map(|script| script.app_id.as_deref())
-        .filter(|id| !id.contains("${"))
-        .collect();
+    let app_ids: Vec<_> = match probes {
+        Some(probes) => vec![probes.app_id.as_str()],
+        None => scripts
+            .iter()
+            .filter(|script| details.files.contains(&script.file))
+            .filter_map(|script| script.app_id.as_deref())
+            .filter(|id| !id.contains("${"))
+            .collect(),
+    };
     let request = temporary.path().join("request.json");
-    fs::write(&request, serde_json::to_vec(&serde_json::json!({ "deviceId": device, "files": details.files, "appIds": app_ids, "timeoutSeconds": timeout })).unwrap()).map_err(|_| "Could not prepare the Android test request.")?;
+    fs::write(&request, serde_json::to_vec(&serde_json::json!({ "deviceId": device, "files": details.files, "appIds": app_ids, "timeoutSeconds": timeout, "probe": probes.is_some(), "offline": probes.is_some_and(|p| p.offline) })).unwrap()).map_err(|_| "Could not prepare the Android test request.")?;
     container.require(
         &strings(&[
             "container",

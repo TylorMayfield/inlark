@@ -13,7 +13,7 @@ use std::{
     sync::Arc,
 };
 
-pub const MAX_CLEANUP_RULES: usize = 12;
+pub const MAX_CLEANUP_RULES: usize = 50;
 const MAX_MOVES: usize = 25;
 const DAY: i64 = 86_400;
 

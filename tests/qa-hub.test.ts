@@ -1,3 +1,8 @@
+import type { ScannedScreen } from '@inlark/core'
+import {
+  exploreScreenTask,
+  screenTestTask,
+} from '../apps/desktop/src/renderer/src/repositories/testing/flow-tasks'
 import { describe, expect, it, vi } from 'vitest'
 import type {
   ApplicationFlow,
@@ -7,6 +12,7 @@ import type {
   QaReport,
 } from '@inlark/core'
 import {
+  screenGaps,
   currentEntries,
   currentIssues,
   entryIssues,
@@ -345,5 +351,77 @@ describe('Code QA hub', () => {
     expect(output).toHaveBeenCalledExactlyOnceWith('Starting the runtime\n')
     receive('Late output after completion\n')
     expect(output).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('screen scan', () => {
+  const screen: ScannedScreen = {
+    id: '#settings',
+    app: '',
+    framework: 'Expo Router',
+    name: 'Settings',
+    route: '/settings',
+    group: 'Stack',
+    presentation: 'screen',
+    file: 'app/settings.tsx',
+    line: 1,
+    params: [],
+    linksIn: [],
+    linksOut: [],
+    controls: [
+      {
+        kind: 'button',
+        label: 'Delete account',
+        testId: null,
+        identified: false,
+        risky: true,
+        file: 'app/settings.tsx',
+        line: 4,
+      },
+    ],
+    tests: [],
+    captures: [],
+    entry: false,
+    resolved: true,
+  }
+
+  it('keeps gaps apart from findings and warns explorers off destructive controls', () => {
+    expect(screenGaps(screen)).toEqual(['untested', 'unreached', 'unidentified'])
+    expect(screenGaps({ ...screen, entry: true, tests: ['a.yaml'], controls: [] })).toEqual([])
+    const task = exploreScreenTask(screen)
+    expect(task.prompt).toContain('Delete account (app/settings.tsx:4)')
+    expect(task.prompt.length).toBeLessThan(16_000)
+    expect(screenTestTask(screen).prompt.length).toBeLessThan(16_000)
+  })
+
+  it('reports only code problems as findings', () => {
+    const snapshot: QaSnapshot = {
+      app: {
+        projectId: 'p',
+        projectName: 'p',
+        repository: { id: 'r', name: 'App' } as QaSnapshot['app']['repository'],
+      },
+      status: { branch: 'main', head: 'abc' } as QaSnapshot['status'],
+      runs: [],
+      screens: [],
+      tasks: [],
+      errors: [],
+      loading: false,
+      scan: { scannedAt: 1, screens: [screen], problems: [], computedLinks: 0, notes: [] },
+    }
+    expect(currentIssues(snapshot)).toEqual([])
+    snapshot.scan!.problems = [
+      {
+        id: 'x',
+        title: 'Navigation to a missing screen: /gone',
+        detail: 'detail',
+        screenId: screen.id,
+        file: 'app/settings.tsx',
+        line: 9,
+      },
+    ]
+    expect(currentIssues(snapshot)).toMatchObject([
+      { state: 'From code', file: 'app/settings.tsx:9' },
+    ])
   })
 })

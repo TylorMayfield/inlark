@@ -75,6 +75,13 @@ function fixture(saved = cache()) {
       },
       repository_flows: { flows: [], explorations: [], warnings: [] },
       repository_screens: { screens: [], warnings: [] },
+      repository_screen_scan: {
+        scannedAt: 1,
+        screens: [],
+        problems: [],
+        computedLinks: 0,
+        notes: [],
+      },
       repository_maestro_environment: { installed: true, devices: [], scripts: [] },
       repository_dependencies_saved: null,
     }[command]

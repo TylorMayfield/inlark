@@ -8,6 +8,7 @@ export const repositoryFreshness = {
   environment: 60_000,
   flows: 30_000,
   screens: 30_000,
+  scan: 30_000,
   maestro: 60_000,
   dependencies: 60_000,
   'qa-summary': 10_000,

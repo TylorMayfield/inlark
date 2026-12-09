@@ -203,6 +203,8 @@ export function QaEntryDetails({
                 <Square size={12} aria-hidden />
                 {entry.state === 'cancelling' ? 'Stopping…' : 'Stop run'}
               </button>
+            ) : entry.value.maestro?.probe ? (
+              <p className="qa-hub-help">Start another probe run from Screens.</p>
             ) : (
               <button
                 type="button"
@@ -323,7 +325,7 @@ export function QaEntryDetails({
             </section>
           )}
         </>
-      ) : entry.kind === 'report' ? (
+      ) : entry.kind === 'scan' ? null : entry.kind === 'report' ? (
         <section className="qa-hub-detail-section">
           <h3>Runtime</h3>
           <p>{entry.value.runtime}</p>

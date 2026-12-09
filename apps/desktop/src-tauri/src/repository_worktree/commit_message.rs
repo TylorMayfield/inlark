@@ -25,7 +25,8 @@ pub struct CommitContext {
 
 impl CommitContext {
     pub fn payload(&self) -> Result<String> {
-        serde_json::to_string(self).map_err(|_| "Could not prepare staged changes for Codex.")
+        serde_json::to_string(self)
+            .map_err(|_| "Could not prepare staged changes for the assistant.")
     }
 }
 

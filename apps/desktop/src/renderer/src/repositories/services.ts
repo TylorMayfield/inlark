@@ -12,6 +12,10 @@ import type {
   CheckEnvironment,
   CheckRun,
   RepositoryScreens,
+  ScreenScan,
+  ProbeOptions,
+  ProbePlan,
+  ProbeRequest,
   RepositoryFlows,
 } from '@inlark/core'
 import type { CloneProgressChannel, RepositoryServices } from './contracts'
@@ -70,6 +74,10 @@ export function createRepositoryServices(
       },
       runMaestro: (repositoryId, request) =>
         invoke<CheckRun>('repository_maestro_start', { repositoryId, request }),
+      probePlan: (repositoryId, options: ProbeOptions) =>
+        invoke<ProbePlan>('repository_probe_plan', { repositoryId, options }),
+      runProbes: (repositoryId, request: ProbeRequest) =>
+        invoke<CheckRun>('repository_probe_start', { repositoryId, request }),
       list: (repositoryId) => invoke<RepositoryFlows>('repository_flows', { repositoryId }),
       video: (repositoryId, kind, entryId) =>
         invoke<string>('repository_flow_video', { repositoryId, kind, entryId }),
@@ -94,6 +102,7 @@ export function createRepositoryServices(
         invoke<void>('repository_check_cancel', { repositoryId, runId }),
       scaffold: (repositoryId) => invoke<void>('repository_check_scaffold', { repositoryId }),
       screens: (repositoryId) => invoke<RepositoryScreens>('repository_screens', { repositoryId }),
+      scan: (repositoryId) => invoke<ScreenScan>('repository_screen_scan', { repositoryId }),
       image: (repositoryId, screenId) =>
         invoke<string>('repository_screen_image', { repositoryId, screenId }),
     },

@@ -316,7 +316,7 @@ export function TasksWorkspace({
                   {query
                     ? 'No matching tasks'
                     : filter === 'codex'
-                      ? 'Nothing with Codex yet'
+                      ? `Nothing with ${assistant} yet`
                       : filter === 'repeating'
                         ? 'Make room for a routine'
                         : filter === 'completed'

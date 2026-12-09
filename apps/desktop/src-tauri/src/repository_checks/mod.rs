@@ -8,6 +8,7 @@ mod process;
 pub mod qa;
 mod reports;
 mod runner;
+pub mod scanner;
 mod screens;
 mod snapshot;
 mod store;

@@ -12,6 +12,8 @@ import type {
   RepositoryScreen,
   RepositoryTask,
   RepositoryTaskDraft,
+  ScannedScreen,
+  ScreenScan,
 } from '@inlark/core'
 import { checkActive, runState } from './model'
 import {
@@ -30,6 +32,7 @@ export type QaSnapshot = {
   runs: CheckRun[]
   catalog?: RepositoryFlows
   screens: RepositoryScreen[]
+  scan?: ScreenScan
   tasks: RepositoryTask[]
   errors: string[]
   loading: boolean
@@ -52,6 +55,7 @@ export type QaEntry = EntryBase &
     | { kind: 'exploration'; value: ExploratorySession }
     | { kind: 'flow'; value: ApplicationFlow }
     | { kind: 'screen'; value: RepositoryScreen }
+    | { kind: 'scan'; value: ScreenScan }
     | { kind: 'task'; value: RepositoryTask }
   )
 export type EvidenceRef = { kind: 'image' | 'video'; caption: string; entryId: string } & (
@@ -72,10 +76,11 @@ export type QaIssue = {
   expected?: string
   actual?: string
 }
-export type QaSelection = { kind: 'entry'; key: string } | { kind: 'issue'; key: string }
-export type QaHubTab = 'overview' | 'findings' | 'workflows' | 'runs'
+export type QaSelection = { kind: 'entry' | 'issue' | 'route'; key: string }
+export type QaHubTab = 'overview' | 'findings' | 'screens' | 'workflows' | 'runs'
 export const qaHubTab = (value: unknown): value is QaHubTab =>
-  typeof value === 'string' && ['overview', 'findings', 'workflows', 'runs'].includes(value)
+  typeof value === 'string' &&
+  ['overview', 'findings', 'screens', 'workflows', 'runs'].includes(value)
 export const securityLabel = (provider: QaReport['provider']) =>
   provider === 'cloudflare-security' ? 'Cloudflare audit' : 'Maestro'
 
@@ -171,6 +176,25 @@ export function qaEntries(snapshot: QaSnapshot): QaEntry[] {
       kind: 'screen' as const,
       value,
     })),
+    // Code problems are findings; the screen map itself is not a run.
+    ...(snapshot.scan?.problems.length
+      ? [
+          {
+            ...base(
+              'scan',
+              'screens',
+              'Screen scan',
+              'Code scan',
+              'completed',
+              snapshot.scan.scannedAt,
+              snapshot.status?.branch ?? null,
+              snapshot.status?.head ?? null,
+            ),
+            kind: 'scan' as const,
+            value: snapshot.scan,
+          },
+        ]
+      : []),
     ...snapshot.tasks
       .filter((value) =>
         /\b(qa|doctor|maestro|security|workflow|flows?|explor\w*|features?|screens?|capture)\b/i.test(
@@ -227,7 +251,8 @@ export function currentEntries(snapshot: QaSnapshot) {
       ? checkIds.has(entry.value.id)
       : entry.kind === 'report'
         ? reportIds.has(entry.value.id)
-        : entry.kind === 'exploration' && entry.commit === snapshot.status!.head,
+        : entry.kind === 'scan' ||
+          (entry.kind === 'exploration' && entry.commit === snapshot.status!.head),
   )
 }
 function findingEvidence(
@@ -328,6 +353,17 @@ export function entryIssues(entry: QaEntry): QaIssue[] {
       expected: finding.expected,
       actual: finding.actual,
     }))
+  if (entry.kind === 'scan')
+    return entry.value.problems.map((problem) => ({
+      ...base,
+      key: JSON.stringify([entry.key, problem.id]),
+      title: problem.title,
+      detail: problem.detail,
+      file: `${problem.file}:${problem.line}`,
+      state: 'From code',
+      severity: null,
+      evidence: [],
+    }))
   return []
 }
 export function currentIssues(snapshot: QaSnapshot) {
@@ -396,6 +432,7 @@ export function entrySummary(entry: QaEntry) {
   if (entry.kind === 'report') return reportDigest(entry.value)
   if (entry.kind === 'exploration') return entry.value.summary
   if (entry.kind === 'flow') return entry.value.goal
+  if (entry.kind === 'scan') return 'Problems found by reading the source.'
   if (entry.kind === 'screen')
     return `${entry.value.width} × ${entry.value.height} · ${entry.value.theme}`
   return (
@@ -406,6 +443,20 @@ export function entrySummary(entry: QaEntry) {
         ? 'Saved and ready to start.'
         : 'Open this task to review its recorded outcome.')
   )
+}
+export type ScreenGap = 'untested' | 'unreached' | 'unidentified'
+export const screenGapLabels: Record<ScreenGap, string> = {
+  untested: 'No test',
+  unreached: 'No link found',
+  unidentified: 'Missing IDs',
+}
+/** Gaps are places to look, not defects. */
+export function screenGaps(screen: ScannedScreen): ScreenGap[] {
+  return [
+    ...(screen.tests.length ? [] : ['untested' as const]),
+    ...(screen.entry || screen.linksIn.length ? [] : ['unreached' as const]),
+    ...(screen.controls.some((control) => !control.identified) ? ['unidentified' as const] : []),
+  ]
 }
 export function entryState(entry: QaEntry) {
   if (entry.kind === 'check') {

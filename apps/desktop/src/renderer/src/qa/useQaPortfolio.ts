@@ -24,11 +24,12 @@ export async function loadQaSnapshot(
   if (tasks.status === 'fulfilled') snapshot.tasks = tasks.value
   else snapshot.errors.push('Codex task history could not load. Refresh to try again.')
   if (!snapshot.status) return snapshot
-  const [environment, catalog, screens, maestro] = await Promise.allSettled([
+  const [environment, catalog, screens, maestro, scan] = await Promise.allSettled([
     services.checks.environment(id),
     services.flows.list(id),
     services.checks.screens(id),
     includeMaestro ? services.flows.maestroEnvironment(id) : Promise.resolve(undefined),
+    services.checks.scan(id),
   ])
   if (environment.status === 'fulfilled') {
     snapshot.environment = environment.value
@@ -53,6 +54,11 @@ export async function loadQaSnapshot(
   else
     snapshot.errors.push(
       repositoryError(maestro.reason, 'Maestro tests could not load. Refresh to try again.'),
+    )
+  if (scan.status === 'fulfilled') snapshot.scan = scan.value
+  else
+    snapshot.errors.push(
+      repositoryError(scan.reason, 'Screens could not be scanned. Refresh to try again.'),
     )
   return snapshot
 }

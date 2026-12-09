@@ -13,14 +13,21 @@ mod disk {
         time::{SystemTime, UNIX_EPOCH},
     };
 
-    const LIMIT: u64 = 512 * 1024;
-    const MAX_PROTECTED: usize = 10_000;
+    const LIMIT: u64 = 4 * 1024 * 1024;
+    const MAX_PROTECTED: usize = 100_000;
 
     #[derive(Deserialize, Default, Serialize)]
     #[serde(deny_unknown_fields)]
     struct Data {
         rules: Vec<CleanupRule>,
-        protected: HashSet<u64>,
+        /// Oldest first, so a full history forgets its earliest moves.
+        protected: Vec<u64>,
+    }
+
+    fn remember(history: &mut Vec<u64>, ids: Vec<u64>) {
+        history.extend(ids);
+        let excess = history.len().saturating_sub(MAX_PROTECTED);
+        history.drain(..excess);
     }
 
     #[derive(Clone)]
@@ -83,7 +90,7 @@ mod disk {
                 );
             }
             if data.rules.len() >= mail::MAX_CLEANUP_RULES {
-                return Err("Up to 12 sender rules are supported.");
+                return Err("Up to 50 sender rules are supported.");
             }
             data.rules.push(rule);
             data.rules.sort_by(|a, b| a.sender.cmp(&b.sender));
@@ -110,6 +117,7 @@ mod disk {
             if snapshot.rules.is_empty() {
                 return Ok(0);
             }
+            let reserved: HashSet<u64> = snapshot.protected.iter().copied().collect();
             // At commit time, hold the file lock until MOVE finishes. A rule
             // removed during the read-only discovery phase will cancel the move.
             let mut commit_lock = None;
@@ -117,22 +125,16 @@ mod disk {
                 session,
                 account,
                 &snapshot.rules,
-                &snapshot.protected,
+                &reserved,
                 Self::now()?,
                 |ids| {
                     let lock = self.0.lock(account)?;
                     let mut current = Self::load(&lock)?;
-                    if current.rules != snapshot.rules
-                        || ids.iter().any(|id| current.protected.contains(id))
-                    {
+                    let held: HashSet<u64> = current.protected.iter().copied().collect();
+                    if current.rules != snapshot.rules || ids.iter().any(|id| held.contains(id)) {
                         return Err("Cleanup rules changed during the check. No mail was moved.");
                     }
-                    if current.protected.len() + ids.len() > MAX_PROTECTED {
-                        return Err(
-                            "Sender cleanup reached its recovery history limit. No mail was moved.",
-                        );
-                    }
-                    current.protected.extend(ids);
+                    remember(&mut current.protected, ids);
                     lock.write_json(&current, LIMIT).map_err(|_| {
                         "Could not save cleanup recovery history. No mail was moved."
                     })?;
@@ -142,6 +144,26 @@ mod disk {
             );
             drop(commit_lock);
             moved
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn full_history_forgets_oldest_moves_and_still_fits_on_disk() {
+            let top = u64::MAX;
+            let mut history: Vec<u64> = (0..MAX_PROTECTED as u64).map(|n| top - n).collect();
+            remember(&mut history, vec![1, 2]);
+            assert_eq!(history.len(), MAX_PROTECTED);
+            assert_eq!(history[0], top - 2);
+            assert_eq!(history[MAX_PROTECTED - 2..], [1, 2]);
+            let data = Data {
+                rules: Vec::new(),
+                protected: vec![top; MAX_PROTECTED],
+            };
+            assert!((serde_json::to_vec(&data).unwrap().len() as u64) < LIMIT);
         }
     }
 }

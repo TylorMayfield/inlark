@@ -140,7 +140,7 @@ impl CodexHook {
 
     pub fn enabled(&self) -> Result<bool, &'static str> {
         match fs::read_link(self.preference()) {
-            Ok(_) => return Err("Could not read the Codex preference."),
+            Ok(_) => return Err("Could not read the assistant preference."),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
             Err(_) => {}
         }
@@ -149,18 +149,18 @@ impl CodexHook {
                 let mut setting = String::new();
                 file.take(12)
                     .read_to_string(&mut setting)
-                    .map_err(|_| "Could not read the Codex preference.")?;
+                    .map_err(|_| "Could not read the assistant preference.")?;
                 Ok(setting == "enabled\n")
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
-            Err(_) => Err("Could not read the Codex preference."),
+            Err(_) => Err("Could not read the assistant preference."),
         }
     }
 
     pub(crate) fn lock(&self) -> Result<std::sync::MutexGuard<'_, ()>, &'static str> {
         self.operation.try_lock().map_err(|e| match e {
-            TryLockError::WouldBlock => "Wait for the current Codex operation to finish.",
-            _ => "Codex is unavailable.",
+            TryLockError::WouldBlock => "Wait for the current assistant operation to finish.",
+            _ => "The assistant is unavailable.",
         })
     }
 
@@ -171,7 +171,7 @@ impl CodexHook {
             return match fs::remove_file(path) {
                 Ok(()) => Ok(()),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-                Err(_) => Err("Could not disable Codex."),
+                Err(_) => Err("Could not turn off the assistant."),
             };
         }
         fs::create_dir_all(&self.profile).map_err(|_| "Could not open inlark settings.")?;
@@ -186,9 +186,9 @@ impl CodexHook {
             Ok(mut file) => file
                 .write_all(b"enabled\n")
                 .and_then(|_| file.sync_all())
-                .map_err(|_| "Could not save the Codex preference."),
+                .map_err(|_| "Could not save the assistant preference."),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && self.enabled()? => Ok(()),
-            Err(_) => Err("Could not save the Codex preference."),
+            Err(_) => Err("Could not save the assistant preference."),
         }
     }
 
@@ -278,7 +278,9 @@ impl CodexHook {
         let response = self.execute(&context.payload()?, INSTRUCTIONS)?;
         let message = response.trim();
         if message.is_empty() || message.len() > 32_000 || message.contains('\0') {
-            return Err("Codex returned an invalid commit message. Try generating it again.");
+            return Err(
+                "The assistant returned an invalid commit message. Try generating it again.",
+            );
         }
         Ok(message.to_owned())
     }

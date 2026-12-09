@@ -18,6 +18,10 @@ import type {
   CheckEnvironment,
   CheckRun,
   RepositoryScreens,
+  ScreenScan,
+  ProbeOptions,
+  ProbePlan,
+  ProbeRequest,
   RepositoryFlows,
   MaestroEnvironment,
   MaestroDeviceRequest,
@@ -90,6 +94,8 @@ export interface RepositoryServices {
       request: { flowId: string | null; files: string[]; deviceId: string; timeoutSeconds: number },
     ): Promise<CheckRun>
     list(repositoryId: string): Promise<RepositoryFlows>
+    probePlan(repositoryId: string, options: ProbeOptions): Promise<ProbePlan>
+    runProbes(repositoryId: string, request: ProbeRequest): Promise<CheckRun>
     video(repositoryId: string, kind: 'flow' | 'exploration', entryId: string): Promise<string>
   }
   checks: {
@@ -107,6 +113,7 @@ export interface RepositoryServices {
     cancel(repositoryId: string, runId: string): Promise<void>
     scaffold(repositoryId: string): Promise<void>
     screens(repositoryId: string): Promise<RepositoryScreens>
+    scan(repositoryId: string): Promise<ScreenScan>
     image(repositoryId: string, screenId: string): Promise<string>
   }
   available: boolean

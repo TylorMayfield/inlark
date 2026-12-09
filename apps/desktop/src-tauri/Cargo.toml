@@ -32,6 +32,12 @@ url = "2"
 sysinfo = { version = "=0.40.5", default-features = false, features = ["disk"] }
 trash = "=5.4.0"
 lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "native-tls"] }
+oxc_allocator = "0.158.0"
+oxc_ast = "0.158.0"
+oxc_ast_visit = "0.158.0"
+oxc_parser = "0.158.0"
+oxc_span = "0.158.0"
+oxc_syntax = "0.158.0"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

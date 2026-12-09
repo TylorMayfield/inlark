@@ -67,20 +67,45 @@ fn validate(request: &Request) -> Result<()> {
     }
     Ok(())
 }
+/// Flows generated for one run. They never touch the checkout.
+pub struct Probes {
+    pub app_id: String,
+    pub offline: bool,
+    pub files: Vec<(String, String)>,
+}
 pub fn start(
     store: Arc<Store>,
     local: Arc<Worktrees>,
     repository: String,
     request: Request,
 ) -> Result<Run> {
+    launch(store, local, repository, request, None)
+}
+pub(super) fn start_probes(
+    store: Arc<Store>,
+    local: Arc<Worktrees>,
+    repository: String,
+    request: Request,
+    probes: Probes,
+) -> Result<Run> {
+    launch(store, local, repository, request, Some(probes))
+}
+fn launch(
+    store: Arc<Store>,
+    local: Arc<Worktrees>,
+    repository: String,
+    request: Request,
+    probes: Option<Probes>,
+) -> Result<Run> {
     validate(&request)?;
     let (path, status, lease) = local.reserve_check_snapshot(&repository)?;
     let env = environment::environment(&path)?;
     let device = env.devices.iter().find(|device| device.id == request.device_id).ok_or("That test device is no longer connected. Refresh QA and choose a running simulator or device.")?;
-    if request
-        .files
-        .iter()
-        .any(|file| !env.scripts.iter().any(|script| &script.file == file))
+    if probes.is_none()
+        && request
+            .files
+            .iter()
+            .any(|file| !env.scripts.iter().any(|script| &script.file == file))
     {
         return Err("A selected Maestro flow is missing or is not a runnable app flow. Refresh the workflow list.");
     }
@@ -132,38 +157,20 @@ pub fn start(
     let mut random = [0; 16];
     getrandom::fill(&mut random).map_err(|_| "Could not create the Maestro run identifier.")?;
     let id: String = random.iter().map(|b| format!("{b:02x}")).collect();
-    let mut profile_files = request.files.clone();
-    profile_files.sort();
     let run = Run {
         maestro: Some(RunDetails {
-            flow_id: request.flow_id,
+            flow_id: request.flow_id.clone(),
             files: request.files.clone(),
             device_id: request.device_id.clone(),
             platform: Some(device.platform.clone()),
             phase: (device.platform == "android").then(|| "preparing".into()),
             artifacts: vec![],
+            probe: probes.is_some(),
         }),
         partial: false,
         id: id.clone(),
         repository_id: repository,
-        profile: Profile {
-            id: format!(
-                "maestro:{}:{}:{}",
-                device.platform,
-                device.id,
-                profile_files.join("|")
-            ),
-            name: "Maestro".into(),
-            kind: "e2e".into(),
-            command: format!(
-                "maestro --device {} test {}",
-                request.device_id,
-                request.files.join(" ")
-            ),
-            directory: ".".into(),
-            report_path: "report.xml".into(),
-            coverage_path: String::new(),
-        },
+        profile: profile(&request, &device.platform, probes.is_some()),
         branch: status.branch,
         commit: status.head,
         state: "preparing".into(),
@@ -187,6 +194,7 @@ pub fn start(
             request.timeout_seconds,
             &cancel,
             &lease,
+            probes.as_ref(),
         );
         if let Err(message) = result {
             let _ = store.update(&saved.id, true, |run| {
@@ -203,6 +211,31 @@ pub fn start(
         store.release(&saved.id);
     });
     Ok(run)
+}
+fn profile(request: &Request, platform: &str, probe: bool) -> Profile {
+    let mut files = request.files.clone();
+    files.sort();
+    Profile {
+        id: if probe {
+            format!("probe:{platform}")
+        } else {
+            format!(
+                "maestro:{platform}:{}:{}",
+                request.device_id,
+                files.join("|")
+            )
+        },
+        name: if probe { "Probe run" } else { "Maestro" }.into(),
+        kind: "e2e".into(),
+        command: format!(
+            "maestro --device {} test {}",
+            request.device_id,
+            request.files.join(" ")
+        ),
+        directory: ".".into(),
+        report_path: "report.xml".into(),
+        coverage_path: String::new(),
+    }
 }
 fn output_directory(store: &Store, id: &str) -> Result<PathBuf> {
     if id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -338,6 +371,7 @@ fn execute(
     timeout: u64,
     cancel: &AtomicBool,
     lease: &fs::File,
+    probes: Option<&Probes>,
 ) -> Result<()> {
     let details = run
         .maestro
@@ -361,6 +395,7 @@ fn execute(
             &output,
             timeout,
             cancel,
+            probes,
             |phase| {
                 store.update(&run.id, true, |run| {
                     if run.state != "cancelling" {
@@ -446,7 +481,20 @@ fn execute(
         }
         .into();
         r.finished_at = Some(now());
-        r.message = if let Err(message) = result {
+        let unreached = r.tests.iter().filter(|test| test.state == "skipped").count();
+        let crashed = r.tests.iter().filter(|test| test.state == "failed").count();
+        // A probe that could not reach its screen is inconclusive (`partial`), not a failure.
+        if details.probe && !cancel.load(Ordering::Relaxed) && complete && crashed == 0
+            && r.tests.iter().any(|test| test.state == "passed")
+        {
+            r.state = "passed".into();
+        }
+        r.message = if details.probe && complete && parsed.is_ok() {
+            Some(format!(
+                "{crashed} of {} probes crashed the app; {unreached} could not finish and prove nothing.",
+                r.tests.len()
+            ))
+        } else if let Err(message) = result {
             Some(message.into())
         } else if let Err(message) = parsed {
             Some(message.into())
@@ -517,6 +565,7 @@ mod tests {
                 platform: Some("ios".into()),
                 phase: None,
                 artifacts: vec![],
+                probe: false,
             }),
             partial: false,
             id: "11111111111111111111111111111111".into(),
@@ -544,7 +593,7 @@ mod tests {
         };
         let cancel = store.reserve(run.clone()).unwrap();
         let lease = fs::File::create(dir.path().join("lease")).unwrap();
-        execute(&store, &run, &program, &root, 30, &cancel, &lease).unwrap();
+        execute(&store, &run, &program, &root, 30, &cancel, &lease, None).unwrap();
         let saved = store.list("repo").unwrap().remove(0);
         assert_eq!(saved.state, "failed");
         assert_eq!(saved.tests.len(), 1);
@@ -580,7 +629,17 @@ mod tests {
         incomplete.maestro.as_mut().unwrap().files =
             vec![".maestro/save.yaml".into(), ".maestro/relaunch.yaml".into()];
         let cancel = store.reserve(incomplete.clone()).unwrap();
-        execute(&store, &incomplete, &program, &root, 30, &cancel, &lease).unwrap();
+        execute(
+            &store,
+            &incomplete,
+            &program,
+            &root,
+            30,
+            &cancel,
+            &lease,
+            None,
+        )
+        .unwrap();
         let saved = store.list("repo").unwrap().remove(0);
         assert_eq!(saved.exit_code, Some(0));
         assert_eq!(saved.tests[0].file, ".maestro/save.yaml");

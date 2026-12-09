@@ -18,6 +18,8 @@ import {
   Terminal,
 } from '@inlark/ui/icons'
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { AssistantSettings } from '../../AssistantSettings'
+import { useCodexControls } from '../../CodexControls'
 import { LocalToolsSettings } from '../../local-tools/LocalToolsSettings'
 import { DockerManager } from '../../docker/DockerManager'
 import { RepositorySettings } from '../../repositories/RepositorySettings'
@@ -50,7 +52,7 @@ const sections = [
     group: 'Workspace',
     label: 'Integrations',
     icon: Link2,
-    description: 'Connect the tools behind your conversations.',
+    description: 'Choose your assistant and connect the tools behind your work.',
   },
   {
     id: 'tools',
@@ -108,6 +110,7 @@ export function SettingsScreen({
   selectAccount?: (id: string) => void
   connectingAccount?: boolean
 }) {
+  const assistant = useCodexControls()
   const [dockerStatus, setDockerStatus] = useState<boolean | null>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   const content = useRef<HTMLDivElement>(null)
@@ -135,7 +138,7 @@ export function SettingsScreen({
         { label: 'Open settings', keys: [modifier, ','] },
         { label: 'New message', keys: [modifier, 'Shift', 'N'] },
         { label: 'Search mail', keys: [modifier, 'K'] },
-        { label: 'Ask Codex', keys: [modifier, 'J'] },
+        { label: `Ask ${assistant?.name ?? 'Codex'}`, keys: [modifier, 'J'] },
       ],
     },
     {
@@ -313,6 +316,12 @@ export function SettingsScreen({
           {cleanup && <Tabs.Panel value="cleanup">{cleanup}</Tabs.Panel>}
           {section === 'integrations' && (
             <div className="grid gap-5">
+              {assistant && (
+                <AssistantSettings
+                  assistant={assistant.settings}
+                  openTools={() => navigate('tools')}
+                />
+              )}
               <RepositorySettings />
               <RevenueCatSettings />
             </div>

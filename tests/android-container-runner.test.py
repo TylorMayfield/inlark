@@ -6,6 +6,7 @@ import tempfile
 import subprocess
 import unittest
 from unittest.mock import patch
+from xml.etree import ElementTree
 
 SOURCE = Path(__file__).resolve().parents[1] / "apps/desktop/src-tauri/src/repository_checks/maestro/container/run.py"
 spec = importlib.util.spec_from_file_location("android_runner", SOURCE)
@@ -105,6 +106,34 @@ class AndroidRunnerTests(unittest.TestCase):
                 process.kill()
                 process.wait()
 
+
+    def test_probes_report_crashes_and_never_call_an_unreached_screen_a_defect(self):
+        output = self.root / "out"
+        output.mkdir()
+        folder = self.root / ".maestro/inlark-probes"
+        folder.mkdir(parents=True)
+        files = []
+        for number, name in enumerate(["Crashes", "Unreached", "Passes"]):
+            file = ".maestro/inlark-probes/%02d.yaml" % number
+            (self.root / file).write_text('appId: "com.example.app"\nname: %s\n---\n- "back"\n' % json.dumps(name))
+            files.append(file)
+        crash = "E AndroidRuntime: FATAL EXCEPTION: main\nE AndroidRuntime: Process: com.example.app, PID: 1\nE AndroidRuntime: boom\x01"
+        other = "E AndroidRuntime: Process: com.example.app.other, PID: 2"
+        logs = iter(["", crash, "", other, "", ""])
+        codes = iter([1, 1, 0])
+        with patch.object(runner, "OUTPUT", output), \
+                patch.object(runner, "adb", lambda device, *args: next(logs)), \
+                patch.object(runner.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, next(codes))):
+            runner.probe({"files": files, "appIds": ["com.example.app"], "timeoutSeconds": 600}, "emulator-1")
+        cases = ElementTree.parse(output / "report.xml").getroot().findall("testcase")
+        self.assertIsNotNone(cases[0].find("failure"))
+        self.assertIn("boom", cases[0].find("failure").get("message"))
+        self.assertIsNotNone(cases[1].find("skipped"))
+        self.assertEqual(list(cases[2]), [])
+
+    def test_probing_stops_when_the_device_cannot_go_offline(self):
+        with patch.object(runner, "adb", lambda *args: "0\n"), self.assertRaises(ValueError):
+            runner.go_offline("emulator-1")
 
 if __name__ == "__main__":
     unittest.main()

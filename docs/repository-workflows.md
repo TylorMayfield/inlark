@@ -10,7 +10,7 @@ Push publishes the reviewed commit on the current branch, including the default 
 
 ## QA workspace
 
-**QA** contains four visible destinations: Overview, Findings, Workflows, and Runs. All apps are shown together; an app selector narrows the evidence without entering another repository page. Findings and run reports open beside the list, with an explicit close action and Escape returning focus to the original row. Screenshot and video evidence loads in the issue panel. New run starts a scanner, Maestro session, or Codex workflow; Review results prepares a bounded digest for the selected app.
+**QA** contains five visible destinations: Overview, Findings, Screens, Workflows, and Runs. All apps are shown together; an app selector narrows the evidence without entering another repository page. Findings and run reports open beside the list, with an explicit close action and Escape returning focus to the original row. Screenshot and video evidence loads in the issue panel. New run starts a scanner, Maestro session, or Codex workflow; Review results prepares a bounded digest for the selected app.
 
 Doctor reports open directly with their own run history, findings, output, and coverage. Starting a scan or opening a specific result selects that exact run, even if an older history entry was previously selected. Container command success is distinct from failed structured diagnostics. Missing, partial, blocked, and incomplete evidence stays explicit. Results on the overview are scoped to the selected branch; detailed reports mark different revisions. Working-tree edits after a scan still require revalidation.
 
@@ -126,6 +126,30 @@ Feature coverage uses explicit mappings in `.inlark/features.json`:
 ```
 
 Patterns match recorded test file, suite, or title, with `*` wildcards. Evidence uses the latest completed unit and E2E runs on the selected branch, with their source commits and timestamps displayed. Unmapped features and unmatched tests remain unknown. Large reports retain a partial-results marker; incomplete evidence cannot produce a complete green feature result.
+
+## Screen map
+
+**Screens** is built natively by reading source; no repository code runs and no AI is involved. It supports Expo Router and React Navigation apps (including those in monorepo packages). Other apps are listed as not mapped. Tracked and unignored source files are parsed (up to 4,000 files, 48 MB, and 300 screens), and the result is reused until a file changes.
+
+Each screen shows its route, source file, links in and out, controls, referencing Maestro flows, and these gaps:
+
+- **No test**: no flow opens the route or uses a testID unique to that screen. A reference does not mean the flow passed.
+- **No link found**: no literal navigation leads there. Deep links, notifications, and computed routes can still open it.
+- **Missing IDs**: a control has no testID, accessibility label, or visible text. Files in a `ui` folder are treated as a design system and their internal controls are not listed.
+
+Gaps stay on Screens. The one code problem reported in Findings is literal navigation to a screen that does not exist. It is withheld when any route could be unknown: unparsable or skipped files, or screen names computed at runtime. Computed navigation targets are counted, not guessed. Controls whose label or handler suggests deleting, paying, sending, or signing out are marked, and generated exploration tasks are told to leave them alone. This is a heuristic and an instruction, not an enforced restriction.
+
+**Explore this screen** and **Create test** prepare ordinary Codex tasks.
+
+## Probe runs
+
+**Probe screens** generates Maestro flows from the screen map and runs them with the Android runner, for the app at the repository root. Every step is listed before the run. The flows are written only into the private build snapshot, never into the checkout.
+
+Each probe starts from a fresh state (or a chosen existing Maestro flow), reaches one screen, takes a screenshot, types long non-Latin text into inputs that have a testID, rotates, and goes back. A launch-and-relaunch probe always runs. A screen is reached by an Expo deep link, or by tapping controls whose navigation is written literally and that have a testID or visible text. A `<name>-screen` testID, where present, confirms arrival. Screens without such a path are listed as not probed. At most 20 probes run.
+
+Safety: only a throwaway headless Android device is used; controls flagged as destructive are never part of a path; the device is taken offline (verified) unless you confirm that the build talks to a test backend. A setup flow you choose runs as written. The flagging is a heuristic on labels and handlers, so the offline device and its disposal are the real protection.
+
+Only an entry in Android's crash log for the app is a finding, with the crash excerpt and the probe's steps. A probe that cannot finish is **inconclusive** and is not reported as a defect; a probe that finishes shows only that those steps did not crash.
 
 ## Screen discovery and captures
 
