@@ -26,6 +26,7 @@ import { AppContextMenus } from './ContextMenus'
 import { WorkspaceLoading } from './LoadingStates'
 import '@inlark/ui/styles.css'
 import './styles.css'
+import './inbox-notch.css'
 
 export interface RouteSearch {
   view?: string

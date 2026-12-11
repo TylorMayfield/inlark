@@ -229,6 +229,9 @@ export function App() {
   const [density, setDensity] = useState<'compact' | 'comfortable'>(() =>
     localStorage.getItem('mail-density') === 'comfortable' ? 'comfortable' : 'compact',
   )
+  const [inboxStyle, setInboxStyle] = useState<'standard' | 'notched'>(() =>
+    localStorage.getItem('mail-inbox-style') === 'notched' ? 'notched' : 'standard',
+  )
   const encryption = useEncryption()
   const [unlock, unlockDialog] = useUnlock()
   const [settingsOpen, setSettingsOpen] = useState(false),
@@ -507,6 +510,9 @@ export function App() {
   useEffect(() => {
     localStorage.setItem('mail-density', density)
   }, [density])
+  useEffect(() => {
+    localStorage.setItem('mail-inbox-style', inboxStyle)
+  }, [inboxStyle])
   const blocked =
     !!composer ||
     settingsOpen ||
@@ -1732,7 +1738,12 @@ export function App() {
           setFolderDialog({ operation, accountId, folder })
         }
       />
-      <main className="main-content @container/mail shadow-[0_2px_8px_#0000000a] relative flex-1 min-w-0 flex flex-col bg-background border border-solid border-border-strong rounded-xl overflow-hidden">
+      <main
+        className={cn(
+          'main-content @container/mail shadow-[0_2px_8px_#0000000a] relative flex-1 min-w-0 flex flex-col bg-background border border-solid border-border-strong rounded-xl overflow-hidden',
+          inboxStyle === 'notched' && 'inbox-notched',
+        )}
+      >
         <UpdateNotice status={updateStatus} />
         {!boot.data && !boot.isError ? (
           <MailListLoading label="Opening your inbox" conversations />
@@ -2021,6 +2032,13 @@ export function App() {
                     <MenuRadioGroup value={density} onValueChange={setDensity}>
                       <MenuRadioItem value="comfortable">Comfortable</MenuRadioItem>
                       <MenuRadioItem value="compact">Compact</MenuRadioItem>
+                    </MenuRadioGroup>
+                    <div className="menu-label py-1.75 px-2.5 text-[11px] text-muted">
+                      Inbox style
+                    </div>
+                    <MenuRadioGroup value={inboxStyle} onValueChange={setInboxStyle}>
+                      <MenuRadioItem value="standard">Standard</MenuRadioItem>
+                      <MenuRadioItem value="notched">Notched</MenuRadioItem>
                     </MenuRadioGroup>
                   </Dropdown>
                 )}

@@ -1,0 +1,120 @@
+/*
+ * Notched inbox style: the app chrome flows into the mail card through two
+ * notches, the title at the top left and the connection status at the bottom
+ * right. Concave fillets join each notch to the card's edge.
+ */
+
+.main-content.inbox-notched {
+  --notch-radius: 18px;
+  --notch-fill: var(--sidebar);
+  /* The card's edge is drawn inside its padding box so the notches can cover it. */
+  border-color: transparent;
+  background-clip: padding-box;
+  box-shadow:
+    inset 0 0 0 1px var(--border-strong),
+    0 2px 8px #0000000a;
+}
+
+/* Title notch, top left */
+
+.inbox-notched .list-heading {
+  align-items: stretch;
+  padding: 0 28px 0 0;
+}
+
+.inbox-notched .list-heading > .list-heading-actions {
+  align-self: center;
+  padding-block: 12px;
+}
+
+.inbox-notched .list-title {
+  position: relative;
+  z-index: 3;
+  padding: 18px 26px 16px 28px;
+  background: var(--notch-fill);
+  border-right: 1px solid var(--border-strong);
+  border-bottom: 1px solid var(--border-strong);
+  border-bottom-right-radius: var(--notch-radius);
+}
+
+.inbox-notched .list-title::before,
+.inbox-notched .list-title::after,
+.inbox-notched .list-footer > :first-child::before,
+.inbox-notched .list-footer > :first-child::after {
+  content: '';
+  position: absolute;
+  width: var(--notch-radius);
+  height: var(--notch-radius);
+  pointer-events: none;
+}
+
+.inbox-notched .list-title::before,
+.inbox-notched .list-title::after {
+  background: radial-gradient(
+    circle at 100% 100%,
+    transparent calc(var(--notch-radius) - 1.25px),
+    var(--border-strong) calc(var(--notch-radius) - 0.75px),
+    var(--border-strong) calc(var(--notch-radius) - 0.25px),
+    var(--notch-fill) calc(var(--notch-radius) + 0.25px)
+  );
+}
+
+/* Where the card's top edge meets the notch */
+.inbox-notched .list-title::before {
+  top: 0;
+  left: 100%;
+}
+
+/* Where the card's left edge meets the notch */
+.inbox-notched .list-title::after {
+  left: 0;
+  top: 100%;
+}
+
+/* Status notch, bottom right */
+
+.inbox-notched .list-footer {
+  flex-direction: row-reverse;
+  align-items: stretch;
+  padding: 0 0 0 24px;
+  border-top-color: transparent;
+}
+
+.inbox-notched .list-footer > .footer-shortcuts {
+  align-self: center;
+}
+
+.inbox-notched .list-footer > :first-child {
+  position: relative;
+  z-index: 3;
+  flex: 0 1 auto;
+  align-items: center;
+  padding: 7px 22px 7px 18px;
+  background: var(--notch-fill);
+  border-top: 1px solid var(--border-strong);
+  border-left: 1px solid var(--border-strong);
+  border-top-left-radius: var(--notch-radius);
+}
+
+.inbox-notched .list-footer > :first-child::before,
+.inbox-notched .list-footer > :first-child::after {
+  background: radial-gradient(
+    circle at 0 0,
+    transparent calc(var(--notch-radius) - 1.25px),
+    var(--border-strong) calc(var(--notch-radius) - 0.75px),
+    var(--border-strong) calc(var(--notch-radius) - 0.25px),
+    var(--notch-fill) calc(var(--notch-radius) + 0.25px)
+  );
+}
+
+/* Where the card's right edge meets the notch */
+.inbox-notched .list-footer > :first-child::before {
+  right: 0;
+  bottom: 100%;
+}
+
+/* Where the card's bottom edge meets the notch */
+.inbox-notched .list-footer > :first-child::after {
+  bottom: 0;
+  right: 100%;
+}
