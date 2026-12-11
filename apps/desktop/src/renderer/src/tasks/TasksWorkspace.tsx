@@ -224,7 +224,7 @@ export function TasksWorkspace({
       }}
     >
       <header className="tasks-heading">
-        <div>
+        <div className="notch-tab">
           <span className="tasks-eyebrow">Your workspace</span>
           <h1>
             Tasks <span>{(tasks ?? []).filter((task) => !task.completedAt).length}</span>

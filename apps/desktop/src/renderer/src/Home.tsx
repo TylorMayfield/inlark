@@ -296,7 +296,7 @@ export function Home({
   return (
     <section {...contextMenu} className="home-view" aria-label="Home">
       <header className="home-toolbar">
-        <span className="home-location">
+        <span className="home-location notch-tab">
           <HomeIcon size={15} aria-hidden />
           <span>Home</span>
         </span>

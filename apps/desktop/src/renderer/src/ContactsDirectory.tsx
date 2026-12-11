@@ -5,6 +5,7 @@ import { Download, Mail, Search, Trash2, UserRound, X } from '@inlark/ui/icons'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ContextMenuTarget, useContextMenuTrigger } from '@inlark/ui'
 import { copyContextText } from './ContextMenus'
+import { ScreenHeader } from './ScreenHeader'
 import { contactsCSV, contactsVCard, importContacts, type ImportContacts } from './contact-files'
 import {
   addressFields,
@@ -595,14 +596,11 @@ function ContactsBook({
       aria-label="Contacts directory"
       className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background"
     >
-      <header className="flex flex-wrap items-center gap-2 border-b border-border-strong px-4 py-3">
-        <div className="min-w-24 flex-1">
-          <h2 className="text-lg font-semibold">Contacts</h2>
-          <p className={subtle}>
-            {number.format(contacts.length)} {contacts.length === 1 ? 'contact' : 'contacts'} · On
-            this device
-          </p>
-        </div>
+      <ScreenHeader
+        title="Contacts"
+        subtitle={`${number.format(contacts.length)} ${contacts.length === 1 ? 'contact' : 'contacts'} · On this device`}
+        className="flex-wrap items-center gap-2"
+      >
         <input
           className="hidden"
           ref={fileRef}
@@ -671,7 +669,7 @@ function ContactsBook({
         >
           <X size={17} aria-hidden />
         </button>
-      </header>
+      </ScreenHeader>
       {status && (
         <p role="status" className="border-b border-border px-4 py-2 text-xs text-muted">
           {status}

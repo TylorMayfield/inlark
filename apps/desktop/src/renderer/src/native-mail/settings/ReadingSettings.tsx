@@ -30,13 +30,13 @@ export function ReadingSettings() {
     <div className="native-settings-reading">
       <section aria-labelledby={styleHeading}>
         <div className="native-settings-section-title">
-          <h3 id={styleHeading}>Inbox</h3>
+          <h3 id={styleHeading}>Appearance</h3>
           <span>All accounts · This device</span>
         </div>
         <div className="native-settings-reading-row">
           <div>
-            <h4 id={styleLabel}>Inbox style</h4>
-            <p>Notched sets the inbox title into a tab cut into the mail list’s corner.</p>
+            <h4 id={styleLabel}>Screen style</h4>
+            <p>Notched sets each screen’s title into a tab cut into its corner.</p>
           </div>
           <Select
             aria-labelledby={styleLabel}
@@ -48,7 +48,7 @@ export function ReadingSettings() {
         </div>
         {styleSaveError && (
           <p className="native-add-account-error" role="alert">
-            Couldn’t save the inbox style. Try again.
+            Couldn’t save the screen style. Try again.
           </p>
         )}
       </section>

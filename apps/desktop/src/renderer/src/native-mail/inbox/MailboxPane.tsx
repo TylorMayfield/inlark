@@ -1,6 +1,7 @@
 import { RefreshCw, Search, SlidersHorizontal, X } from '@inlark/ui/icons'
 import type { ReactNode, RefObject } from 'react'
 import { MailListLoading } from '../../LoadingStates'
+import { ScreenHeader } from '../../ScreenHeader'
 import type { BulkMailAction } from '../../native-mail-selection'
 import { NativeMessageRow as MessageRow, type MessageRowActions } from '../../NativeMessageRow'
 import { NativeSelectionBar } from '../../NativeSelectionBar'
@@ -144,21 +145,17 @@ export function MailboxPane({
           : `flex min-h-0 min-w-0 flex-col ${readerOpen ? 'border-r border-border-strong' : ''}`
       }
     >
-      <div className="mailbox-heading px-5 pt-4">
-        <div className="mailbox-heading-row flex min-w-0 items-center gap-2 pb-3">
-          <div className="mailbox-title flex min-w-0 items-center gap-2">
-            <h2 className="truncate text-lg font-semibold">{title}</h2>
-            {!inboxPanel && list.value?.total != null && (
-              <span className="shrink-0 rounded-full bg-raised px-2 py-0.5 text-[10px] tabular-nums text-muted">
-                {list.value.total.toLocaleString()}
-              </span>
-            )}
-          </div>
+      <ScreenHeader
+        title={title}
+        count={inboxPanel ? undefined : (list.value?.total ?? undefined)}
+        bordered={false}
+        className="items-center gap-2"
+      >
           <button
             type="button"
             aria-label="Refresh"
             title={list.fetching ? 'Refreshing messages…' : 'Refresh'}
-            className="ml-auto rounded-md p-1.5 text-muted hover:bg-hover focus-visible:outline-2"
+            className="rounded-md p-1.5 text-muted hover:bg-hover focus-visible:outline-2"
             onClick={() => refresh()}
             disabled={disconnecting}
           >
@@ -180,8 +177,7 @@ export function MailboxPane({
           >
             <Search size={15} aria-hidden />
           </button>
-        </div>
-      </div>
+      </ScreenHeader>
       {search && (
         <div className="flex items-center gap-2 border-b border-border-strong/70 px-5 py-2 text-xs text-muted">
           <button

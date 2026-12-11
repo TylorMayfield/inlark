@@ -3,6 +3,7 @@ import { Folder, Link2, Mail, Plus, Trash2 } from '@inlark/ui/icons'
 import { useEffect, useRef, useState } from 'react'
 import { ContextMenuTarget, Modal } from '@inlark/ui'
 import { copyContextText } from './ContextMenus'
+import { ScreenHeader } from './ScreenHeader'
 import { repositoryReference, type Repository, type RepositoryReference } from '@inlark/core'
 import { ProjectRepositories } from './repositories/ProjectRepositories'
 import { RepositoryWorkspace } from './repositories/RepositoryWorkspace'
@@ -205,17 +206,15 @@ export function ProjectsPanel({
       aria-label={scope === 'code' ? 'Manage code projects' : 'Projects'}
       className="flex min-h-0 min-w-0 flex-col overflow-auto"
     >
-      <header className="flex items-start justify-between gap-4 border-b border-border-strong px-5 py-4">
-        <div>
-          <h2 className="text-lg font-semibold">
-            {scope === 'code' ? 'Manage code projects' : 'Projects'}
-          </h2>
-          <p className="mt-1 text-xs text-muted">
-            {scope === 'code'
-              ? 'Organize your repositories into projects.'
-              : 'Keep conversations about the same work together.'}
-          </p>
-        </div>
+      <ScreenHeader
+        title={scope === 'code' ? 'Manage code projects' : 'Projects'}
+        subtitle={
+          scope === 'code'
+            ? 'Organize your repositories into projects.'
+            : 'Keep conversations about the same work together.'
+        }
+        className="gap-4"
+      >
         <button
           type="button"
           className={button + ' inline-flex shrink-0 items-center gap-1.5'}
@@ -228,7 +227,7 @@ export function ProjectsPanel({
         >
           <Plus size={14} aria-hidden /> New project
         </button>
-      </header>
+      </ScreenHeader>
       {error && (
         <div className="border-b border-border-strong px-5 py-3 text-xs text-muted" role="alert">
           {error}

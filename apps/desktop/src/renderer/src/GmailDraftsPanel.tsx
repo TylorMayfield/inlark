@@ -4,6 +4,7 @@ import type { GmailDraft } from './jmap-native'
 import { ContextMenuTarget } from '@inlark/ui'
 import { copyContextText } from './ContextMenus'
 import { LoadingState } from './LoadingStates'
+import { ScreenHeader } from './ScreenHeader'
 
 const button =
   'rounded-md border border-border-strong bg-surface px-3 py-1.5 text-xs font-medium hover:bg-hover focus-visible:outline-2 disabled:opacity-40'
@@ -31,11 +32,7 @@ export function GmailDraftsPanel({
   const summary = draft && gmailDraftSummary(draft)
   return (
     <section aria-label="Drafts" className="min-h-0 min-w-0 overflow-auto">
-      <header className="flex items-start justify-between gap-3 border-b border-border-strong px-5 py-4">
-        <div>
-          <h2 className="text-lg font-semibold">Drafts</h2>
-          <p className={muted + ' mt-1'}>Pick up where you left off.</p>
-        </div>
+      <ScreenHeader title="Drafts" subtitle="Pick up where you left off.">
         <button
           type="button"
           aria-label="Close Drafts"
@@ -44,7 +41,7 @@ export function GmailDraftsPanel({
         >
           <X size={16} aria-hidden />
         </button>
-      </header>
+      </ScreenHeader>
       <div className="grid max-w-3xl gap-5 p-5">
         <section aria-label="Drafts on this device" className="grid gap-2">
           <h3 className="text-xs font-semibold text-muted">On this device</h3>

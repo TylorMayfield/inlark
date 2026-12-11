@@ -3,7 +3,7 @@
  * notches. Concave fillets join each notch to the card's edge.
  *
  * Web inbox: the title at the top left and the connection status at the
- * bottom right. Desktop inbox: the title at the top left; its status bar is
+ * bottom right. Desktop screens: the title at the top left; the status bar is
  * already part of the window chrome.
  */
 
@@ -35,25 +35,34 @@
   padding-block: 12px;
 }
 
-.inbox-notched .mailbox-heading {
-  padding: 0 20px 0 0;
+/*
+ * Desktop screens: any title marked .notch-tab becomes the notch. The negative
+ * margins pull it out to the card's corner through its header's padding, so
+ * each header says how much padding that is.
+ */
+
+.screen-header {
+  --notch-top: 16px;
+  --notch-left: 20px;
 }
 
-.inbox-notched .mailbox-heading-row {
-  align-items: stretch;
-  padding-bottom: 0;
+.home-toolbar {
+  --notch-top: 0px;
+  --notch-left: 28px;
 }
 
-.inbox-notched .mailbox-heading-row > button {
-  align-self: center;
-  margin-block: 10px;
+.tasks-heading {
+  --notch-top: 25px;
+  --notch-left: 30px;
 }
 
-.inbox-notched .mailbox-title {
+.inbox-notched .notch-tab {
   position: relative;
   z-index: 3;
-  flex: 0 1 auto;
-  padding: 14px 22px 12px 20px;
+  align-self: flex-start;
+  margin-top: calc(-1 * var(--notch-top, 0px));
+  margin-left: calc(-1 * var(--notch-left, 0px));
+  padding: max(var(--notch-top, 0px), 12px) 22px 12px var(--notch-left, 0px);
   background: var(--notch-fill);
   border-right: 1px solid var(--border-strong);
   border-bottom: 1px solid var(--border-strong);
@@ -72,8 +81,8 @@
 
 .inbox-notched .list-title::before,
 .inbox-notched .list-title::after,
-.inbox-notched .mailbox-title::before,
-.inbox-notched .mailbox-title::after,
+.inbox-notched .notch-tab::before,
+.inbox-notched .notch-tab::after,
 .inbox-notched .list-footer > :first-child::before,
 .inbox-notched .list-footer > :first-child::after {
   content: '';
@@ -85,8 +94,8 @@
 
 .inbox-notched .list-title::before,
 .inbox-notched .list-title::after,
-.inbox-notched .mailbox-title::before,
-.inbox-notched .mailbox-title::after {
+.inbox-notched .notch-tab::before,
+.inbox-notched .notch-tab::after {
   background: radial-gradient(
     circle at 100% 100%,
     transparent calc(var(--notch-radius) - 1.25px),
@@ -98,14 +107,14 @@
 
 /* Where the card's top edge meets the notch */
 .inbox-notched .list-title::before,
-.inbox-notched .mailbox-title::before {
+.inbox-notched .notch-tab::before {
   top: 0;
   left: 100%;
 }
 
 /* Where the card's left edge meets the notch */
 .inbox-notched .list-title::after,
-.inbox-notched .mailbox-title::after {
+.inbox-notched .notch-tab::after {
   left: 0;
   top: 100%;
 }
