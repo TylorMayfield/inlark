@@ -89,3 +89,14 @@
 .plan-card[data-state='completed'] strong {
   color: var(--secondary);
 }
+
+.plan-cards li[draggable='true'] .plan-card {
+  cursor: grab;
+}
+.plan-cards li[data-dragging] {
+  opacity: 0.4;
+}
+.plan-cards li[data-drop-target] {
+  box-shadow: 0 -2px 0 0 var(--accent);
+  border-radius: 8px;
+}

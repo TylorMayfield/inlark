@@ -201,3 +201,8 @@ export function useRevenueCat() {
   if (!value) throw new Error('RevenueCat features require RevenueCatProvider.')
   return value
 }
+
+/** For views that can also render where no RevenueCat provider is mounted. */
+export function useOptionalRevenueCat() {
+  return useContext(RevenueContext)
+}

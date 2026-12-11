@@ -10,7 +10,10 @@ import {
   taskDraft,
   taskPlanPrompt,
   validateDraft,
+  blankTask,
+  type TaskCodeLink,
   type TaskDraft,
+  type TaskHandoff,
   type WorkspaceTask,
 } from './model'
 
@@ -87,6 +90,44 @@ export class WorkspaceTasksController {
         ...added.filter((task) => !tasks.some(({ id }) => id === task.id)),
       ])
       return added.map((task) => saved.find(({ id }) => id === task.id)!)
+    })
+  /** Mirror a Plan card into Tasks. Safe to repeat: one task per native run. */
+  trackRepositoryTask = (
+    code: TaskCodeLink,
+    run: {
+      id: string
+      title: string
+      prompt: string
+      state: TaskHandoff['state']
+      result?: string | null
+    },
+  ) =>
+    this.operation(`track:${run.id}`, async () => {
+      const draft: TaskDraft = {
+        ...blankTask(),
+        title: run.title.trim().slice(0, 160),
+        notes: run.prompt.slice(0, 12000),
+        code: { ...code, section: 'tasks' },
+      }
+      validateDraft(draft)
+      await this.change((tasks) =>
+        tasks.some((task) => task.handoff?.taskId === run.id)
+          ? tasks
+          : [
+              ...tasks,
+              {
+                ...newTask(draft),
+                completedAt: run.state === 'completed' ? new Date().toISOString() : null,
+                handoff: {
+                  kind: 'repository',
+                  repositoryId: code.repositoryId,
+                  taskId: run.id,
+                  state: run.state,
+                  result: run.result ?? undefined,
+                },
+              },
+            ],
+      )
     })
   save = (id: string, version: number, draft: TaskDraft) =>
     this.operation(id, async () => {

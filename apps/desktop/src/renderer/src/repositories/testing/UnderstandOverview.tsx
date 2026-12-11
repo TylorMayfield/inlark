@@ -70,7 +70,13 @@ export function UnderstandOverview({
         <h3>
           Flows {!!flowList.length && <span>{flowList.length}</span>}
           {flowList.length > LIMIT && (
-            <button type="button" onClick={() => open('flows')}>
+            <button
+              type="button"
+              onClick={() => {
+                setSelection('')
+                open('flows')
+              }}
+            >
               See all
             </button>
           )}

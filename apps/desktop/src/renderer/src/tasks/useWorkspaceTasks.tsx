@@ -50,6 +50,8 @@ export function WorkspaceTasksProvider({
     <TasksContext.Provider value={{ controller, ...snapshot }}>{children}</TasksContext.Provider>
   )
 }
+/** For surfaces that can render without Tasks (such as isolated previews). */
+export const useOptionalWorkspaceTasks = () => useContext(TasksContext)
 export function useWorkspaceTasks(): WorkspaceTasks {
   const tasks = useContext(TasksContext)
   if (!tasks) throw new Error('Tasks require WorkspaceTasksProvider.')

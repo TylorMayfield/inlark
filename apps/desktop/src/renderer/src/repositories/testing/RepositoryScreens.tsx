@@ -159,28 +159,6 @@ export function RepositoryScreens({
   })
   return (
     <section className="screens-workspace" aria-label="Repository screen captures">
-      <header className="checks-section-heading">
-        <div>
-          <h2>Screens</h2>
-          <p>Your app on every device, orientation and theme.</p>
-        </div>
-        <div className="checks-heading-actions">
-          <IconButton
-            label="Refresh screen captures"
-            disabled={busy}
-            onClick={() => void refresh()}
-          >
-            <RefreshCw size={14} aria-hidden />
-          </IconButton>
-          <button
-            type="button"
-            className={repositoryButton}
-            onClick={() => prepareTask(captureScreensTask())}
-          >
-            Capture with Codex
-          </button>
-        </div>
-      </header>
       {error && (
         <p role="alert" className="checks-error">
           {error}
@@ -210,7 +188,8 @@ export function RepositoryScreens({
             </button>
             <h3>{current.title}</h3>
             <span>
-              {current.width} × {current.height} · {current.theme}
+              {screenDeviceLabels[screenDevice(current)]} ·{' '}
+              {screenOrientationLabels[screenOrientation(current)]} · {current.theme}
             </span>
           </header>
           <ScreenImage
@@ -220,24 +199,12 @@ export function RepositoryScreens({
           />
           <dl>
             <div>
-              <dt>Device</dt>
-              <dd>{screenDeviceLabels[screenDevice(current)]}</dd>
-            </div>
-            <div>
-              <dt>Orientation</dt>
-              <dd>{screenOrientationLabels[screenOrientation(current)]}</dd>
-            </div>
-            <div>
               <dt>Route</dt>
               <dd>{current.route}</dd>
             </div>
             <div>
               <dt>Captured</dt>
-              <dd>{new Date(current.capturedAt).toLocaleString()}</dd>
-            </div>
-            <div>
-              <dt>File</dt>
-              <dd>{current.file}</dd>
+              <dd title={current.file}>{new Date(current.capturedAt).toLocaleString()}</dd>
             </div>
             {current.features.length > 0 && (
               <div>
@@ -254,7 +221,7 @@ export function RepositoryScreens({
               <Search size={14} aria-hidden />
               <input
                 aria-label="Find a screen capture"
-                placeholder="Find a screen or route…"
+                placeholder="Find a screen…"
                 value={query}
                 onChange={(e) => {
                   setQuery(e.target.value)
@@ -262,9 +229,9 @@ export function RepositoryScreens({
                 }}
               />
             </label>
-            <label>
-              Device
+            {devices.length > 1 && (
               <select
+                aria-label="Device"
                 value={currentDevice}
                 onChange={(e) => {
                   setDevice(e.target.value)
@@ -279,10 +246,10 @@ export function RepositoryScreens({
                   </option>
                 ))}
               </select>
-            </label>
-            <label>
-              Orientation
+            )}
+            {orientations.length > 1 && (
               <select
+                aria-label="Orientation"
                 value={currentOrientation}
                 onChange={(e) => {
                   setOrientation(e.target.value)
@@ -296,10 +263,10 @@ export function RepositoryScreens({
                   </option>
                 ))}
               </select>
-            </label>
-            <label>
-              Theme
+            )}
+            {new Set(screens.map((screen) => screen.theme)).size > 1 && (
               <select
+                aria-label="Theme"
                 value={currentTheme}
                 onChange={(e) => {
                   setTheme(e.target.value)
@@ -313,9 +280,23 @@ export function RepositoryScreens({
                   </option>
                 ))}
               </select>
-            </label>
-            <span aria-live="polite">
-              {filtered.length} {filtered.length === 1 ? 'capture' : 'captures'}
+            )}
+            <span className="screens-tools-end" aria-live="polite">
+              {filtered.length} {filtered.length === 1 ? 'screen' : 'screens'}
+              <IconButton
+                label="Refresh screen captures"
+                disabled={busy}
+                onClick={() => void refresh()}
+              >
+                <RefreshCw size={14} aria-hidden />
+              </IconButton>
+              <button
+                type="button"
+                className={repositoryButton}
+                onClick={() => prepareTask(captureScreensTask())}
+              >
+                Capture again
+              </button>
             </span>
           </div>
           <div className="screens-grid">
@@ -327,17 +308,18 @@ export function RepositoryScreens({
                 onClick={() => setSelected(screen.id)}
               >
                 <ScreenImage repositoryId={repositoryId} screen={screen} />
-                <span className="screens-caption">
+                <span
+                  className="screens-caption"
+                  title={`${screen.route} · ${screen.width} × ${screen.height}`}
+                >
                   <strong>{screen.title}</strong>
-                  <span className="screens-device">
+                  <span>
                     {screenDeviceLabels[screenDevice(screen)]}
                     <span aria-hidden> · </span>
                     {screenOrientationLabels[screenOrientation(screen)]}
+                    <span aria-hidden> · </span>
+                    {screen.theme}
                   </span>
-                  <span>{screen.route}</span>
-                  <small>
-                    {screen.width} × {screen.height} · {screen.theme}
-                  </small>
                 </span>
               </button>
             ))}
@@ -359,17 +341,14 @@ export function RepositoryScreens({
         directory && (
           <div className="checks-empty screens-empty">
             <FileImage size={28} aria-hidden />
-            <h3>A visual map of your application</h3>
-            <p>
-              Codex finds your app’s screens and captures each one with sample data. Captures are
-              saved in .inlark/screens/.
-            </p>
+            <h3>No screens yet</h3>
+            <p>Capture each screen of your app with sample data.</p>
             <button
               type="button"
               className={repositoryButton}
               onClick={() => prepareTask(captureScreensTask())}
             >
-              Discover screens with Codex
+              Capture screens
             </button>
           </div>
         )

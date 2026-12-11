@@ -26,6 +26,8 @@ import { RepositoryDiff } from './RepositoryDiff'
 import { RepositoryCommitDialog } from './RepositoryCommitDialog'
 import { PullRequestDialog } from './PullRequestDialog'
 import { RepositoryDependencies } from './RepositoryDependencies'
+import { RepositoryIncome } from './RepositoryIncome'
+import { useOptionalWorkspaceTasks } from '../tasks/useWorkspaceTasks'
 import { RepositoryTasks } from './RepositoryTasks'
 import { useRepositoryTasks } from './useRepositoryTasks'
 import { RepositoryToolbar } from './RepositoryToolbar'
@@ -34,7 +36,6 @@ import { RepositoryQA } from './testing/RepositoryQA'
 import { RepositoryScreens } from './testing/RepositoryScreens'
 import { RepositoryFlows } from './testing/RepositoryFlows'
 import { UnderstandOverview } from './testing/UnderstandOverview'
-import { FeatureInventory } from './testing/FeatureInventory'
 import './repository-workspace.css'
 
 type Stage = 'understand' | 'plan' | 'test' | 'release' | 'income'
@@ -68,6 +69,7 @@ export function RepositoryWorkspace({
   backLabel,
   target,
   openHome,
+  link,
 }: {
   repository: Repository
   close: () => void
@@ -79,10 +81,60 @@ export function RepositoryWorkspace({
     sequence?: number
   }
   openHome?: (view: 'revenue' | 'app-store') => void
+  /** Where this repository lives, so Plan cards can also appear in Tasks. */
+  link?: { accountId: string; projectId: string }
 }) {
+  const workspaceTasks = useOptionalWorkspaceTasks()
   const services = useRepositoryServices()
   const controller = useLocalRepository(repository.id)
   const tasks = useRepositoryTasks(repository.id)
+  const [imported, setImported] = useRepositoryPreference<string[]>(
+    repository.id,
+    'tasks-imported',
+    [],
+    (value): value is string[] =>
+      Array.isArray(value) && value.length <= 5000 && value.every((id) => typeof id === 'string'),
+  )
+  const importing = useRef(false)
+  const trackTasks = workspaceTasks?.controller
+  const planned = tasks.tasks
+  /** Every Plan card also appears in Tasks, once; deleting it there doesn't bring it back. */
+  useEffect(() => {
+    if (!link || !trackTasks || !planned || importing.current) return
+    const fresh = planned.filter((task) => !imported.includes(task.id))
+    if (!fresh.length) return
+    importing.current = true
+    void (async () => {
+      const done: string[] = []
+      for (const task of fresh) {
+        try {
+          await trackTasks.trackRepositoryTask(
+            {
+              ...link,
+              repositoryId: repository.id,
+              label: repository.name,
+              section: 'tasks',
+            },
+            task,
+          )
+          done.push(task.id)
+        } catch {
+          /* Retry on the next refresh. */
+        }
+      }
+      importing.current = false
+      if (done.length) setImported((before) => [...new Set([...before, ...done])])
+    })()
+  }, [
+    link?.accountId,
+    link?.projectId,
+    trackTasks,
+    planned,
+    imported,
+    repository.id,
+    repository.name,
+    setImported,
+  ])
   const [storedTab, setTab] = useRepositoryPreference<string>(
     repository.id,
     'workspace-tab',
@@ -238,17 +290,10 @@ export function RepositoryWorkspace({
         ))}
       </nav>
       {tab === 'income' && (
-        <div className="repo-tab-content repo-stage-empty">
-          <h2>Income</h2>
-          <p>See what your apps earn, across every project.</p>
-          <button
-            type="button"
-            className={repositoryButton + ' bg-primary-solid text-white'}
-            onClick={() => openHome?.('revenue')}
-          >
-            Open revenue
-          </button>
-        </div>
+        <RepositoryIncome
+          repositoryName={repository.name}
+          openRevenue={() => openHome?.('revenue')}
+        />
       )}
       {status && !relocate ? (
         <>
@@ -405,15 +450,12 @@ export function RepositoryWorkspace({
               ) : understandView === 'screens' ? (
                 <RepositoryScreens repositoryId={repository.id} prepareTask={prepareTask} />
               ) : (
-                <>
-                  <RepositoryFlows
-                    repositoryId={repository.id}
-                    head={status.head}
-                    prepareTask={prepareTask}
-                    initialMode="flows"
-                  />
-                  <FeatureInventory repositoryId={repository.id} />
-                </>
+                <RepositoryFlows
+                  repositoryId={repository.id}
+                  head={status.head}
+                  prepareTask={prepareTask}
+                  initialMode="flows"
+                />
               )}
             </div>
           )}

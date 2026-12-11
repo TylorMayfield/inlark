@@ -212,6 +212,7 @@ export function CodeProjects({
         key={`${opened.project.id}:${opened.repository.id}`}
         repository={opened.repository}
         projectName={opened.project.name}
+        link={{ accountId, projectId: opened.project.id }}
         target={active ?? undefined}
         backLabel="All repositories"
         openHome={

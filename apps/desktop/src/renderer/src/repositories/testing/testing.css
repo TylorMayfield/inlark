@@ -829,3 +829,25 @@
     transition: none;
   }
 }
+.screens-tools {
+  padding: 12px 24px;
+  gap: 10px;
+  border-bottom: 0;
+}
+.screens-tools-end {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+}
+.screens-grid {
+  gap: 20px 18px;
+  padding: 8px 24px 24px;
+}
+.screens-caption {
+  gap: 2px;
+}
+.screens-tools select {
+  font-size: 12px;
+  padding: 5px 8px;
+}

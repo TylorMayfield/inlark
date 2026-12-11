@@ -9,7 +9,7 @@ import {
   Sparkles,
   Terminal,
 } from '@inlark/ui/icons'
-import { useRef, type RefObject } from 'react'
+import { useRef, useState, type RefObject } from 'react'
 import { useRepositoryPreference } from './useRepositoryPreference'
 import {
   taskGroup,
@@ -72,7 +72,38 @@ export function TaskOverview({
     '',
     (value): value is string => typeof value === 'string' && value.length <= 200,
   )
+  const [order, setOrder] = useRepositoryPreference<string[]>(
+    repositoryId,
+    'plan-order',
+    [],
+    (value): value is string[] =>
+      Array.isArray(value) && value.length <= 2000 && value.every((id) => typeof id === 'string'),
+  )
+  const [dragId, setDragId] = useState<string | null>(null)
+  const [overId, setOverId] = useState<string | null>(null)
   const search = useRef<HTMLInputElement>(null)
+  const rankOf = (id: string) => {
+    const index = order.indexOf(id)
+    return index < 0 ? Infinity : index
+  }
+  /** Move a card before `target` (or to the end of its column) within the same column. */
+  function move(id: string, target: string | null, columnIds: string[]) {
+    if (id === target) return
+    const column = columnIds.filter((other) => other !== id)
+    const at = target === null ? column.length : column.indexOf(target)
+    if (at < 0) return
+    column.splice(at, 0, id)
+    const rest = order.filter((other) => !column.includes(other))
+    setOrder([...column, ...rest])
+  }
+  function nudge(id: string, direction: -1 | 1, columnIds: string[]) {
+    const index = columnIds.indexOf(id)
+    const next = index + direction
+    if (index < 0 || next < 0 || next >= columnIds.length) return
+    const column = columnIds.slice()
+    ;[column[index], column[next]] = [column[next], column[index]]
+    setOrder([...column, ...order.filter((other) => !column.includes(other))])
+  }
   const visible = tasksForOverview(tasks, 'all', query)
   const counts = tasks.reduce<Record<'all' | Group, number>>(
     (counts, task) => {
@@ -181,9 +212,28 @@ export function TaskOverview({
             {roadmap.map(({ id, label, hint, groups }) => {
               const items = visible
                 .filter((task) => groups.includes(taskGroup(task)))
-                .sort((a, b) => groups.indexOf(taskGroup(a)) - groups.indexOf(taskGroup(b)))
+                .sort(
+                  (a, b) =>
+                    groups.indexOf(taskGroup(a)) - groups.indexOf(taskGroup(b)) ||
+                    rankOf(a.id) - rankOf(b.id),
+                )
+              const ids = items.map((task) => task.id)
               return (
-                <section className="plan-column" key={id} aria-label={label}>
+                <section
+                  className="plan-column"
+                  key={id}
+                  aria-label={label}
+                  onDragOver={(event) => {
+                    if (dragId && ids.includes(dragId)) event.preventDefault()
+                  }}
+                  onDrop={(event) => {
+                    if (!dragId || !ids.includes(dragId)) return
+                    event.preventDefault()
+                    move(dragId, overId && ids.includes(overId) ? overId : null, ids)
+                    setDragId(null)
+                    setOverId(null)
+                  }}
+                >
                   <h3>
                     {label} <span>{items.length}</span>
                   </h3>
@@ -192,7 +242,24 @@ export function TaskOverview({
                       {items.map((task) => {
                         const group = taskGroup(task)
                         return (
-                          <li key={task.id}>
+                          <li
+                            key={task.id}
+                            data-dragging={dragId === task.id || undefined}
+                            data-drop-target={
+                              overId === task.id && dragId !== task.id ? true : undefined
+                            }
+                            draggable={!busy && !query.trim()}
+                            onDragStart={(event) => {
+                              event.dataTransfer.effectAllowed = 'move'
+                              event.dataTransfer.setData('text/plain', task.id)
+                              setDragId(task.id)
+                            }}
+                            onDragEnter={() => dragId && setOverId(task.id)}
+                            onDragEnd={() => {
+                              setDragId(null)
+                              setOverId(null)
+                            }}
+                          >
                             <button
                               type="button"
                               data-task-id={task.id}
@@ -200,7 +267,23 @@ export function TaskOverview({
                               data-owner={owner(group)}
                               className="plan-card"
                               disabled={busy}
+                              aria-roledescription="draggable card"
+                              title="Drag to reorder, or press Alt+↑ / Alt+↓"
                               onClick={() => open(task.id)}
+                              onKeyDown={(event) => {
+                                if (
+                                  event.altKey &&
+                                  (event.key === 'ArrowUp' || event.key === 'ArrowDown')
+                                ) {
+                                  event.preventDefault()
+                                  nudge(task.id, event.key === 'ArrowUp' ? -1 : 1, ids)
+                                  requestAnimationFrame(() =>
+                                    root.current
+                                      ?.querySelector<HTMLElement>(`[data-task-id="${task.id}"]`)
+                                      ?.focus(),
+                                  )
+                                }
+                              }}
                             >
                               <strong>{task.title}</strong>
                               <span className="plan-card-summary">{taskSummary(task)}</span>
