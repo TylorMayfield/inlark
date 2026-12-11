@@ -144,14 +144,16 @@ export function MailboxPane({
           : `flex min-h-0 min-w-0 flex-col ${readerOpen ? 'border-r border-border-strong' : ''}`
       }
     >
-      <div className="px-5 pt-4">
-        <div className="flex min-w-0 items-center gap-2 pb-3">
-          <h2 className="truncate text-lg font-semibold">{title}</h2>
-          {!inboxPanel && list.value?.total != null && (
-            <span className="shrink-0 rounded-full bg-raised px-2 py-0.5 text-[10px] tabular-nums text-muted">
-              {list.value.total.toLocaleString()}
-            </span>
-          )}
+      <div className="mailbox-heading px-5 pt-4">
+        <div className="mailbox-heading-row flex min-w-0 items-center gap-2 pb-3">
+          <div className="mailbox-title flex min-w-0 items-center gap-2">
+            <h2 className="truncate text-lg font-semibold">{title}</h2>
+            {!inboxPanel && list.value?.total != null && (
+              <span className="shrink-0 rounded-full bg-raised px-2 py-0.5 text-[10px] tabular-nums text-muted">
+                {list.value.total.toLocaleString()}
+              </span>
+            )}
+          </div>
           <button
             type="button"
             aria-label="Refresh"

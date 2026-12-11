@@ -114,6 +114,7 @@ import { useCachedRemote, useRemote } from '../queries'
 import { useNativeMailCache, useNativeMailServices } from '../runtime'
 import { ScheduledOutbox } from '../scheduled/ScheduledOutbox'
 import { SettingsScreen, type SettingsSection } from '../settings/SettingsScreen'
+import { useInboxStyle } from '../settings/inbox-style'
 import { useUnsubscribe } from '../use-unsubscribe'
 import { useCodexMailbox } from '../use-codex-mailbox'
 import { useWorkspaceTasks } from '../../tasks/useWorkspaceTasks'
@@ -817,6 +818,7 @@ export function MailWorkspace({
   const sender = selectedItem ? smartSender(selectedItem) : ''
   const rule = rules.get(sender)
   const readerOpen = compose || !!selected
+  const notched = useInboxStyle() === 'notched'
 
   function changeRule(changes: SenderRule) {
     if (!sender) return
@@ -1437,7 +1439,7 @@ export function MailWorkspace({
           hidden={calendarOpen}
           inert={calendarOpen}
           style={calendarOpen ? { display: 'none' } : undefined}
-          className={`grid min-h-0 min-w-0 overflow-hidden rounded-lg border border-border-strong bg-background ${readerOpen ? 'grid-cols-[minmax(245px,0.88fr)_minmax(0,1fr)]' : 'grid-cols-1'}`}
+          className={`mail-card grid min-h-0 min-w-0 overflow-hidden rounded-lg border border-border-strong bg-background ${notched ? 'inbox-notched' : ''} ${readerOpen ? 'grid-cols-[minmax(245px,0.88fr)_minmax(0,1fr)]' : 'grid-cols-1'}`}
         >
           {homeActive && !readerOpen ? (
             <Home
