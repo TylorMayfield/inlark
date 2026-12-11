@@ -1,10 +1,9 @@
 import {
   AlertCircle,
   ChevronRight,
-  Folder,
   GitBranch,
+  MoreHorizontal,
   Search,
-  ShieldCheck,
   Terminal,
   X,
 } from '@inlark/ui/icons'
@@ -21,6 +20,7 @@ import { preloadRepository } from './repositories/useCodePreload'
 import { AppStoreIcon } from './appstore/AppStoreIcon'
 import { RevenueIcon } from './revenuecat/RevenueIcon'
 import type { CodeHomeView } from './CodeLanding'
+import { ScreenHeader } from './ScreenHeader'
 import { useAttention } from './code-attention/useAttention'
 
 export type CodeLocation = {
@@ -72,32 +72,30 @@ export function CodeSidebar({
   const services = useRepositoryServices()
   const repositories = codeRepositories(projects)
   const waiting = useAttention(projects).items.filter((item) => item.group === 'attention')
+  const groups = projects.filter((project) => project.repositories?.length)
+  const sectionHeading = 'mt-6 flex items-center px-2 pb-1.5 text-[10px] font-medium text-muted'
+  const home = (id: CodeHomeView) =>
+    !active && !managing && landingView === id ? 'page' : undefined
   return (
-    <nav aria-label="Code projects" className="grid content-start gap-0.5">
-      {(
-        [
-          { id: 'attention', label: 'Needs attention', icon: AlertCircle },
-          { id: 'overview', label: 'All repositories', icon: Terminal },
-          { id: 'qa', label: 'QA', icon: ShieldCheck },
-          { id: 'revenue', label: 'Revenue', icon: RevenueIcon },
-          { id: 'app-store', label: 'App Store', icon: AppStoreIcon },
-        ] as const
-      ).map(({ id, label, icon: Icon }) => (
-        <SidebarItem
-          key={id}
-          aria-current={!active && !managing && landingView === id ? 'page' : undefined}
-          disabled={disabled}
-          onClick={() => changeView(id)}
-        >
-          <Icon size={16} aria-hidden /> {label}
-          {(id === 'overview' || (id === 'attention' && waiting.length > 0)) && (
-            <span className="ml-auto text-[10px] tabular-nums text-muted">
-              {id === 'overview' ? repositories.length : waiting.length}
-            </span>
-          )}
-        </SidebarItem>
-      ))}
-      <h2 className="mt-6 px-2 pb-2 text-[10px] font-medium text-muted">Repositories</h2>
+    <nav aria-label="Code" className="grid content-start gap-0.5">
+      <SidebarItem
+        aria-current={home('attention')}
+        disabled={disabled}
+        onClick={() => changeView('attention')}
+      >
+        <AlertCircle size={16} aria-hidden /> Needs attention
+        {waiting.length > 0 && (
+          <span className="ml-auto text-[10px] tabular-nums text-muted">{waiting.length}</span>
+        )}
+      </SidebarItem>
+      <SidebarItem
+        aria-current={home('overview')}
+        disabled={disabled}
+        onClick={() => changeView('overview')}
+      >
+        <Terminal size={16} aria-hidden /> All repositories
+        <span className="ml-auto text-[10px] tabular-nums text-muted">{repositories.length}</span>
+      </SidebarItem>
       {loading ? (
         <LoadingState label="Loading repositories" className="px-2 py-3">
           <div className="grid gap-5">
@@ -118,44 +116,74 @@ export function CodeSidebar({
             Retry
           </button>
         </div>
-      ) : !repositories.length ? (
-        <p className="px-2 py-3 text-xs text-muted">No linked repositories yet.</p>
+      ) : !groups.length ? (
+        <div className="mt-6 px-2 text-xs text-muted">
+          <p>No linked repositories yet.</p>
+          <button type="button" className="mt-2 underline" onClick={manage} disabled={disabled}>
+            Link a repository
+          </button>
+        </div>
       ) : (
-        repositories.map(({ project, repository }) => (
-          <SidebarItem
-            key={`${project.id}:${repository.id}`}
-            title={`${repository.owner}/${repository.name} · ${project.name}`}
-            aria-current={
-              !managing && active?.projectId === project.id && active.repositoryId === repository.id
-                ? 'page'
-                : undefined
-            }
-            disabled={disabled}
-            onPointerEnter={() => {
-              if (!disabled) void preloadRepository(services, repository.id)
-            }}
-            onFocus={() => {
-              if (!disabled) void preloadRepository(services, repository.id)
-            }}
-            onClick={() => select({ projectId: project.id, repositoryId: repository.id })}
-          >
-            <GitBranch size={16} strokeWidth={1.65} aria-hidden />
-            <span className="min-w-0 flex-1 truncate">{repository.name}</span>
-            {waiting.some((item) => item.appId === repository.id) && (
-              <span className="text-[10px] tabular-nums text-muted">
-                {waiting.filter((item) => item.appId === repository.id).length}
-              </span>
-            )}
-          </SidebarItem>
+        groups.map((project) => (
+          <section key={project.id} aria-label={project.name} className="grid gap-0.5">
+            <h2 className={sectionHeading}>
+              <span className="min-w-0 flex-1 truncate">{project.name}</span>
+              <IconButton
+                label={`Manage projects (${project.name})`}
+                aria-current={managing ? 'page' : undefined}
+                disabled={disabled}
+                onClick={manage}
+              >
+                <MoreHorizontal size={14} aria-hidden />
+              </IconButton>
+            </h2>
+            {(project.repositories ?? []).map((repository) => {
+              const count = waiting.filter((item) => item.appId === repository.id).length
+              return (
+                <SidebarItem
+                  key={repository.id}
+                  title={`${repository.owner}/${repository.name} · ${project.name}`}
+                  aria-current={
+                    !managing &&
+                    active?.projectId === project.id &&
+                    active.repositoryId === repository.id
+                      ? 'page'
+                      : undefined
+                  }
+                  disabled={disabled}
+                  onPointerEnter={() => {
+                    if (!disabled) void preloadRepository(services, repository.id)
+                  }}
+                  onFocus={() => {
+                    if (!disabled) void preloadRepository(services, repository.id)
+                  }}
+                  onClick={() => select({ projectId: project.id, repositoryId: repository.id })}
+                >
+                  <GitBranch size={16} strokeWidth={1.65} aria-hidden />
+                  <span className="min-w-0 flex-1 truncate">{repository.name}</span>
+                  {count > 0 && (
+                    <span className="text-[10px] tabular-nums text-muted">{count}</span>
+                  )}
+                </SidebarItem>
+              )
+            })}
+          </section>
         ))
       )}
+      <h2 className={sectionHeading}>Business</h2>
       <SidebarItem
-        className="mt-6"
-        aria-current={managing ? 'page' : undefined}
+        aria-current={home('revenue')}
         disabled={disabled}
-        onClick={manage}
+        onClick={() => changeView('revenue')}
       >
-        <Folder size={16} strokeWidth={1.65} aria-hidden /> Manage projects
+        <RevenueIcon size={16} aria-hidden /> Revenue
+      </SidebarItem>
+      <SidebarItem
+        aria-current={home('app-store')}
+        disabled={disabled}
+        onClick={() => changeView('app-store')}
+      >
+        <AppStoreIcon size={16} aria-hidden /> App Store
       </SidebarItem>
     </nav>
   )
@@ -189,7 +217,6 @@ export function CodeProjects({
     '',
     stringPreference,
   )
-  const heading = useRef<HTMLHeadingElement>(null)
   const searchInput = useRef<HTMLInputElement>(null)
   function clearFilter() {
     setFilter('')
@@ -214,7 +241,6 @@ export function CodeProjects({
         projectName={opened.project.name}
         link={{ accountId, projectId: opened.project.id }}
         target={active ?? undefined}
-        backLabel="All repositories"
         openHome={
           changeView
             ? (view) => {
@@ -226,9 +252,9 @@ export function CodeProjects({
         close={() => {
           select(null)
           requestAnimationFrame(() =>
-            (
-              rows.current.get(`${opened.project.id}:${opened.repository.id}`) ?? heading.current
-            )?.focus({ preventScroll: true }),
+            rows.current
+              .get(`${opened.project.id}:${opened.repository.id}`)
+              ?.focus({ preventScroll: true }),
           )
         }}
       />
@@ -238,20 +264,12 @@ export function CodeProjects({
       aria-label="Code workspace"
       className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background"
     >
-      <header className="flex shrink-0 items-center gap-2 px-5 pb-3 pt-4">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <h1
-            ref={heading}
-            tabIndex={-1}
-            className="text-lg font-semibold text-strong focus:outline-none"
-          >
-            All repositories
-          </h1>
-          {!loading && !error && (
-            <span className="text-[11px] tabular-nums text-muted">{repositories.length}</span>
-          )}
-        </div>
-      </header>
+      <ScreenHeader
+        title="All repositories"
+        count={loading || error ? undefined : repositories.length}
+        bordered={false}
+        className="pb-3"
+      />
       {!loading && !error && repositories.length > 0 && (
         <div className="shrink-0 border-b border-border-strong px-5 pb-3">
           <div className="input-group max-w-80">

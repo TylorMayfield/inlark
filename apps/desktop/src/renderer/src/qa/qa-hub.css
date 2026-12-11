@@ -123,6 +123,10 @@
   margin-left: auto;
   width: 220px;
 }
+/* Inside a repository's Tests tab the search leads the header, before the actions. */
+.qa-hub-header > .qa-hub-search {
+  margin-left: 0;
+}
 .qa-hub-body {
   display: flex;
   flex: 1;

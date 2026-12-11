@@ -5,15 +5,7 @@ import {
   type Repository,
 } from '@inlark/core'
 import { IconButton, Modal } from '@inlark/ui'
-import {
-  ArrowLeft,
-  ExternalLink,
-  GitBranch,
-  Monitor,
-  Send,
-  ShieldCheck,
-  Sparkles,
-} from '@inlark/ui/icons'
+import { Box, ExternalLink, GitBranch, Monitor, ShieldCheck, Sparkles, X } from '@inlark/ui/icons'
 import { useEffect, useRef, useState } from 'react'
 import { useRepositoryServices } from './runtime'
 import { useLocalRepository } from './useLocalRepository'
@@ -26,47 +18,52 @@ import { RepositoryDiff } from './RepositoryDiff'
 import { RepositoryCommitDialog } from './RepositoryCommitDialog'
 import { PullRequestDialog } from './PullRequestDialog'
 import { RepositoryDependencies } from './RepositoryDependencies'
-import { RepositoryIncome } from './RepositoryIncome'
 import { useOptionalWorkspaceTasks } from '../tasks/useWorkspaceTasks'
 import { RepositoryTasks } from './RepositoryTasks'
 import { useRepositoryTasks } from './useRepositoryTasks'
 import { RepositoryToolbar } from './RepositoryToolbar'
 import { useRepositoryPreference } from './useRepositoryPreference'
-import { RepositoryQA } from './testing/RepositoryQA'
+import { RepositoryQA, testsPages, type TestsPage } from './testing/RepositoryQA'
+import { QaWorkspace } from '../qa/QaWorkspace'
+import { ScreenHeader } from '../ScreenHeader'
 import { RepositoryScreens } from './testing/RepositoryScreens'
 import { RepositoryFlows } from './testing/RepositoryFlows'
 import { UnderstandOverview } from './testing/UnderstandOverview'
 import './repository-workspace.css'
 
-type Stage = 'understand' | 'plan' | 'test' | 'release' | 'income'
-const stageIds: Stage[] = ['understand', 'plan', 'test', 'release', 'income']
-// Earlier versions stored tool-named tabs; map them onto the stage that now holds them.
-const legacyStages: Record<string, Stage> = {
-  changes: 'release',
-  dependencies: 'release',
-  qa: 'test',
-  tests: 'test',
-  screens: 'understand',
-  flows: 'understand',
-  tasks: 'plan',
+type Tab = 'changes' | 'tasks' | 'tests' | 'overview' | 'dependencies'
+const tabIds: Tab[] = ['changes', 'tasks', 'tests', 'overview', 'dependencies']
+// Earlier versions stored stage and tool names; map them onto the tab that now holds them.
+const legacyTabs: Record<string, Tab> = {
+  understand: 'overview',
+  plan: 'tasks',
+  test: 'tests',
+  release: 'changes',
+  income: 'overview',
+  qa: 'tests',
+  screens: 'tests',
+  flows: 'tests',
 }
-const toStage = (value: string): Stage =>
-  (stageIds as string[]).includes(value) ? (value as Stage) : (legacyStages[value] ?? 'understand')
-const stageValue = (v: unknown): v is string =>
-  typeof v === 'string' && (stageIds.includes(v as Stage) || v in legacyStages)
-const stages: { id: Stage; label: string; icon: typeof Monitor }[] = [
-  { id: 'understand', label: 'Understand', icon: Monitor },
-  { id: 'plan', label: 'Plan', icon: Sparkles },
-  { id: 'test', label: 'Test', icon: ShieldCheck },
-  { id: 'release', label: 'Release', icon: Send },
-  { id: 'income', label: 'Income', icon: RevenueIcon },
+/** With nothing stored yet, open on Changes when there are changes and on Overview otherwise. */
+const automatic = 'auto'
+const toTab = (value: string): Tab | undefined =>
+  (tabIds as string[]).includes(value) ? (value as Tab) : legacyTabs[value]
+const tabValue = (v: unknown): v is string =>
+  typeof v === 'string' && (v === automatic || toTab(v) !== undefined)
+const tabs: { id: Tab; label: string; icon: typeof Monitor }[] = [
+  { id: 'changes', label: 'Changes', icon: GitBranch },
+  { id: 'tasks', label: 'Tasks', icon: Sparkles },
+  { id: 'tests', label: 'Tests', icon: ShieldCheck },
+  { id: 'overview', label: 'Overview', icon: Monitor },
+  { id: 'dependencies', label: 'Dependencies', icon: Box },
 ]
+const testsPageValue = (v: unknown): v is TestsPage | '' =>
+  v === '' || testsPages.some((page) => page.id === v)
 
 export function RepositoryWorkspace({
   repository,
   close,
   projectName,
-  backLabel,
   target,
   openHome,
   link,
@@ -74,7 +71,6 @@ export function RepositoryWorkspace({
   repository: Repository
   close: () => void
   projectName?: string
-  backLabel?: string
   target?: {
     section?: 'changes' | 'tasks' | 'dependencies' | 'qa'
     taskId?: string
@@ -138,24 +134,15 @@ export function RepositoryWorkspace({
   const [storedTab, setTab] = useRepositoryPreference<string>(
     repository.id,
     'workspace-tab',
-    'understand',
-    stageValue,
+    automatic,
+    tabValue,
   )
-  const tab = toStage(storedTab)
-  const [understandView, setUnderstandView] = useRepositoryPreference<
-    'overview' | 'screens' | 'flows'
-  >(
+  // Each test page opens inside Tests, in place of the test views, until closed.
+  const [testsPage, setTestsPage] = useRepositoryPreference<TestsPage | ''>(
     repository.id,
-    'understand-view',
-    'overview',
-    (v): v is 'overview' | 'screens' | 'flows' =>
-      v === 'overview' || v === 'screens' || v === 'flows',
-  )
-  const [releaseView, setReleaseView] = useRepositoryPreference<'changes' | 'dependencies'>(
-    repository.id,
-    'release-view',
-    'changes',
-    (v): v is 'changes' | 'dependencies' => v === 'changes' || v === 'dependencies',
+    'tests-page',
+    '',
+    testsPageValue,
   )
   const [taskDraft, setTaskDraft] = useRepositoryPreference<RepositoryTaskDraft | null>(
     repository.id,
@@ -174,11 +161,14 @@ export function RepositoryWorkspace({
   )
   useEffect(() => {
     if (!target?.section) return
-    setTab(toStage(target.section))
-    if (target.section === 'dependencies' || target.section === 'changes')
-      setReleaseView(target.section)
-  }, [target?.section, target?.sequence, setTab, setReleaseView])
+    setTab(toTab(target.section) ?? 'overview')
+  }, [target?.section, target?.sequence, setTab])
   const { status, busy, error, feedback, run } = controller
+  const tab: Tab = toTab(storedTab) ?? (status?.changes.length ? 'changes' : 'overview')
+  function openTestsPage(page: TestsPage) {
+    setTestsPage(page)
+    setTab('tests')
+  }
   const [selected, setSelected] = useState<DiffSelection | null>(null)
   const [relocate, setRelocate] = useState(false)
   useEffect(() => {
@@ -211,7 +201,7 @@ export function RepositoryWorkspace({
   const isDefault = status?.branch === repository.defaultBranch
   function prepareTask(draft: RepositoryTaskDraft) {
     setTaskDraft(draft)
-    setTab('plan')
+    setTab('tasks')
   }
   const workspaceMessage =
     busy ||
@@ -228,7 +218,7 @@ export function RepositoryWorkspace({
       tabIndex={-1}
       onKeyDown={(event) => {
         if (
-          tab !== 'plan' ||
+          tab !== 'tasks' ||
           event.defaultPrevented ||
           event.nativeEvent.isComposing ||
           event.key !== '/' ||
@@ -249,82 +239,57 @@ export function RepositoryWorkspace({
         }
       }}
     >
-      <header className="repo-workspace-heading">
-        <IconButton label={backLabel ?? projectName ?? 'Projects'} onClick={close}>
-          <ArrowLeft size={16} aria-hidden />
-        </IconButton>
-        <div className="repo-workspace-title">
-          <GitBranch size={18} strokeWidth={1.65} className="shrink-0 text-muted" aria-hidden />
-          <div className="min-w-0 flex-1">
-            <h1>{repository.name}</h1>
-            <p title={repository.description || undefined}>
-              {repository.owner} / {repository.name}
-            </p>
-          </div>
-          <IconButton
-            label="Open repository on GitHub"
-            onClick={() =>
-              void services
-                .open(repositoryWebUrl(repository))
-                .catch(() => controller.setFeedback('Could not open GitHub. Try again.'))
-            }
-          >
-            <ExternalLink size={15} aria-hidden />
+      <ScreenHeader
+        title={repository.name}
+        subtitle={`${projectName ? projectName + ' · ' : ''}${repository.owner} / ${repository.name}`}
+        className="items-center gap-1"
+      >
+        {openHome && (
+          <IconButton label="Open revenue" onClick={() => openHome('revenue')}>
+            <RevenueIcon size={15} aria-hidden />
           </IconButton>
-        </div>
-      </header>
-      <nav className="repo-workspace-tabs" aria-label="Project stages">
-        {stages.map(({ id, label, icon: Icon }) => (
+        )}
+        <IconButton
+          label="Open repository on GitHub"
+          onClick={() =>
+            void services
+              .open(repositoryWebUrl(repository))
+              .catch(() => controller.setFeedback('Could not open GitHub. Try again.'))
+          }
+        >
+          <ExternalLink size={15} aria-hidden />
+        </IconButton>
+        <IconButton label={`Close ${repository.name}`} onClick={close}>
+          <X size={16} aria-hidden />
+        </IconButton>
+      </ScreenHeader>
+      <nav className="repo-workspace-tabs" aria-label="Repository sections">
+        {tabs.map(({ id, label, icon: Icon }) => (
           <button
             key={id}
             type="button"
             aria-current={tab === id ? 'page' : undefined}
-            disabled={id !== 'income' && (!status || relocate)}
-            onClick={() => setTab(id)}
+            disabled={!status || relocate}
+            onClick={() => {
+              setTab(id)
+              if (id === 'tests') setTestsPage('')
+            }}
           >
             <Icon size={14} aria-hidden />
             {label}
-            {id === 'release' && !!status?.changes.length && <span>{status.changes.length}</span>}
-            {id === 'plan' && !!tasks.tasks?.length && <span>{tasks.tasks.length}</span>}
+            {id === 'changes' && !!status?.changes.length && <span>{status.changes.length}</span>}
+            {id === 'tasks' && !!tasks.tasks?.length && <span>{tasks.tasks.length}</span>}
           </button>
         ))}
       </nav>
-      {tab === 'income' && (
-        <RepositoryIncome
-          repositoryName={repository.name}
-          openRevenue={() => openHome?.('revenue')}
-        />
-      )}
       {status && !relocate ? (
         <>
           <div
-            hidden={tab !== 'release'}
+            hidden={tab !== 'changes'}
             className="repo-tab-content"
-            style={tab !== 'release' ? { display: 'none' } : undefined}
+            style={tab !== 'changes' ? { display: 'none' } : undefined}
           >
-            <div className="repo-stage-bar" role="group" aria-label="Release views">
-              <button
-                type="button"
-                aria-pressed={releaseView === 'changes'}
-                onClick={() => setReleaseView('changes')}
-              >
-                Changes{!!status.changes.length && <span>{status.changes.length}</span>}
-              </button>
-              <button
-                type="button"
-                aria-pressed={releaseView === 'dependencies'}
-                onClick={() => setReleaseView('dependencies')}
-              >
-                Dependencies
-              </button>
-              <button type="button" className="ml-auto" onClick={() => openHome?.('app-store')}>
-                App Store
-              </button>
-            </div>
-            <div
-              className="repo-release-changes"
-              style={releaseView !== 'changes' ? { display: 'none' } : undefined}
-            >
+            <div className="repo-release-changes">
               <RepositoryToolbar
                 repository={repository}
                 status={status}
@@ -408,73 +373,73 @@ export function RepositoryWorkspace({
                 </button>
               </div>
             </div>
-            {releaseView === 'dependencies' && (
+          </div>
+          {tab === 'dependencies' && (
+            <div className="repo-tab-content">
               <RepositoryDependencies
                 key={`${status.path}:${status.branch}:${status.head}`}
                 repositoryId={repository.id}
                 prepareTask={prepareTask}
               />
-            )}
-          </div>
-          {tab === 'understand' && (
-            <div className="repo-tab-content">
-              <div className="repo-stage-bar" role="group" aria-label="Understand views">
-                <button
-                  type="button"
-                  aria-pressed={understandView === 'overview'}
-                  onClick={() => setUnderstandView('overview')}
-                >
-                  Overview
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={understandView === 'screens'}
-                  onClick={() => setUnderstandView('screens')}
-                >
-                  Screens
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={understandView === 'flows'}
-                  onClick={() => setUnderstandView('flows')}
-                >
-                  Flows
-                </button>
-              </div>
-              {understandView === 'overview' ? (
-                <UnderstandOverview
-                  repositoryId={repository.id}
-                  prepareTask={prepareTask}
-                  open={setUnderstandView}
-                />
-              ) : understandView === 'screens' ? (
-                <RepositoryScreens repositoryId={repository.id} prepareTask={prepareTask} />
-              ) : (
-                <RepositoryFlows
-                  repositoryId={repository.id}
-                  head={status.head}
-                  prepareTask={prepareTask}
-                  initialMode="flows"
-                />
-              )}
             </div>
           )}
-          {tab === 'test' && (
-            <RepositoryQA
-              repositoryId={repository.id}
-              status={status}
-              prepareTask={prepareTask}
-              initialView="overview"
-              openUnderstand={(view) => {
-                setUnderstandView(view)
-                setTab('understand')
-              }}
-            />
+          {tab === 'overview' && (
+            <div className="repo-tab-content">
+              <UnderstandOverview
+                repositoryId={repository.id}
+                prepareTask={prepareTask}
+                open={openTestsPage}
+              />
+            </div>
           )}
+          {tab === 'tests' &&
+            (testsPage ? (
+              <div className="repo-tab-content">
+                <div className="repo-stage-bar" role="group" aria-label="Test page">
+                  <button type="button" onClick={() => setTestsPage('')}>
+                    ← All tests
+                  </button>
+                  <span className="repo-stage-title">
+                    {testsPages.find((page) => page.id === testsPage)?.label}
+                  </span>
+                </div>
+                {testsPage === 'screens' ? (
+                  <RepositoryScreens repositoryId={repository.id} prepareTask={prepareTask} />
+                ) : testsPage === 'flows' ? (
+                  <RepositoryFlows
+                    repositoryId={repository.id}
+                    head={status.head}
+                    prepareTask={prepareTask}
+                    initialMode="flows"
+                  />
+                ) : (
+                  <QaWorkspace
+                    accountId={link?.accountId ?? 'workspace'}
+                    projects={[]}
+                    retry={() => void controller.refresh()}
+                    openCode={() => setTab('changes')}
+                    only={{
+                      projectId: link?.projectId ?? '',
+                      projectName: projectName ?? '',
+                      repository,
+                    }}
+                    section={testsPage === 'screen-map' ? 'screens' : 'runs'}
+                  />
+                )}
+              </div>
+            ) : (
+              <RepositoryQA
+                repositoryId={repository.id}
+                status={status}
+                prepareTask={prepareTask}
+                initialView="overview"
+                openPage={setTestsPage}
+              />
+            ))}
           <div
-            hidden={tab !== 'plan'}
+            hidden={tab !== 'tasks'}
             className="repo-tab-content repo-tasks-tab"
-            style={tab !== 'plan' ? { display: 'none' } : undefined}
+            style={tab !== 'tasks' ? { display: 'none' } : undefined}
           >
             <RepositoryTasks
               target={target}
@@ -483,10 +448,7 @@ export function RepositoryWorkspace({
               status={status}
               draft={taskDraft}
               setDraft={setTaskDraft}
-              reviewChanges={() => {
-                setReleaseView('changes')
-                setTab('release')
-              }}
+              reviewChanges={() => setTab('changes')}
             />
           </div>
         </>

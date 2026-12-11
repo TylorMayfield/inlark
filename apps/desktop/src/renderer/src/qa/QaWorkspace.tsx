@@ -1,6 +1,7 @@
 import { IconButton, Select } from '@inlark/ui'
 import { ChevronRight, GitBranch, Play, Plus, RefreshCw, Search, X } from '@inlark/ui/icons'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import type { Repository } from '@inlark/core'
 import type { Project } from '../Projects'
 import { codeRepositories } from '../CodeProjects'
 import { stringPreference, useRepositoryPreference } from '../repositories/useRepositoryPreference'
@@ -71,6 +72,8 @@ export function QaWorkspace({
   error = false,
   retry,
   openCode,
+  only,
+  section,
 }: {
   accountId: string
   projects: Project[]
@@ -78,21 +81,40 @@ export function QaWorkspace({
   error?: boolean
   retry: () => void
   openCode: (location?: { projectId: string; repositoryId: string }) => void
+  /** Show one repository's evidence, inside its Tests tab, without the app picker. */
+  only?: { projectId: string; projectName: string; repository: Repository }
+  /** Show one section without the section tabs. */
+  section?: QaHubTab
 }) {
   const apps = useMemo(
-    () => [
-      ...new Map(
-        codeRepositories(projects).map(({ project, repository }) => [
-          repository.id,
-          { repository, projectId: project.id, projectName: project.name },
-        ]),
-      ).values(),
-    ],
-    [projects],
+    () =>
+      only
+        ? [
+            {
+              repository: only.repository,
+              projectId: only.projectId,
+              projectName: only.projectName,
+            },
+          ]
+        : [
+            ...new Map(
+              codeRepositories(projects).map(({ project, repository }) => [
+                repository.id,
+                { repository, projectId: project.id, projectName: project.name },
+              ]),
+            ).values(),
+          ],
+    [projects, only?.projectId, only?.projectName, only?.repository],
   )
   const portfolio = useQaPortfolio(apps)
   const [scope, setScope] = useRepositoryPreference(accountId, 'qa-app', '', stringPreference)
-  const [tab, setTab] = useRepositoryPreference<QaHubTab>(accountId, 'qa-tab', 'overview', qaHubTab)
+  const [storedTab, setTab] = useRepositoryPreference<QaHubTab>(
+    accountId,
+    'qa-tab',
+    'overview',
+    qaHubTab,
+  )
+  const tab = section ?? storedTab
   const [query, setQuery] = useState('')
   const [clearedHistory, setClearedHistory] = useRepositoryPreference<string[]>(
     accountId,
@@ -329,6 +351,17 @@ export function QaWorkspace({
   const flowEntries = entries
     .filter((entry): entry is Extract<QaEntry, { kind: 'flow' }> => entry.kind === 'flow')
     .filter((entry) => matching(`${entry.title} ${entry.value.goal} ${appName(entry.appId)}`))
+  const search = tab !== 'overview' && (
+    <label className="input-group qa-hub-search">
+      <Search size={13} aria-hidden />
+      <input
+        aria-label={`Search QA ${tab}`}
+        placeholder={`Find ${tab}…`}
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+      />
+    </label>
+  )
   return (
     <section
       className="qa-hub"
@@ -348,20 +381,23 @@ export function QaWorkspace({
       }}
     >
       <header className="qa-hub-header">
-        <h1>QA</h1>
-        <Select
-          aria-label="QA app filter"
-          value={activeScope}
-          options={[
-            { value: '', label: 'All apps' },
-            ...apps.map((app) => ({ value: app.repository.id, label: app.repository.name })),
-          ]}
-          onValueChange={(value) => {
-            setScope(value)
-            setSelection(null)
-            setQuery('')
-          }}
-        />
+        {!only && <h1>QA</h1>}
+        {!only && (
+          <Select
+            aria-label="QA app filter"
+            value={activeScope}
+            options={[
+              { value: '', label: 'All apps' },
+              ...apps.map((app) => ({ value: app.repository.id, label: app.repository.name })),
+            ]}
+            onValueChange={(value) => {
+              setScope(value)
+              setSelection(null)
+              setQuery('')
+            }}
+          />
+        )}
+        {section && search}
         <div className="qa-hub-header-actions">
           <IconButton
             label="Refresh QA results"
@@ -389,31 +425,24 @@ export function QaWorkspace({
           </button>
         </div>
       </header>
-      <nav className="qa-hub-tabs" aria-label="QA sections">
-        {tabs.map((item) => (
-          <button
-            type="button"
-            key={item.id}
-            aria-current={tab === item.id ? 'page' : undefined}
-            onClick={() => changeTab(item.id)}
-          >
-            {item.label}
-            {item.id === 'findings' && issues.length > 0 && <span>{issues.length}</span>}
-            {item.id === 'runs' && running.length > 0 && <span>{running.length} running</span>}
-          </button>
-        ))}
-        {tab !== 'overview' && (
-          <label className="input-group qa-hub-search">
-            <Search size={13} aria-hidden />
-            <input
-              aria-label={`Search QA ${tab}`}
-              placeholder={`Find ${tab}…`}
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-            />
-          </label>
-        )}
-      </nav>
+      {!section && (
+        <nav className="qa-hub-tabs" aria-label="QA sections">
+          {!section &&
+            tabs.map((item) => (
+              <button
+                type="button"
+                key={item.id}
+                aria-current={tab === item.id ? 'page' : undefined}
+                onClick={() => changeTab(item.id)}
+              >
+                {item.label}
+                {item.id === 'findings' && issues.length > 0 && <span>{issues.length}</span>}
+                {item.id === 'runs' && running.length > 0 && <span>{running.length} running</span>}
+              </button>
+            ))}
+          {!section && search}
+        </nav>
+      )}
       <div
         className="qa-hub-body"
         data-detail={(!!selectedEntry && !!selectedSnapshot) || !!selectedRoute || undefined}

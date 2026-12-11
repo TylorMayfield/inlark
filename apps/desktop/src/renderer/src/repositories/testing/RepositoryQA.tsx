@@ -13,6 +13,7 @@ import {
   ChevronDown,
   ChevronRight,
   GitBranch,
+  Monitor,
   Play,
   Plus,
   RefreshCw,
@@ -54,6 +55,15 @@ const views: { id: QaView; label: string; icon: IconComponent }[] = [
   { id: 'maestro', label: 'Maestro device tests', icon: Play },
   { id: 'exploratory', label: 'Exploratory testing', icon: Shuffle },
   { id: 'checks', label: 'All checks & history', icon: Terminal },
+]
+
+/** Pages the repository shows in place of the test views, opened from the same menu. */
+export type TestsPage = 'screens' | 'flows' | 'screen-map' | 'run-history'
+export const testsPages: { id: TestsPage; label: string; icon: IconComponent }[] = [
+  { id: 'screens', label: 'Screens', icon: Monitor },
+  { id: 'flows', label: 'User flows', icon: Shuffle },
+  { id: 'screen-map', label: 'Screen map', icon: Monitor },
+  { id: 'run-history', label: 'Run history', icon: Terminal },
 ]
 
 function SourceRow({
@@ -130,14 +140,14 @@ export function RepositoryQA({
   status,
   prepareTask,
   initialView = 'overview',
-  openUnderstand,
+  openPage,
 }: {
   repositoryId: string
   status: LocalRepositoryStatus
   prepareTask: (draft: RepositoryTaskDraft) => void
   initialView?: QaView
-  /** Screens and flows are documentation, so they live under Understand. */
-  openUnderstand?: (view: 'screens' | 'flows') => void
+  /** Opens one of the repository's other test pages in place of these views. */
+  openPage?: (page: TestsPage) => void
 }) {
   const services = useRepositoryServices()
   const cache = useRepositoryCache()
@@ -151,7 +161,7 @@ export function RepositoryQA({
   )
   const view: QaView = storedView === 'screens' || storedView === 'flows' ? 'overview' : storedView
   const setView = (next: QaView) => {
-    if (next === 'screens' || next === 'flows') openUnderstand?.(next)
+    if (next === 'screens' || next === 'flows') openPage?.(next)
     else setStoredView(next)
   }
   const [flowResource, setFlows] = useState<
@@ -276,6 +286,18 @@ export function RepositoryQA({
                   {view === id && <Check size={12} className="ml-auto" aria-hidden />}
                 </MenuItem>
               ))}
+              {openPage && (
+                <div className="menu-label px-2.5 pt-2.5 pb-1 text-[11px] text-muted">
+                  Screens & history
+                </div>
+              )}
+              {openPage &&
+                testsPages.map(({ id, label, icon: Icon }) => (
+                  <MenuItem key={id} onClick={() => openPage(id)}>
+                    <Icon size={14} aria-hidden />
+                    {label}
+                  </MenuItem>
+                ))}
             </Dropdown>
           </h2>
           <span className="qa-branch" title={status.branch ?? 'Detached HEAD'}>
@@ -538,7 +560,7 @@ export function RepositoryQA({
             head={status.head}
             prepareTask={prepareTask}
             initialMode="explorations"
-            openFlows={() => openUnderstand?.('flows')}
+            openFlows={() => openPage?.('flows')}
           />
         </>
       )}
