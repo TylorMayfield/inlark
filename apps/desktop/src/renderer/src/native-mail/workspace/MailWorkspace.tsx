@@ -30,6 +30,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type ComponentProps,
   type ReactNode,
 } from 'react'
 import { lazyScreen, preloadScreens } from '../../lazy-screen'
@@ -108,7 +109,8 @@ import {
   visibleConversation,
 } from '../../gmail-conversation'
 
-import { NativeComposer as Composer } from '../compose/NativeComposer'
+import { NativeComposer as Composer, type HeldMessage } from '../compose/NativeComposer'
+import { forgetHeldMessage, noteHeldMessage, takeUnsentNotice } from '../compose/unsent-notice'
 import { button, muted } from '../controls'
 import { addresses, messageText, when } from '../formatting'
 import { RowUnsubscribeButton } from '../inbox/RowUnsubscribeButton'
@@ -150,6 +152,11 @@ async function requested(load: () => Promise<NativeList>): Promise<NativeList> {
   return { ...(await load()), requestedAt }
 }
 const pageSize = nativeMailPageSize
+/** What a composer was opened with. A message on its way out keeps it wherever the user goes. */
+type ComposerSource = Pick<
+  ComponentProps<typeof Composer>,
+  'client' | 'accountId' | 'identities' | 'gmailMode' | 'seed' | 'loadedDraft'
+>
 export function MailWorkspace({
   client: defaultClient,
   session,
@@ -220,6 +227,11 @@ export function MailWorkspace({
     mailCache.changes.getSnapshot,
   )
   const [composeEpoch, setComposeEpoch] = useState(0)
+  /** The message being sent, or back on screen after undo or a failure. */
+  const [outgoing, setOutgoing] = useState<{ source: ComposerSource; leaving: boolean }>()
+  const held = useRef<{ message: HeldMessage; activityId: number } | null>(null)
+  /** A composer asked for while the last message was still going out. */
+  const composeNext = useRef<{ accountId: string; seed?: ComposeSeed } | null>(null)
   const [sendBusy, setSendBusy] = useState(false)
   const [notice, showNotice] = useState('')
   const [problem, setProblem] = useState('')
@@ -681,7 +693,7 @@ export function MailWorkspace({
   } = selection
   const mailActionBusy = bulkBusy || pendingChanges.length > 0
   const messageFocus = useMessageFocus(messageList, accountId, queryFolder, pendingChanges)
-  const { changeSelection, changeMessage } = useMailActions({
+  const { changeSelection, changeMessage, markOpened } = useMailActions({
     accountId,
     provider,
     writable: account?.isReadOnly === false,
@@ -699,6 +711,19 @@ export function MailWorkspace({
     canArchive,
     prepareRemoval,
   })
+  // Once for each time a message is opened, so marking it unread again while reading sticks.
+  const markedOpen = useRef('')
+  useEffect(() => {
+    if (!selected) markedOpen.current = ''
+    if (!selected || message.value?.id !== selected || markedOpen.current === threadKey) return
+    markedOpen.current = threadKey
+    markOpened(message.value)
+  })
+  useEffect(() => {
+    if (held.current) return
+    const unsent = takeUnsentNotice(accountId)
+    if (unsent) setProblem(unsent)
+  }, [accountId])
   const rowActions: MessageRowActions | undefined =
     provider === 'gmail' && account?.isReadOnly === false
       ? {
@@ -853,25 +878,62 @@ export function MailWorkspace({
     editor.querySelector<HTMLElement>('select, input, button')?.focus({ preventScroll: true })
   }, [editingFollowUp, selected])
 
-  /** Closes the message and puts the user back on its row. */
-  function returnToList() {
-    const id = selected
-    chooseMessage('')
+  function focusRow(...ids: (string | undefined)[]) {
     requestAnimationFrame(() => {
-      const row = Array.from(
+      const rows = Array.from(
         messageList.current?.querySelectorAll<HTMLButtonElement>('[data-mail-row]') ?? [],
-      ).find((element) => element.dataset.mailRow === id)
+      )
+      const row = ids
+        .map((id) => rows.find((element) => element.dataset.mailRow === id))
+        .find(Boolean)
       // The list was covered, so moving through messages may have left its row out of view.
       row?.focus({ preventScroll: true })
       row?.scrollIntoView({ block: 'nearest' })
     })
   }
-  const position = selectableEntries.findIndex((item) => item.id === selected)
-  const neighbour = (offset: number) => {
-    const item = position < 0 ? undefined : selectableEntries[position + offset]
-    return item && (() => chooseMessage(item.id))
+  // Reading a message can move it to another group. Next and previous keep to the order the
+  // list had when the first one was opened.
+  const readingOrder = useRef<string[]>([])
+  const listed = selectableEntries.map((item) => item.id)
+  const order = selected && readingOrder.current.includes(selected) ? readingOrder.current : listed
+  const position = order.indexOf(selected)
+  const neighbourId = (direction: 1 | -1) => {
+    if (position < 0) return undefined
+    const side = direction === 1 ? order.slice(position + 1) : order.slice(0, position).reverse()
+    return side.find((id) => listed.includes(id))
+  }
+  const neighbour = (direction: 1 | -1) => {
+    const id = neighbourId(direction)
+    return id === undefined ? undefined : () => chooseMessage(id)
   }
   const messageStep = { previous: neighbour(-1), next: neighbour(1) }
+  /** Closes the message and puts the user back on its row. */
+  function returnToList() {
+    const ids = [selected, neighbourId(1), neighbourId(-1)]
+    chooseMessage('')
+    focusRow(...ids)
+  }
+  /** Archives or trashes the open message, then moves to the row that takes its place. */
+  function removeOpened(action: 'archive' | 'trash') {
+    const ids = [neighbourId(1), neighbourId(-1)]
+    void changeMessage(action)
+    if (!showProjects) focusRow(...ids)
+  }
+  async function respondTo(mode: ResponseMode, focusedId?: string) {
+    if (!focusedId) return respond(mode)
+    if (!canCompose || provider !== 'gmail') return
+    const identity = readerIdentity.current
+    try {
+      const source = await mailCache.client.fetchQuery({
+        queryKey: nativeMailKeys.message(provider, accountId, focusedId),
+        queryFn: () => client.message(accountId, focusedId),
+      })
+      if (readerIdentity.current === identity) await respond(mode, source)
+    } catch {
+      if (readerIdentity.current === identity)
+        setProblem('Could not load that message to reply to. Try again.')
+    }
+  }
   useMailShortcuts({
     calendarOpen,
     settingsOpen,
@@ -892,10 +954,32 @@ export function MailWorkspace({
         ? (focusedId) => {
             if (checkedEntries.length) void changeSelection('trash')
             else {
-              const item = entries.find((entry) => entry.id === (focusedId || selected))
-              void changeMessage('trash', item)
+              if (!focusedId && selected) removeOpened('trash')
+              else
+                void changeMessage(
+                  'trash',
+                  entries.find((entry) => entry.id === focusedId),
+                )
             }
           }
+        : undefined,
+    organize:
+      rowActions && !disconnecting
+        ? (action, focusedId) => {
+            if (checkedEntries.length)
+              void changeSelection(action === 'archive' ? action : bulkActions[action])
+            else if (focusedId)
+              void changeMessage(
+                action,
+                entries.find((entry) => entry.id === focusedId),
+              )
+            else if (selected && action === 'archive') removeOpened(action)
+            else if (selected) void changeMessage(action)
+          }
+        : undefined,
+    reply:
+      provider === 'gmail' && canCompose
+        ? (mode, focusedId) => void respondTo(mode, focusedId)
         : undefined,
     codex: !compose && !disconnecting ? codexControls?.open : undefined,
     undo: !compose && !disconnecting ? () => mailCache.activity.undoLatest(accountId) : undefined,
@@ -905,6 +989,8 @@ export function MailWorkspace({
     setMessageDialog(undefined)
     if (id) clearSelection()
     mailSearch.rememberMessage(id, selected)
+    if (id && !readingOrder.current.includes(id)) readingOrder.current = listed
+    if (!id) readingOrder.current = []
     setActiveFollowUp('')
     setEditingFollowUp('')
     setThreadExpansion({ threadKey: '', before: 0, after: 0 })
@@ -995,11 +1081,67 @@ export function MailWorkspace({
     onNavigateMail?.()
     navigation.closePanel()
     setSettingsSection(null)
+    openComposer(seed)
+  }
+  function openComposer(seed?: ComposeSeed) {
     setNotice('')
+    if (held.current) {
+      // There is one draft at a time, so the last message goes now and this one opens after it.
+      composeNext.current = { accountId, seed }
+      held.current.message.sendNow()
+      return
+    }
+    setOutgoing(undefined)
     setComposeSeed(seed)
     setComposeEpoch((epoch) => epoch + 1)
     setCompose(true)
   }
+  /** What happens to a message between pressing Send and Gmail accepting it. */
+  const sending = (source: ComposerSource) => ({
+    onHold: (message: HeldMessage) => {
+      const activityId = mailCache.activity.start({
+        accountId: source.accountId,
+        subject: message.subject || '(No subject)',
+        text: 'Sending message…',
+      })
+      mailCache.activity.offerUndo(activityId, () => void message.undo())
+      held.current = { message, activityId }
+      noteHeldMessage(source.accountId, message)
+      setOutgoing({ source, leaving: true })
+      setCompose(false)
+    },
+    onDelivering: () => {
+      forgetHeldMessage(source.accountId)
+      if (held.current) mailCache.activity.withdrawUndo(held.current.activityId)
+    },
+    onReturn: () => {
+      forgetHeldMessage(source.accountId)
+      if (held.current) mailCache.activity.discard(held.current.activityId)
+      held.current = null
+      composeNext.current = null
+      onNavigateMail?.()
+      setSettingsSection(null)
+      navigation.closePanel()
+      if (readerIdentity.current.accountId !== source.accountId) switchAccount(source.accountId)
+      setOutgoing({ source, leaving: false })
+      setCompose(true)
+    },
+    onSent: (detail: string) => {
+      if (held.current)
+        mailCache.activity.finish(held.current.activityId, {
+          state: 'success',
+          text: 'Message sent.',
+          detail,
+        })
+      held.current = null
+      setOutgoing(undefined)
+      setDraftRevision((value) => value + 1)
+      setRefresh((value) => value + 1)
+      const next = composeNext.current
+      composeNext.current = null
+      if (next && readerIdentity.current.accountId === next.accountId) openComposer(next.seed)
+    },
+  })
   const responseRequest = useRef(0)
   async function respond(mode: ResponseMode, source = message.value) {
     if (!canCompose || !source || provider !== 'gmail') return
@@ -1025,11 +1167,9 @@ export function MailWorkspace({
       }
     }
     if (!isCurrent()) return
-    setComposeSeed(
+    openComposer(
       responseDraft(mode, source, messageText(source), when(source.receivedAt), ownAddresses),
     )
-    setComposeEpoch((epoch) => epoch + 1)
-    setCompose(true)
   }
 
   function askCodexAbout(source: NativeBody) {
@@ -1074,10 +1214,7 @@ export function MailWorkspace({
               )
               if (!seed.draft.recipient) throw new Error('This message has no valid reply address.')
               seed.draft.body = body.trim() + seed.draft.body
-              setNotice('')
-              setComposeSeed(seed)
-              setComposeEpoch((epoch) => epoch + 1)
-              setCompose(true)
+              openComposer(seed)
             }
           : undefined,
     })
@@ -1249,10 +1386,10 @@ export function MailWorkspace({
             ? [
                 {
                   id: 'archive',
-                  label: 'Archive',
+                  label: 'Archive (E)',
                   icon: <Archive size={16} aria-hidden />,
                   disabled: readerActionDisabled,
-                  onSelect: () => void changeMessage('archive'),
+                  onSelect: () => removeOpened('archive'),
                 },
               ]
             : []),
@@ -1264,13 +1401,13 @@ export function MailWorkspace({
                   icon: <Trash2 size={16} aria-hidden />,
                   danger: true,
                   disabled: readerActionDisabled,
-                  onSelect: () => void changeMessage('trash'),
+                  onSelect: () => removeOpened('trash'),
                 },
               ]
             : []),
           {
             id: 'read',
-            label: message.value.keywords?.$seen ? 'Mark as unread' : 'Mark as read',
+            label: message.value.keywords?.$seen ? 'Mark as unread (U)' : 'Mark as read (U)',
             icon: message.value.keywords?.$seen ? (
               <Mail size={16} aria-hidden />
             ) : (
@@ -1296,6 +1433,18 @@ export function MailWorkspace({
             : []),
         ]
       : []
+  const composer: ComposerSource | undefined =
+    outgoing?.source ??
+    (identities.value && draftReady
+      ? {
+          client,
+          accountId,
+          identities: identities.value,
+          gmailMode: provider === 'gmail',
+          seed: composeSeed,
+          loadedDraft: provider === 'gmail' ? draftResult.value : undefined,
+        }
+      : undefined)
   const searchBar = (
     <MailSearchForm
       search={mailSearch}
@@ -1577,16 +1726,7 @@ export function MailWorkspace({
                 onRefresh={() => setRefresh((value) => value + 1)}
                 onSearch={focusSearch}
                 searchBar={searchBar}
-                onCompose={
-                  canCompose
-                    ? () => {
-                        setNotice('')
-                        setComposeSeed(undefined)
-                        setComposeEpoch((value) => value + 1)
-                        setCompose(true)
-                      }
-                    : undefined
-                }
+                onCompose={canCompose ? () => openComposer() : undefined}
                 onReminder={(id) => {
                   const entry = due.find((item) => item.id === id)
                   if (entry) void chooseFollowUp(entry)
@@ -1603,10 +1743,8 @@ export function MailWorkspace({
                 }
                 reopen={() => {
                   if (!canCompose) return
-                  setNotice('')
-                  setComposeSeed(undefined)
-                  setComposeEpoch((value) => value + 1)
-                  setCompose(true)
+                  // The draft on its way out is this one, so reopening it calls it back.
+                  if (!held.current?.message.undo()) openComposer()
                 }}
                 retry={() => {
                   if (draftSupport.error) setDraftSupportRevision((value) => value + 1)
@@ -1623,11 +1761,11 @@ export function MailWorkspace({
                 compose={
                   canCompose
                     ? (recipient) => {
-                        setNotice('')
-                        setComposeSeed({ mode: 'new', draft: { ...blankGmailDraft(), recipient } })
-                        setComposeEpoch((epoch) => epoch + 1)
                         navigation.closePanel()
-                        setCompose(true)
+                        openComposer({
+                          mode: 'new',
+                          draft: { ...blankGmailDraft(), recipient },
+                        })
                       }
                     : undefined
                 }
@@ -1748,32 +1886,7 @@ export function MailWorkspace({
                   }
                 />
                 {compose ? (
-                  identities.value && draftReady ? (
-                    <Composer
-                      client={client}
-                      accountId={accountId}
-                      identities={identities.value}
-                      gmailMode={provider === 'gmail'}
-                      scheduleMessage={
-                        provider === 'gmail' && draftSupport.value === true
-                          ? addScheduled
-                          : undefined
-                      }
-                      seed={composeSeed}
-                      loadedDraft={provider === 'gmail' ? draftResult.value : undefined}
-                      close={() => {
-                        setCompose(false)
-                        setDraftRevision((value) => value + 1)
-                      }}
-                      busyChange={setSendBusy}
-                      onSent={(text) => {
-                        setNotice(text)
-                        setCompose(false)
-                        setDraftRevision((value) => value + 1)
-                        setRefresh((n) => n + 1)
-                      }}
-                    />
-                  ) : (
+                  composer ? null : (
                     <section className="p-5">
                       <p className={muted}>
                         {draftSupport.error || draftResult.error
@@ -1864,6 +1977,27 @@ export function MailWorkspace({
                   </NativeReader>
                 ) : null}
               </>
+            )}
+            {composer && (compose || outgoing?.leaving) && (
+              <Composer
+                key={composeEpoch}
+                {...composer}
+                {...sending(composer)}
+                hidden={!compose}
+                scheduleMessage={
+                  composer.accountId === accountId &&
+                  provider === 'gmail' &&
+                  draftSupport.value === true
+                    ? addScheduled
+                    : undefined
+                }
+                close={() => {
+                  setCompose(false)
+                  setOutgoing(undefined)
+                  setDraftRevision((value) => value + 1)
+                }}
+                busyChange={setSendBusy}
+              />
             )}
           </div>
         </div>

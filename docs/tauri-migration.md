@@ -113,14 +113,19 @@ server does not confirm the outcome, a reopened draft is locked against resend.
 Check Gmail Sent before discarding it or starting a new message. A definite
 rejection unlocks the draft; confirmed submission clears the recovery copy.
 
+**Send** saves the draft, closes the composer and waits five seconds before submitting. **Undo**
+or Z brings the message back. Opening another composer sends the waiting message first. If
+inlark is closed during the wait, the message is not sent; the next launch says so. Where
+drafts aren't saved (Windows and JMAP), its text is lost.
+
 ## Gmail Cc, Bcc and Schedule Send
 
-Use **Cc/Bcc** beside the To field to show both copy fields. Send review lists
-each group separately. Gmail's SMTP delivery includes Bcc recipients in the
+Use **Cc/Bcc** beside the To field to show both copy fields. The schedule
+screen lists each group separately. Gmail's SMTP delivery includes Bcc recipients in the
 envelope but does not put their addresses in the delivered message headers.
 Keep at least one To address and use each address only once.
 
-Choose **Schedule send** at review and confirm the local date and time.
+Choose **Schedule send** beside Send and confirm the local date and time.
 **Scheduled** in the sidebar shows the queue and lets you cancel before
 submission. On macOS and Linux, the queue is saved locally per Gmail account
 (OS-private plaintext, not synced or encrypted). There is no sending while

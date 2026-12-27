@@ -58,7 +58,7 @@ export function ScheduledOutbox({
       )}
       {ready && !entries.length && !error && (
         <p className={muted}>
-          No scheduled messages. Choose Schedule send when reviewing a new message.
+          No scheduled messages. Choose Schedule send when writing a new message.
         </p>
       )}
       <ul className="grid gap-2">

@@ -12,6 +12,8 @@ export type NativePendingChange = {
   threadId: string
   change: NativeMessageChange
   conversation?: { threadId: string; folderId: string }
+  /** Marking an opened message as read. It never holds up something the user asks for. */
+  quiet?: boolean
 }
 
 export function projectNativeChange<T>(
@@ -77,6 +79,7 @@ export class NativeMailChanges {
   isBusy = (accountId: string, message: NativeMessage) =>
     this.pending.some(
       (entry) =>
+        !entry.quiet &&
         entry.accountId === accountId &&
         (entry.emailId === message.id || entry.threadId === message.threadId),
     )

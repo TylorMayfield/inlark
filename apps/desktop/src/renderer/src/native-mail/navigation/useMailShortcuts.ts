@@ -1,5 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react'
 
+const organizeKeys: Record<string, 'archive' | 'star' | 'read'> = {
+  e: 'archive',
+  s: 'star',
+  u: 'read',
+}
+const replyKeys: Record<string, 'reply' | 'replyAll'> = { r: 'reply', a: 'replyAll' }
+
 export function useMailShortcuts(options: {
   calendarOpen: boolean
   settingsOpen: boolean
@@ -13,6 +20,9 @@ export function useMailShortcuts(options: {
   compose: () => void
   closeReader?: () => void
   trash?: (focusedId?: string) => void
+  /** Archives, stars or toggles read on the focused row, or the open message without one. */
+  organize?: (action: 'archive' | 'star' | 'read', focusedId?: string) => void
+  reply?: (mode: 'reply' | 'replyAll', focusedId?: string) => void
   codex?: () => void
   undo?: () => void
   /** Moves to the next or previous message while an open one covers the list. */
@@ -97,15 +107,23 @@ export function useMailShortcuts(options: {
         event.target.closest('input, textarea, select, [contenteditable]')
       )
         return
-      if (key === 'delete' || key === 'backspace') {
-        if (event.repeat || !state.trash) return
+      const act =
+        key === 'delete' || key === 'backspace'
+          ? state.trash
+          : key in organizeKeys
+            ? state.organize?.bind(null, organizeKeys[key])
+            : key in replyKeys
+              ? state.reply?.bind(null, replyKeys[key])
+              : undefined
+      if (act) {
+        if (event.repeat) return
         const focusedRow = document.activeElement?.closest('.native-mail-row')
         const focusedId =
           focusedRow && state.list.current?.contains(focusedRow)
             ? focusedRow.querySelector<HTMLElement>('[data-mail-row]')?.dataset.mailRow
             : undefined
         event.preventDefault()
-        state.trash(focusedId)
+        act(focusedId)
         return
       }
       if (key !== 'j' && key !== 'k') return

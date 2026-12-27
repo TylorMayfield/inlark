@@ -30,6 +30,9 @@ directly.
   in the current folder and says so.
 - Reply, forward, mark read or unread, and archive messages without deleting them.
   Press Z or choose **Undo** to put archived or trashed mail back.
+- Send in one step. For five seconds, Z or **Undo** brings the message back exactly as it was.
+- Use single keys on the open or focused message: E archives, R replies, A replies to
+  everyone, S stars, and U switches between read and unread. Opening a message marks it read.
   Download or attach files explicitly.
 - Read in one calm column. The sidebar slides over when you press ⌘/Ctrl+\ or its
   button, and can be kept open. An open message replaces the list; J and K move to the

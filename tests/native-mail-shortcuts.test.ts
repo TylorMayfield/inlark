@@ -131,6 +131,48 @@ describe('native mail delete shortcut', () => {
     expect(step.mock.calls).toEqual([[1], [-1]])
   })
 
+  it.each([
+    ['e', 'archive'],
+    ['s', 'star'],
+    ['u', 'read'],
+  ])('organizes the focused or open message with %s', (key, action) => {
+    const organize = vi.fn()
+    mount({ organize })
+    press(key)
+    vi.stubGlobal('document', { activeElement: focusedRow })
+    press(key)
+    expect(organize.mock.calls).toEqual([
+      [action, undefined],
+      [action, 'focused-email'],
+    ])
+  })
+
+  it('replies with R and replies to everyone with A', () => {
+    const reply = vi.fn()
+    mount({ reply })
+    press('r')
+    press('a')
+    expect(reply.mock.calls).toEqual([
+      ['reply', undefined],
+      ['replyAll', undefined],
+    ])
+  })
+
+  it.each([{ metaKey: true }, { ctrlKey: true }, { repeat: true }])(
+    'leaves letters alone while typing, held down, or pressed with %j',
+    (flags) => {
+      const organize = vi.fn()
+      const reply = vi.fn()
+      mount({ organize, reply })
+      for (const key of ['e', 's', 'u', 'r', 'a']) {
+        press(key, flags)
+        press(key, { target: new ElementStub('textarea') })
+      }
+      expect(organize).not.toHaveBeenCalled()
+      expect(reply).not.toHaveBeenCalled()
+    },
+  )
+
   it('passes the focused message in the current list to the trash action', () => {
     mount()
     vi.stubGlobal('document', { activeElement: focusedRow })

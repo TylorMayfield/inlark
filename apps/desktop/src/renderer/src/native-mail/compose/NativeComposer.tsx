@@ -40,11 +40,28 @@ import { useReplyConversation } from './useReplyConversation'
 import { ReplyConversation } from './ReplyConversation'
 import '../../composer.css'
 
+/** How long a sent message can still be called back. */
+const undoSendDelay = 5000
+
+/** A message on its way out. Until it goes, it can be called back exactly as it was. */
+export type HeldMessage = {
+  subject: string
+  saved: boolean
+  files: number
+  sendNow: () => void
+  /** False once the message has started sending. */
+  undo: () => boolean
+}
+
 export function NativeComposer({
   client,
   accountId,
   identities,
   close,
+  hidden,
+  onHold,
+  onDelivering,
+  onReturn,
   onSent,
   busyChange,
   loadedDraft,
@@ -56,6 +73,12 @@ export function NativeComposer({
   accountId: string
   identities: NativeIdentity[]
   close: () => void
+  /** The message is on its way out. It stays mounted, so undo or a failure brings it back whole. */
+  hidden: boolean
+  onHold: (message: HeldMessage) => void
+  onDelivering: () => void
+  /** Puts the composer back on screen, after undo or when the message wasn’t sent. */
+  onReturn: () => void
   onSent: (text: string) => void
   busyChange: (busy: boolean) => void
   loadedDraft?: GmailDraft | null
@@ -97,7 +120,6 @@ export function NativeComposer({
   const [files, setFiles] = useState<File[]>([])
   const [includedOriginals, setIncludedOriginals] = useState(false)
   const originalAttachments = loadedDraft ? undefined : seed?.original
-  const [showSchedule, setShowSchedule] = useState(false)
   const [sendTime, setSendTime] = useState('')
   const [status, setStatus] = useState(
     loadedDraft?.submissionPending
@@ -108,8 +130,9 @@ export function NativeComposer({
         ? 'Your other draft is still open. Finish it or discard it, then try again.'
         : '',
   )
-  /** What to fix before this message can be reviewed. Editing the message clears it. */
+  /** What to fix before this message can be sent. Editing the message clears it. */
   const [invalid, setInvalid] = useState('')
+  /** Choosing when to send, with the message laid out to check. */
   const [confirm, setConfirm] = useState(false)
   const [busy, setBusy] = useState(false)
   const [uncertain, setUncertain] = useState(loadedDraft?.submissionPending ?? false)
@@ -250,6 +273,7 @@ export function NativeComposer({
   useEffect(() => {
     function escape(event: KeyboardEvent) {
       if (
+        hidden ||
         event.key !== 'Escape' ||
         event.defaultPrevented ||
         event.isComposing ||
@@ -263,7 +287,6 @@ export function NativeComposer({
       if (busy) return
       if (confirm) {
         setConfirm(false)
-        setShowSchedule(false)
         requestAnimationFrame(() => document.getElementById('native-compose-message')?.focus())
       } else void closeDraft(!local)
     }
@@ -271,12 +294,13 @@ export function NativeComposer({
     return () => window.removeEventListener('keydown', escape)
   })
 
-  function review(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if (uncertain) return
+  /** Checks the message, pointing at what to fix. */
+  function ready() {
+    if (uncertain) return false
     const refuse = (text: string, field: string) => {
       setInvalid(text)
       document.getElementById(field)?.focus()
+      return false
     }
     if (!recipient.trim()) return refuse('Add a recipient before sending.', 'native-compose-to')
     if (!recipients)
@@ -290,92 +314,121 @@ export function NativeComposer({
       )
     if (!identity) {
       setInvalid('Choose the address to send this message from.')
-      return
+      return false
     }
     if (!messageBody.trim() && quote?.mode !== 'forward' && !files.length)
       return refuse('Write a message or attach a file before sending.', 'native-compose-message')
     setInvalid('')
     setStatus('')
+    return true
+  }
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!confirm && ready()) void send()
+  }
+  function chooseTime() {
+    if (!ready()) return
     setConfirm(true)
     requestAnimationFrame(() => document.getElementById('native-compose-review')?.focus())
   }
+  const release = () => {
+    sending.current = false
+    setBusy(false)
+    busyChange(false)
+  }
+  /** Saves the message, then hands it over to be sent once the time to undo has passed. */
   async function send() {
-    if (
-      sending.current ||
-      uncertain ||
-      !confirm ||
-      !recipients ||
-      !identity ||
-      (!body.trim() && !files.length)
-    )
-      return
+    if (sending.current || uncertain || !recipients || !identity) return
     sending.current = true
     setBusy(true)
     busyChange(true)
-    let sendStarted = false
-    let staged: NativeAttachmentBytes[] = []
+    const staged: NativeAttachmentBytes[] = []
     try {
+      // Problems with a file or the saved copy show here, before the message leaves the screen.
       for (const file of files) staged.push(await encodeAttachment(file))
       await queue.current
-      if (local) {
-        await gmailDrafts.save(accountId, latest.current)
-      }
-      sendStarted = true
+      if (local) await gmailDrafts.save(accountId, latest.current)
+    } catch {
+      if (staged.length === files.length) setSaveState('error')
+      setStatus(
+        staged.length !== files.length
+          ? 'An attached file could not be read. The message was not sent.'
+          : 'Could not save the recovery draft. The message was not sent.',
+      )
+      release()
+      return
+    }
+    let waiting = true
+    const deliverNow = () => {
+      if (!waiting) return
+      waiting = false
+      clearTimeout(timer)
+      onDelivering()
+      void deliver(recipients, staged)
+    }
+    const timer = setTimeout(deliverNow, undoSendDelay)
+    onHold({
+      subject,
+      saved: local,
+      files: files.length,
+      sendNow: deliverNow,
+      undo: () => {
+        if (!waiting) return false
+        waiting = false
+        clearTimeout(timer)
+        release()
+        onReturn()
+        requestAnimationFrame(() => document.getElementById('native-compose-message')?.focus())
+        return true
+      },
+    })
+  }
+  async function deliver(to: GmailRecipients, staged: NativeAttachmentBytes[]) {
+    try {
       const result = await client.send(
         accountId,
         identity,
-        recipients.to,
+        to.to,
         subject,
         body,
         gmailMode
           ? {
-              cc: recipients.cc,
-              bcc: recipients.bcc,
+              cc: to.cc,
+              bcc: to.bcc,
               ...(latest.current.threading ? { threading: latest.current.threading } : {}),
               ...(staged.length ? { attachments: staged } : {}),
             }
           : undefined,
       )
       if (result.status === 'submitted') {
+        release()
         onSent(sendStatus(result))
-      } else {
-        // The Gmail backend unlocks a pending draft only after definitive rejection.
-        // Verify the stored state instead of assuming that recovery succeeded.
-        let canRetry = result.status === 'rejected'
-        if (local && canRetry) {
-          try {
-            const recovery = await gmailDrafts.load(accountId)
-            canRetry = recovery !== null && !recovery.submissionPending
-          } catch {
-            canRetry = false
-          }
+        return
+      }
+      // The Gmail backend unlocks a pending draft only after definitive rejection.
+      // Verify the stored state instead of assuming that recovery succeeded.
+      let canRetry = result.status === 'rejected'
+      if (local && canRetry) {
+        try {
+          const recovery = await gmailDrafts.load(accountId)
+          canRetry = recovery !== null && !recovery.submissionPending
+        } catch {
+          canRetry = false
         }
-        setUncertain(!canRetry)
-        setStatus(
-          result.status === 'rejected' && !canRetry
-            ? sendStatus(result) + ' The local draft could not be unlocked.'
-            : sendStatus(result),
-        )
       }
+      setUncertain(!canRetry)
+      setStatus(
+        result.status === 'rejected' && !canRetry
+          ? sendStatus(result) + ' The local draft could not be unlocked.'
+          : sendStatus(result),
+      )
     } catch {
-      if (sendStarted) {
-        // A lost IPC response is ambiguous. Never retry automatically.
-        setUncertain(true)
-        setStatus('No submission response was received. Check Sent before sending again.')
-      } else {
-        setSaveState('error')
-        setStatus(
-          files.length && staged.length !== files.length
-            ? 'An attached file could not be read. The message was not sent.'
-            : 'Could not save the recovery draft. The message was not sent.',
-        )
-      }
-    } finally {
-      sending.current = false
-      setBusy(false)
-      busyChange(false)
-      setConfirm(false)
+      // A lost IPC response is ambiguous. Never retry automatically.
+      setUncertain(true)
+      setStatus('No submission response was received. Check Sent before sending again.')
     }
+    release()
+    onReturn()
   }
   async function schedule() {
     const sendAt = scheduledTime(sendTime)
@@ -428,7 +481,13 @@ export function NativeComposer({
           : PencilEdit
   const locked = confirm || busy || uncertain
   return (
-    <section aria-label="Compose message" className="native-composer" aria-busy={busy}>
+    <section
+      aria-label="Compose message"
+      className="native-composer"
+      aria-busy={busy}
+      inert={hidden}
+      style={hidden ? { display: 'none' } : undefined}
+    >
       <header className="native-compose-heading">
         <h2 className="compose-title">
           <Kind size={16} aria-hidden />
@@ -467,7 +526,7 @@ export function NativeComposer({
         className="native-compose-form"
         // Problems are explained in the composer instead of the browser’s own bubble.
         noValidate
-        onSubmit={review}
+        onSubmit={submit}
         onKeyDown={(event) => {
           if (
             (event.metaKey || event.ctrlKey) &&
@@ -697,12 +756,22 @@ export function NativeComposer({
               >
                 <Trash2 size={15} aria-hidden />
               </IconButton>
+              {scheduleMessage && !files.length && !draft.threading && (
+                <IconButton
+                  label="Schedule send"
+                  disabled={!identities.length || busy || uncertain}
+                  onClick={chooseTime}
+                >
+                  <Calendar size={15} aria-hidden />
+                </IconButton>
+              )}
               <Button
                 variant="primary"
                 type="submit"
+                title={navigator.platform.startsWith('Mac') ? 'Send (⌘↵)' : 'Send (Ctrl+Enter)'}
                 disabled={!identities.length || busy || uncertain}
               >
-                <Send size={14} aria-hidden /> Review send
+                <Send size={14} aria-hidden /> Send
               </Button>
             </div>
           </div>
@@ -714,7 +783,7 @@ export function NativeComposer({
               tabIndex={-1}
               className="mb-4 text-sm font-medium outline-none"
             >
-              Review message
+              Schedule send
             </h3>
             <dl className="mb-5 grid gap-1 break-words text-xs text-muted">
               <div>
@@ -752,71 +821,47 @@ export function NativeComposer({
                 Attachments: {files.map((file) => safeAttachmentName(file.name)).join(', ')}
               </p>
             )}
-            {showSchedule && (
-              <div className="mb-4 grid gap-3 border-t border-border pt-4">
-                <label className={label}>
-                  Send date and time ({localZone})
-                  <input
-                    className={input}
-                    type="datetime-local"
-                    value={sendTime}
-                    onChange={(event) => setSendTime(event.target.value)}
-                    disabled={busy}
-                  />
-                </label>
-                {checkedTime && (
-                  <p className={muted}>
-                    Send on{' '}
-                    {new Date(checkedTime).toLocaleString([], {
-                      dateStyle: 'medium',
-                      timeStyle: 'long',
-                    })}
-                    .
-                  </p>
-                )}
-                <p className="text-xs text-muted">
-                  The queue stays saved on this device. If inlark is closed or disconnected at the
-                  scheduled time, it sends after you reopen it and reconnect Gmail. Unconfirmed
-                  sends are checked in Sent.
-                </p>
-                <Button
-                  variant="primary"
-                  type="button"
-                  className="justify-self-start"
-                  disabled={busy || !checkedTime}
-                  onClick={() => void schedule()}
-                >
-                  Confirm schedule
-                </Button>
-              </div>
-            )}
-            <div className="flex flex-wrap gap-2">
-              {!showSchedule && (
-                <Button variant="primary" type="button" disabled={busy} onClick={() => void send()}>
-                  <Send size={14} aria-hidden />
-                  {busy ? 'Submitting…' : 'Send message'}
-                </Button>
-              )}
-              {scheduleMessage && !files.length && !draft.threading && (
-                <Button
-                  type="button"
-                  aria-expanded={showSchedule}
+            <div className="mb-4 grid gap-3 border-t border-border pt-4">
+              <label className={label}>
+                Send date and time ({localZone})
+                <input
+                  className={input}
+                  type="datetime-local"
+                  value={sendTime}
+                  onChange={(event) => setSendTime(event.target.value)}
                   disabled={busy}
-                  onClick={() => {
-                    setShowSchedule((open) => !open)
-                    setStatus('')
-                  }}
-                >
-                  <Calendar size={15} aria-hidden />
-                  {showSchedule ? 'Back to send now' : 'Schedule send'}
-                </Button>
+                />
+              </label>
+              {checkedTime && (
+                <p className={muted}>
+                  Send on{' '}
+                  {new Date(checkedTime).toLocaleString([], {
+                    dateStyle: 'medium',
+                    timeStyle: 'long',
+                  })}
+                  .
+                </p>
               )}
+              <p className="text-xs text-muted">
+                The queue stays saved on this device. If inlark is closed or disconnected at the
+                scheduled time, it sends after you reopen it and reconnect Gmail. Unconfirmed sends
+                are checked in Sent.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                variant="primary"
+                type="button"
+                disabled={busy || !checkedTime}
+                onClick={() => void schedule()}
+              >
+                Confirm schedule
+              </Button>
               <Button
                 type="button"
                 disabled={busy}
                 onClick={() => {
                   setConfirm(false)
-                  setShowSchedule(false)
                   requestAnimationFrame(() =>
                     document.getElementById('native-compose-message')?.focus(),
                   )

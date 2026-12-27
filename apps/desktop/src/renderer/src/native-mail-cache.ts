@@ -320,3 +320,49 @@ export async function updateNativeMessage(
   }
   await cache.client.invalidateQueries({ queryKey: scope, refetchType: 'none' })
 }
+
+/**
+ * Records that Gmail marked an opened message as read. Unlike other changes this keeps the
+ * conversation on screen, and everything still loading for it, in place.
+ */
+export async function recordOpenedMessage(
+  cache: NativeMailCache,
+  accountId: string,
+  emailId: string,
+  conversation?: { threadId: string; folderId: string },
+) {
+  const scope = nativeMailScope('gmail', accountId)
+  const change = { read: true }
+  // A list requested before the change would bring the unread mark back, so ask for it again.
+  const loading = cache.client
+    .getQueryCache()
+    .findAll({ queryKey: scope, fetchStatus: 'fetching' })
+    .filter((query) => query.queryKey[3] === 'list')
+    .map((query) => query.queryKey)
+  await Promise.all(
+    loading.map((queryKey) => cache.client.cancelQueries({ queryKey, exact: true })),
+  )
+  for (const { queryKey } of cache.client.getQueryCache().findAll({ queryKey: scope })) {
+    if (!['message', 'conversation', 'list'].includes(String(queryKey[3]))) continue
+    cache.client.setQueryData(queryKey, (data: unknown) => {
+      const history = data as NativeConversation | undefined
+      if (
+        conversation &&
+        queryKey[3] === 'conversation' &&
+        history?.messages.some((message) => message.id === emailId)
+      )
+        return {
+          ...history,
+          messages: history.messages.map((message) => ({
+            ...message,
+            keywords: { ...message.keywords, $seen: true },
+          })),
+        }
+      return projectNativeChange(queryKey, data, { accountId, emailId, change, conversation })
+    })
+  }
+  await Promise.all([
+    ...loading.map((queryKey) => cache.client.invalidateQueries({ queryKey, exact: true })),
+    cache.client.invalidateQueries({ queryKey: nativeMailKeys.folders('gmail', accountId) }),
+  ])
+}

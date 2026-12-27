@@ -59,12 +59,16 @@ export function ReaderToolbar({
         )}
         {ready && onRespond && (
           <div className="reader-toolbar-group" role="group" aria-label="Respond to message">
-            <IconButton label="Reply" className="reader-reply" onClick={() => onRespond('reply')}>
+            <IconButton
+              label="Reply (R)"
+              className="reader-reply"
+              onClick={() => onRespond('reply')}
+            >
               <Reply size={16} aria-hidden />
               <span>Reply</span>
             </IconButton>
             <IconButton
-              label="Reply all"
+              label="Reply all (A)"
               className="reader-reply"
               onClick={() => onRespond('replyAll')}
             >
