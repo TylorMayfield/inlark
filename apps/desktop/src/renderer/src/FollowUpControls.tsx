@@ -68,7 +68,7 @@ export function FollowUpEditor({
       </div>
       <p className={muted}>
         {mode === 'waiting_reply'
-          ? 'Returns to your inbox if Inlark can’t confirm a reply.'
+          ? 'Returns to your inbox if inlark can’t confirm a reply.'
           : 'Returns to the top of your inbox when it’s due.'}
       </p>
       <div className="flex flex-wrap gap-1.5">

@@ -1,5 +1,6 @@
+import { friendlyError } from '@inlark/core'
 import { useQuery } from '@tanstack/react-query'
-import { useSyncExternalStore } from 'react'
+import { useMemo, useSyncExternalStore } from 'react'
 import { nativeMailRefreshInterval } from '../native-mail-cache'
 import { useRemoteResource } from '../use-remote-resource'
 import { useNativeMailCache } from './runtime'
@@ -10,6 +11,8 @@ export type CachedRemoteResult<T> = {
   error: boolean
   errorMessage?: string
   fetching: boolean
+  /** Loads it again, after a failure. */
+  retry?: () => void
   updatedAt: number
   /** Rows the provider returned, for lists, before pending changes hid any. */
   fetchedCount?: number
@@ -38,7 +41,7 @@ export function useCachedRemote<T>(
   fallback?: () => T | undefined,
 ): CachedRemoteResult<T> {
   const cache = useNativeMailCache()
-  useSyncExternalStore(cache.changes.subscribe, cache.changes.getSnapshot)
+  const pending = useSyncExternalStore(cache.changes.subscribe, cache.changes.getSnapshot)
   const query = useQuery({
     queryKey,
     queryFn: run,
@@ -50,12 +53,19 @@ export function useCachedRemote<T>(
     initialDataUpdatedAt: fallback && 0,
   })
   const error: unknown = query.error
+  // Applying pending changes copies the data, so keep one copy until the data or the changes move.
+  const scope = JSON.stringify(queryKey)
+  const value = useMemo(
+    () => cache.changes.project(queryKey, query.data),
+    // The snapshot stands for the pending changes, and the scope for the key.
+    [cache, pending, query.data, scope],
+  )
   return {
-    value: cache.changes.project(queryKey, query.data),
+    value,
     error: query.isError,
-    errorMessage:
-      typeof error === 'string' ? error : error instanceof Error ? error.message : undefined,
+    errorMessage: error ? friendlyError(error, '') || undefined : undefined,
     fetching: query.isFetching,
+    retry: () => void query.refetch(),
     updatedAt: query.dataUpdatedAt,
     fetchedCount: listLength(query.data),
     endsList: listEnds(query.data),

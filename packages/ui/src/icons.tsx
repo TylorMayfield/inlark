@@ -32,7 +32,6 @@ import {
   FileSpreadsheetIcon as FileSpreadsheetIconGlyph,
   FileText as FileTextGlyph,
   Folder as FolderGlyph,
-  GithubIcon as GithubGlyph,
   GitBranchIcon as GitBranchGlyph,
   FingerPrintIcon as FingerprintGlyph,
   FolderInputIcon as FolderInputIconGlyph,
@@ -136,7 +135,6 @@ export const FileImport = icon(FileImportGlyph)
 export const FileSpreadsheet = icon(FileSpreadsheetIconGlyph)
 export const FileText = icon(FileTextGlyph)
 export const Folder = icon(FolderGlyph)
-export const Github = icon(GithubGlyph)
 export const GitBranch = icon(GitBranchGlyph)
 export const Fingerprint = icon(FingerprintGlyph)
 export const FolderInput = icon(FolderInputIconGlyph)
@@ -167,8 +165,9 @@ export const Minus = icon(MinusGlyph)
 export const Monitor = icon(MonitorGlyph)
 export const Moon = icon(MoonGlyph)
 export const MoreHorizontal = icon(MoreHorizontalGlyph)
-export const PanelLeftClose = icon(PanelLeftCloseGlyph)
-export const PanelLeftOpen = icon(PanelLeftOpenGlyph)
+// The set draws the arrow for the panel's state; these are named for what pressing them does.
+export const PanelLeftClose = icon(PanelLeftOpenGlyph)
+export const PanelLeftOpen = icon(PanelLeftCloseGlyph)
 export const BulletList = icon(BulletListGlyph)
 export const Paperclip = icon(PaperclipGlyph)
 export const PenLine = icon(PenLineGlyph)

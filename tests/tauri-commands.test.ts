@@ -17,7 +17,7 @@ describe('desktop command permissions', () => {
   const capability = JSON.parse(nativeFile('capabilities/preview-main.json'))
 
   it('includes every registered handler in the command permission manifest', () => {
-    expect(handlers).toContain('repository_task_reply')
+    expect(handlers).toContain('gmail_send')
     expect(commands).toEqual(handlers)
   })
 

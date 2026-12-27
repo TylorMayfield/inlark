@@ -160,10 +160,14 @@ export function useContextMenu() {
 }
 
 /** Adds no wrapper DOM, so virtual rows, lists and existing layouts stay intact. */
-export function useContextMenuTrigger(items: readonly ContextMenuEntry[], label = 'Actions') {
+export function useContextMenuTrigger(
+  /** Long lists pass a function, so each row builds its menu only when it opens. */
+  entries: readonly ContextMenuEntry[] | (() => readonly ContextMenuEntry[]),
+  label = 'Actions',
+) {
   const controller = useContextMenu()
   function show(event: React.MouseEvent<HTMLElement> | React.KeyboardEvent<HTMLElement>) {
-    if (!controller || event.defaultPrevented || !items.length) return
+    if (!controller || event.defaultPrevented) return
     const target = event.target as HTMLElement
     if (
       target.closest(
@@ -173,6 +177,8 @@ export function useContextMenuTrigger(items: readonly ContextMenuEntry[], label 
       return
     const selection = target.ownerDocument.getSelection()
     if (selection?.toString() && selection.containsNode(target, true)) return
+    const items = typeof entries === 'function' ? entries() : entries
+    if (!items.length) return
     event.preventDefault()
     event.stopPropagation()
     const rect = event.currentTarget.getBoundingClientRect()

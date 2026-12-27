@@ -1,8 +1,8 @@
-import { cn } from '@inlark/ui'
+import { cn, Notice } from '@inlark/ui'
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { Button, IconButton, Modal } from '@inlark/ui'
 import { friendlyError } from '@inlark/core'
-import { AlertCircle, Plus, Search, Undo2, X } from '@inlark/ui/icons'
+import { Plus, Search, Undo2, X } from '@inlark/ui/icons'
 import {
   bindingName,
   chordFromEvent,
@@ -230,15 +230,7 @@ export function ShortcutEditor({ autoFocus }: { autoFocus?: boolean }) {
           </Button>
         )}
       </div>
-      {error && (
-        <p
-          className="form-error flex gap-2 text-[11px] leading-[1.6] text-danger [&_svg]:shrink-0 [&_svg]:mt-[3px] shortcut-error m-0"
-          role="alert"
-        >
-          <AlertCircle size={14} />
-          <span>Couldn’t save your shortcuts. {error}</span>
-        </p>
-      )}
+      {error && <Notice className="my-3.75">{`Couldn’t save your shortcuts. ${error}`}</Notice>}
       <div
         className={cn(
           'shortcut-sections [columns:2_280px] [&_section]:break-inside-avoid [&_section]:mb-5.5 [&_h3]:mt-0 [&_h3]:mb-1',

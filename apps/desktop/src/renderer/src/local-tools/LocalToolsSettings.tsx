@@ -1,3 +1,4 @@
+import { Notice } from '@inlark/ui'
 import {
   Box,
   Check,
@@ -17,13 +18,13 @@ const definitions = [
     tool: 'git' as const,
     name: 'Git',
     icon: GitBranch,
-    description: 'Version control for your project repositories.',
+    description: 'Version control for code on this device.',
   },
   {
     tool: 'codex' as const,
     name: 'Codex CLI',
     icon: Terminal,
-    description: 'Runs repository tasks, and the assistant when Codex is chosen.',
+    description: 'Runs the assistant when Codex is chosen.',
   },
   {
     tool: 'docker' as const,
@@ -232,9 +233,7 @@ export function LocalToolsSettings({
       </div>
       <div aria-live="polite" aria-atomic="true" className="min-h-5 text-[12px] leading-relaxed">
         {error ? (
-          <p role="alert" className="text-danger">
-            {error}
-          </p>
+          <Notice>{error}</Notice>
         ) : busy ? (
           <p className="text-muted">
             {busy === 'git' || busy === 'codex' || busy === 'docker'

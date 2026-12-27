@@ -142,20 +142,6 @@
   font-size: 11px;
   line-height: 1.65;
 }
-.storage-error {
-  color: var(--red);
-}
-.storage-error button {
-  margin-left: 10px;
-  text-decoration: underline;
-}
-.storage-notice {
-  padding: 10px 12px;
-  border: 1px solid var(--border-strong);
-  border-radius: 6px;
-  color: var(--secondary);
-  background: var(--surface);
-}
 .storage-message {
   margin: 18px 0;
   padding: 16px;

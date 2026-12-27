@@ -155,20 +155,6 @@ fn overview_using(
     Ok(result)
 }
 
-/// Checks and the container manager must resolve the same reachable local engine.
-pub(crate) fn check_context() -> Result<String, &'static str> {
-    let (context, server) = connection_using(
-        std::env::var_os("DOCKER_CONTEXT").is_none() && std::env::var_os("DOCKER_HOST").is_none(),
-        &run,
-    )?;
-    if !server.is_ok_and(|out| out.success) {
-        return Err(
-            "Can’t reach Docker. Start Docker Desktop or your Docker service, then try again.",
-        );
-    }
-    Ok(context)
-}
-
 fn connection_using(
     allow_local_fallback: bool,
     invoke: &impl Fn(&[&str], u64) -> Result<Output, &'static str>,

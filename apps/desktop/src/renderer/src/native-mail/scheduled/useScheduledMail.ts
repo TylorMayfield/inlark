@@ -10,6 +10,7 @@ export function useScheduledMail({
   sendBusy,
   disconnectingNow,
   notify,
+  fail,
   onSubmitted,
   onQueued,
 }: {
@@ -18,13 +19,15 @@ export function useScheduledMail({
   sendBusy: boolean
   disconnectingNow: RefObject<boolean>
   notify: (text: string) => void
+  /** Reports a problem that stays until dismissed. */
+  fail: (text: string) => void
   onSubmitted: () => void
   onQueued: () => void
 }) {
   const { schedule: gmailSchedule, drafts: gmailDrafts } = useNativeMailServices()
-  const callbacks = useRef({ notify, onSubmitted, onQueued })
+  const callbacks = useRef({ notify, fail, onSubmitted, onQueued })
   useLayoutEffect(() => {
-    callbacks.current = { notify, onSubmitted, onQueued }
+    callbacks.current = { notify, fail, onSubmitted, onQueued }
   })
   const [scheduleEntries, setScheduleEntries] = useState<ScheduledEntry[]>([])
   const scheduled = useRef<ScheduledEntry[]>([])
@@ -119,13 +122,13 @@ export function useScheduledMail({
         callbacks.current.notify(
           next.some((entry) => entry.id === checkedId && entry.confirmedInSent)
             ? 'Found the message in Gmail Sent.'
-            : 'No matching message in Gmail Sent yet. Inlark did not resend it.',
+            : 'No matching message in Gmail Sent yet. inlark did not resend it.',
         )
       } else callbacks.current.notify('')
     } catch {
-      callbacks.current.notify(
+      callbacks.current.fail(
         checkedId
-          ? 'Could not check Gmail Sent. Inlark did not resend the message.'
+          ? 'Could not check Gmail Sent. inlark did not resend the message.'
           : 'Could not update Scheduled. Check the queue before trying again.',
       )
     } finally {
@@ -154,7 +157,7 @@ export function useScheduledMail({
         try {
           await gmailDrafts.clear(accountId, false, expectedDraft)
         } catch {
-          callbacks.current.notify(
+          callbacks.current.fail(
             'Message saved in Scheduled, but the compose draft was kept. Do not send the same copy twice.',
           )
         }

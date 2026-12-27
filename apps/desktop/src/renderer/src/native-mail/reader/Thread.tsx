@@ -1,17 +1,29 @@
-import { ChevronDown, ChevronUp, MailForward, Reply, ReplyAll } from '@inlark/ui/icons'
-import { IconButton } from '@inlark/ui'
-import type { ReactNode } from 'react'
+import { ChevronDown, ChevronUp, MailForward, Paperclip, Reply, ReplyAll } from '@inlark/ui/icons'
+import { IconButton, Notice } from '@inlark/ui'
+import { useRef, useState, type ReactNode } from 'react'
 import { MessageBodyLoading } from '../../LoadingStates'
 import { NativeMailBody } from '../../NativeMailBody'
 import { conversationPageSize } from '../../gmail-conversation'
 import type { ResponseMode } from '../../mail-actions'
 import { nativeMailKeys } from '../../native-mail-cache'
 import type { NativeBody, NativeMessage } from '../contracts'
-import { muted } from '../controls'
-import { addresses, messageText, when } from '../formatting'
+import { addresses, messageSnippet, messageText, when } from '../formatting'
 import { useCachedRemote } from '../queries'
 import { useNativeMailServices } from '../runtime'
 import { FileDownload } from './FileDownload'
+
+function threadDate(message: NativeMessage): string {
+  const date = message.receivedAt ? new Date(message.receivedAt) : null
+  return date && !Number.isNaN(date.valueOf())
+    ? date.toLocaleString([], {
+        month: 'short',
+        day: 'numeric',
+        ...(date.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' as const } : {}),
+        hour: 'numeric',
+        minute: '2-digit',
+      })
+    : ''
+}
 
 export function ThreadMessage({
   message,
@@ -19,24 +31,17 @@ export function ThreadMessage({
   children,
   onRespond,
   allowReply = true,
+  headerAction,
 }: {
   message: NativeMessage
   sent?: boolean
   children: ReactNode
   onRespond?: (mode: ResponseMode) => void
   allowReply?: boolean
+  /** A control at the end of the header, such as folding the message. */
+  headerAction?: ReactNode
 }) {
-  const date = message.receivedAt ? new Date(message.receivedAt) : null
-  const dateLabel =
-    date && !Number.isNaN(date.valueOf())
-      ? date.toLocaleString([], {
-          month: 'short',
-          day: 'numeric',
-          ...(date.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' as const } : {}),
-          hour: 'numeric',
-          minute: '2-digit',
-        })
-      : ''
+  const dateLabel = threadDate(message)
   return (
     <section className="min-w-0 border-t border-border pt-3 pb-5" aria-label="Conversation message">
       <header className="thread-message-header">
@@ -90,9 +95,61 @@ export function ThreadMessage({
               </IconButton>
             </div>
           )}
+          {headerAction}
         </div>
       </header>
       {children}
+    </section>
+  )
+}
+
+/** An earlier message on one line. The whole line opens it. */
+function FoldedMessage({
+  message,
+  snippet,
+  hasAttachment,
+  open,
+  buttonRef,
+}: {
+  message: NativeMessage
+  snippet: string
+  hasAttachment: boolean
+  open: () => void
+  buttonRef: (button: HTMLButtonElement | null) => void
+}) {
+  const unread = message.keywords !== undefined && !message.keywords.$seen
+  return (
+    <section className="min-w-0 border-t border-border py-1" aria-label="Conversation message">
+      <button
+        ref={buttonRef}
+        type="button"
+        aria-expanded={false}
+        title="Show message"
+        className="thread-message-folded"
+        onClick={open}
+      >
+        {unread && (
+          <span
+            className="size-1.5 shrink-0 rounded-full bg-primary"
+            role="img"
+            aria-label="Unread"
+          />
+        )}
+        <span className="thread-message-folded-sender">
+          {message.from?.map((sender) => sender.name || sender.email).join(', ') ||
+            'Unknown sender'}
+        </span>
+        {message.sent && (
+          <span className="shrink-0 rounded bg-raised px-1.5 py-0.5 text-[10px] text-muted">
+            Sent
+          </span>
+        )}
+        <span className="min-w-0 flex-1 truncate text-muted">{snippet}</span>
+        {hasAttachment && (
+          <Paperclip size={12} className="shrink-0 text-muted" aria-label="Has attachments" />
+        )}
+        <span className="shrink-0 text-[11px] text-muted">{threadDate(message)}</span>
+      </button>
     </section>
   )
 }
@@ -101,20 +158,63 @@ export function ConversationMessage({
   item,
   accountId,
   onRespond,
+  foldable = false,
 }: {
   item: NativeMessage
   accountId: string
   onRespond?: (mode: ResponseMode, body: NativeBody) => void
+  /** Starts as a single line that opens on request. */
+  foldable?: boolean
 }) {
+  const [folded, setFolded] = useState(foldable)
+  // Folding swaps one button for another, so keyboard focus follows to the new one.
+  const moveFocus = useRef(false)
+  const toggleRef = (button: HTMLButtonElement | null) => {
+    if (!button || !moveFocus.current) return
+    moveFocus.current = false
+    button.focus()
+  }
+  const toggle = (next: boolean) => {
+    moveFocus.current = true
+    setFolded(next)
+  }
   const { gmail } = useNativeMailServices()
   const body = useCachedRemote<NativeBody>(
     nativeMailKeys.message('gmail', accountId, item.id),
     () => gmail.message(accountId, item.id),
   )
   const loadedBody = body.value
+  if (folded)
+    return (
+      <FoldedMessage
+        message={item}
+        snippet={
+          loadedBody
+            ? messageSnippet(loadedBody)
+            : body.error
+              ? 'This message couldn’t be loaded.'
+              : (item.preview ?? '')
+        }
+        hasAttachment={item.hasAttachment || !!loadedBody?.attachments?.length}
+        open={() => toggle(false)}
+        buttonRef={toggleRef}
+      />
+    )
   return (
     <ThreadMessage
       message={item}
+      headerAction={
+        foldable && (
+          <IconButton
+            ref={toggleRef}
+            label="Hide message"
+            aria-expanded
+            onClick={() => toggle(true)}
+          >
+            <ChevronUp size={15} aria-hidden />
+          </IconButton>
+        )
+      }
       sent={item.sent}
       allowReply={!item.sent}
       onRespond={onRespond && loadedBody ? (mode) => onRespond(mode, loadedBody) : undefined}
@@ -128,7 +228,7 @@ export function ConversationMessage({
             <NativeMailBody
               key={item.id}
               html={loadedBody.htmlBody}
-              text={messageText(loadedBody)}
+              text={() => messageText(loadedBody)}
             />
             {!!loadedBody.attachments?.length && (
               <ul className="grid gap-1.5" aria-label="Attachments">
@@ -139,9 +239,12 @@ export function ConversationMessage({
             )}
           </>
         ) : body.error ? (
-          <p className={muted} role="alert">
-            Could not load this message. Try Refresh.
-          </p>
+          <Notice
+            title="This message couldn’t be loaded."
+            action={body.retry && { label: 'Try again', run: body.retry, disabled: body.fetching }}
+          >
+            {body.errorMessage}
+          </Notice>
         ) : (
           <MessageBodyLoading />
         )}

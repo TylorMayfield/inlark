@@ -1,9 +1,12 @@
-import { Select, useContextMenuTrigger, type ContextMenuEntry } from '@inlark/ui'
+import { IconButton, useContextMenuTrigger, type ContextMenuEntry } from '@inlark/ui'
 import {
   Archive,
+  ArrowDown,
+  BadgeCheck,
   Calendar,
   ChevronLeft,
   ChevronRight,
+  FolderInput,
   Link2,
   MailForward,
   Mail,
@@ -18,6 +21,7 @@ import {
   Trash2,
 } from '@inlark/ui/icons'
 import {
+  useCallback,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -28,16 +32,13 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from 'react'
-import { CodeLanding, codeHomeView, type CodeHomeView } from '../../CodeLanding'
-import { ContactsDirectory } from '../../ContactsDirectory'
+import { lazyScreen, preloadScreens } from '../../lazy-screen'
 import { GmailDraftsPanel } from '../../GmailDraftsPanel'
 import { Home } from '../../Home'
-import { MailActivityStatus } from '../../MailActivityStatus'
+import { MailActivityStatus, MailProblem } from '../../MailActivityStatus'
 import { nativeMessageMenu, type MessageRowActions } from '../../NativeMessageRow'
-import { ProjectLinkDialog, ProjectsPanel, projectCommands } from '../../Projects'
-import { codeRepositories, isCodeLocation, type CodeLocation } from '../../CodeProjects'
-import { useRepositoryPreference } from '../../repositories/useRepositoryPreference'
-import { useCodePreload } from '../../repositories/useCodePreload'
+import { ProjectLinkDialog, ProjectsPanel } from '../../Projects'
+import { forgetSavedPreference, useSavedPreference } from '../../saved-preference'
 import { SenderCleanupDialog, SenderCleanupPanel, useSenderCleanup } from '../../SenderCleanup'
 import { CodexEmailBridge, makeCodexEmailContext } from '../../codex-email'
 import { useCodexControls } from '../../CodexControls'
@@ -74,6 +75,8 @@ import { useMailActions } from '../inbox/useMailActions'
 import { useMailSelection } from '../inbox/useMailSelection'
 import { useMessageFocus } from '../inbox/useMessageFocus'
 import { MailSidebar } from '../navigation/MailSidebar'
+import { useSidebarDrawer } from '../navigation/useSidebarDrawer'
+import { WorkspaceTopBar } from '../navigation/WorkspaceTopBar'
 import type { MailPanel } from '../navigation/navigation-state'
 import { useMailNavigation } from '../navigation/useMailNavigation'
 import { continuousPage } from '../inbox/continuous-list'
@@ -87,9 +90,10 @@ import { useMailSearch } from '../search/useMailSearch'
 import { MailSearchForm } from '../search/MailSearchForm'
 
 import {
-  smartCategories,
-  smartGroups,
+  markedImportant,
+  smartModes,
   smartSender,
+  unreadGroups,
   type SenderRule,
   type SmartMode,
 } from '../../smart-inbox'
@@ -108,19 +112,30 @@ import { NativeComposer as Composer } from '../compose/NativeComposer'
 import { button, muted } from '../controls'
 import { addresses, messageText, when } from '../formatting'
 import { RowUnsubscribeButton } from '../inbox/RowUnsubscribeButton'
-import { smartSections } from '../inbox/SmartSection'
+import { SortingLine } from '../inbox/ImportantInbox'
+import { importantWindow, placeMessage } from '../inbox/importance'
+import {
+  senderRulesPreference,
+  useImportantInbox,
+  useSenderRules,
+} from '../inbox/useImportantInbox'
 import { blankGmailDraft, chooseFolder, messageGroups } from '../model'
 import { useCachedRemote, useRemote } from '../queries'
 import { useNativeMailCache, useNativeMailServices } from '../runtime'
 import { ScheduledOutbox } from '../scheduled/ScheduledOutbox'
-import { SettingsScreen, type SettingsSection } from '../settings/SettingsScreen'
+import type { SettingsSection } from '../settings/SettingsScreen'
 import { useInboxStyle } from '../settings/inbox-style'
 import { useUnsubscribe } from '../use-unsubscribe'
 import { useCodexMailbox } from '../use-codex-mailbox'
-import { useWorkspaceTasks } from '../../tasks/useWorkspaceTasks'
-import { TasksWorkspace, type TaskCodeTarget } from '../../tasks/TasksWorkspace'
-import type { TaskFilter } from '../../tasks/model'
-import type { CalendarRequest } from '../../calendar-tasks'
+import type { CalendarRequest } from '../../calendar'
+
+// Mail opens first; everything else loads once it is on screen.
+const ContactsDirectory = lazyScreen(() =>
+  import('../../ContactsDirectory').then((m) => m.ContactsDirectory),
+)
+const SettingsScreen = lazyScreen(() =>
+  import('../settings/SettingsScreen').then((m) => m.SettingsScreen),
+)
 
 type Provider = NativeMailProvider
 /**
@@ -155,13 +170,14 @@ export function MailWorkspace({
   clientForProvider?: (provider: Provider) => NativeJmap
   calendarOpen: boolean
   openCalendar: (request?: CalendarRequest) => void
-  calendarContent?: (navigation: { openTask: (id: string) => void }) => ReactNode
+  calendarContent?: () => ReactNode
   onNavigateMail?: () => void
 }) {
+  useEffect(() => preloadScreens(), [])
   const mailCache = useNativeMailCache()
   const services = useNativeMailServices()
   const { gmail, drafts: gmailDrafts, followUp: gmailFollowUp } = services
-  const navigation = useMailNavigation(session, defaultProvider)
+  const navigation = useMailNavigation(session)
   const selectedAccount =
     session.accounts.find((item) => item.id === navigation.state.accountId) ??
     session.accounts.find((item) => item.id === session.primaryAccountId) ??
@@ -173,33 +189,17 @@ export function MailWorkspace({
   const { setPage, selectMessage: setSelected } = navigation
   const showOutbox = panel === 'scheduled'
   const showFollowUps = panel === 'follow-ups'
-  const showRevenue = panel === 'revenue'
-  const showAppStore = panel === 'app-store'
-  const showCode = panel === 'code' || panel === 'qa' || showRevenue || showAppStore
-  const showQa = panel === 'qa'
-  const showProjects = panel === 'projects' || panel === 'code-projects'
+  const showProjects = panel === 'projects'
   const showContacts = panel === 'contacts'
-  const showTasks = panel === 'tasks'
-  const workspaceTasks = useWorkspaceTasks()
-  const [taskOpenRequest, setTaskOpenRequest] = useState<{ id: string; sequence: number }>()
-  function openTaskFromCalendar(id: string) {
-    setTaskOpenRequest({ id, sequence: Date.now() })
-    setTaskFilter(
-      workspaceTasks.tasks?.find((task) => task.id === id)?.completedAt ? 'completed' : 'all',
-    )
-    openPanel('tasks')
-  }
-  const [taskFilter, setTaskFilter] = useRepositoryPreference<TaskFilter>(
-    'workspace-tasks',
-    'filter',
-    'all',
-    (value): value is TaskFilter =>
-      ['all', 'codex', 'repeating', 'completed'].includes(value as string),
-  )
   const showDrafts = panel === 'drafts'
   const messageList = useRef<HTMLDivElement>(null)
-  const [inboxMode, setInboxMode] = useState<SmartMode>('classic')
-  const [rules, setRules] = useState<ReadonlyMap<string, SenderRule>>(() => new Map())
+  const [inboxMode, setInboxMode] = useSavedPreference<SmartMode>(
+    'workspace',
+    'inbox-view',
+    'important',
+    (value): value is SmartMode => smartModes.some((mode) => mode === value),
+  )
+  const { rules, change: changeSenderRule } = useSenderRules(accountId)
   const [refresh, setRefresh] = useState(0)
   const [compose, setCompose] = useState(false)
   const [composeSeed, setComposeSeed] = useState<ComposeSeed>()
@@ -214,19 +214,20 @@ export function MailWorkspace({
       closeMessage()
     },
   })
-  const {
-    setOpen: setSearchOpen,
-    query: search,
-    setQuery: setSearch,
-    clear: clearSearch,
-  } = mailSearch
+  const { query: search, reset: resetSearch, clear: clearSearch } = mailSearch
   const pendingChanges = useSyncExternalStore(
     mailCache.changes.subscribe,
     mailCache.changes.getSnapshot,
   )
   const [composeEpoch, setComposeEpoch] = useState(0)
   const [sendBusy, setSendBusy] = useState(false)
-  const [notice, setNotice] = useState('')
+  const [notice, showNotice] = useState('')
+  const [problem, setProblem] = useState('')
+  /** Confirms something in the status line, and clears the last problem. */
+  const setNotice = useCallback((text: string) => {
+    showNotice(text)
+    setProblem('')
+  }, [])
   const [disconnecting, setDisconnecting] = useState(false)
   const disconnectingNow = useRef(false)
   const [addingAccount, setAddingAccount] = useState(false)
@@ -245,97 +246,10 @@ export function MailWorkspace({
   const settingsTrigger = useRef<HTMLButtonElement>(null)
   const [activeProject, setActiveProject] = useState('')
   const [projectRevision, setProjectRevision] = useState(0)
-  const directoryKey = ['project-directory', accountId, projectRevision] as const
-  const projectDirectory = useCachedRemote(
-    directoryKey,
-    () => projectCommands.list(accountId),
-    provider === 'gmail' && !disconnecting,
-  )
-  const [codeLocation, setCodeLocation] = useRepositoryPreference<CodeLocation | null>(
-    accountId,
-    'active-repository',
-    null,
-    isCodeLocation,
-  )
-  useCodePreload(
-    projectDirectory.value?.projects,
-    codeLocation?.repositoryId,
-    provider === 'gmail' && !disconnecting,
-  )
-  const [pendingTaskCode, setPendingTaskCode] = useState<TaskCodeTarget | null>(null)
-  const [codeView, setCodeView] = useRepositoryPreference<CodeHomeView>(
-    accountId,
-    'code-landing',
-    'attention',
-    codeHomeView,
-  )
-  const [sidebarCollapsed, setSidebarCollapsed] = useRepositoryPreference<boolean>(
-    'workspace',
-    'sidebar-collapsed',
-    false,
-    (value): value is boolean => typeof value === 'boolean',
-  )
-  function selectCode(location: CodeLocation | null) {
-    setCodeLocation(location)
-    setCodeView('overview')
-    openPanel('code')
-  }
-  function openTaskCode(target: TaskCodeTarget) {
-    if (target.accountId && target.accountId !== accountId) {
-      if (!session.accounts.some((account) => account.id === target.accountId))
-        return 'Reconnect the linked account in Settings to open this repository.'
-      setPendingTaskCode(target)
-      switchAccount(target.accountId)
-      return
-    }
-    selectCode({
-      projectId: target.projectId,
-      repositoryId: target.repositoryId,
-      section: target.section,
-      taskId: target.taskId,
-      sequence: Date.now(),
-    })
-  }
-  useEffect(() => {
-    if (pendingTaskCode && pendingTaskCode.accountId === accountId) {
-      openTaskCode(pendingTaskCode)
-      setPendingTaskCode(null)
-    }
-  }, [accountId, pendingTaskCode])
-  function changeCodeView(view: CodeHomeView) {
-    setCodeLocation(null)
-    setCodeView(view)
-    openPanel('code')
-  }
   function returnToMail() {
     onNavigateMail?.()
     closeMessage()
     navigation.closePanel()
-  }
-  const codeNavigation = {
-    landingView: (showAppStore
-      ? 'app-store'
-      : showRevenue
-        ? 'revenue'
-        : showQa
-          ? 'qa'
-          : codeView) as CodeHomeView,
-    changeView: changeCodeView,
-    projects: projectDirectory.value?.projects ?? [],
-    active: codeRepositories(projectDirectory.value?.projects ?? []).some(
-      ({ project, repository }) =>
-        project.id === codeLocation?.projectId && repository.id === codeLocation.repositoryId,
-    )
-      ? codeLocation
-      : null,
-    select: selectCode,
-    manage: () => openPanel('code-projects'),
-    managing: panel === 'code-projects',
-    loading: provider === 'gmail' && !projectDirectory.value && !projectDirectory.error,
-    error: projectDirectory.error,
-    retry: () => {
-      void mailCache.client.invalidateQueries({ queryKey: directoryKey })
-    },
   }
   const [draftRevision, setDraftRevision] = useState(0)
   const [draftSupportRevision, setDraftSupportRevision] = useState(0)
@@ -356,7 +270,11 @@ export function MailWorkspace({
   const homeActive = navigation.homeActive
   const preloadCount = useMailPreloadCount()
   const recentListLimit = Math.max(pageSize, preloadCount)
-  const inboxWindow = nativeInboxWindow(preloadCount)
+  // Grouping needs more of the inbox than one page of rows.
+  const inboxWindow = Math.max(
+    nativeInboxWindow(preloadCount),
+    provider === 'gmail' && inboxMode === 'important' ? importantWindow : 0,
+  )
   /** A list page saved under another window size, so a resize never hides saved mail offline. */
   const savedListPage = (folderId: string, listPage: number, size: number, query: string) => () => {
     const saved = mailCache.client
@@ -532,7 +450,7 @@ export function MailWorkspace({
       ? (page + 1) * pageSize < fetchedPage.total
       : (fetchedList.fetchedCount ?? 0) > pageSize)
   useEffect(() => {
-    if (!nextPageExists || disconnecting || !queryFolder) return
+    if (!nextPageExists || disconnecting || !queryFolder || inboxWindow >= importantWindow) return
     void mailCache.client.prefetchQuery({
       queryKey: listKey(page + 1),
       queryFn: () => loadListPage(page + 1),
@@ -637,6 +555,7 @@ export function MailWorkspace({
     sendBusy,
     disconnectingNow,
     notify: setNotice,
+    fail: setProblem,
     onSubmitted: () => setRefresh((value) => value + 1),
     onQueued: () => {
       setCompose(false)
@@ -689,12 +608,7 @@ export function MailWorkspace({
     : gmailDraftFolder?.id === folderId
       ? 'Gmail drafts'
       : (activeFolder?.name ?? 'Mailbox')
-  const canArchive =
-    !showCode &&
-    !showQa &&
-    !showProjects &&
-    queryFolder === folderId &&
-    activeFolder?.role === 'inbox'
+  const canArchive = !showProjects && queryFolder === folderId && activeFolder?.role === 'inbox'
   const canUseSmart = provider === 'gmail' && activeFolder?.role === 'inbox' && !search
   const rowUnsubscribe = (item: NativeMessage) =>
     rowActions && item.unsubscribe?.host ? (
@@ -709,14 +623,29 @@ export function MailWorkspace({
       />
     ) : null
   const smartMode = canUseSmart ? inboxMode : 'classic'
-  const entries = list.value?.emails ?? []
+  const importantFirst = smartMode === 'important'
+  // The important-first view sorts the whole first window, not one page of it.
+  const entries = (importantFirst ? fetchedPage : list.value)?.emails ?? []
   const due = dueFollowUps(followUps, followUpNow)
   const dueInInbox = provider === 'gmail' && activeFolder?.role === 'inbox' && !search ? due : []
   const regularEntries = followUpMessageFilter(entries, dueInInbox)
   const inboxGroups = smartMode === 'classic' ? messageGroups(regularEntries) : []
-  const smart = smartMode !== 'classic' ? smartGroups(regularEntries, smartMode, rules) : []
-  const selectableEntries =
-    smartMode === 'classic' ? regularEntries : smart.flatMap(([, items]) => items)
+  const smart = smartMode === 'unread' ? unreadGroups(regularEntries, rules) : []
+  const important = useImportantInbox({
+    enabled: importantFirst,
+    client,
+    accountId,
+    ownAddress: account?.name,
+    sentFolderId: folders.find((item) => item.role === 'sent')?.id,
+    messages: regularEntries,
+    rules,
+    now: Math.max(followUpNow, list.updatedAt),
+  })
+  const selectableEntries = importantFirst
+    ? important.visible
+    : smartMode === 'classic'
+      ? regularEntries
+      : smart.flatMap(([, items]) => items)
   const selectionScope = JSON.stringify([
     provider,
     accountId,
@@ -726,11 +655,7 @@ export function MailWorkspace({
     smartMode,
     homeActive,
     showProjects,
-    showCode,
-    showQa,
-    showRevenue,
     showContacts,
-    showTasks,
     showDrafts,
     showOutbox,
     showFollowUps,
@@ -789,7 +714,7 @@ export function MailWorkspace({
     contextMenu: (item) => {
       const open = () => chooseMessage(item.id)
       if (!checkedIds.has(item.id) || !checkedEntries.length)
-        return nativeMessageMenu(item, rowActions, open)
+        return [...nativeMessageMenu(item, rowActions, open), ...senderMenu(item)]
       return nativeMessageMenu(
         {
           ...item,
@@ -815,20 +740,82 @@ export function MailWorkspace({
   }
   const reminder = followUps.find((item) => item.id === activeFollowUp || item.emailId === selected)
   const selectedItem = entries.find((item) => item.id === selected)
-  const sender = selectedItem ? smartSender(selectedItem) : ''
-  const rule = rules.get(sender)
+  const sidebar = useSidebarDrawer(settingsOpen)
   const readerOpen = compose || !!selected
-  const notched = useInboxStyle() === 'notched'
+  // The notch is cut from the card's corner, and there is only a card beside an open sidebar.
+  const notched = useInboxStyle() === 'notched' && sidebar.pinned
 
-  function changeRule(changes: SenderRule) {
-    if (!sender) return
-    setRules((current) => {
-      const next = new Map(current)
-      const merged = { ...current.get(sender), ...changes }
-      if (merged.category !== undefined || merged.priority !== undefined) next.set(sender, merged)
-      else next.delete(sender)
-      return next
-    })
+  function changeRule(message: NativeMessage, changes: SenderRule, result: string) {
+    changeSenderRule(smartSender(message), changes)
+    setNotice(result)
+  }
+  /** Corrects how a sender's mail is sorted. The choice applies to all of their mail. */
+  function senderMenu(message: NativeMessage): ContextMenuEntry[] {
+    const address = smartSender(message)
+    if (!canUseSmart || !address) return []
+    const current = rules.get(address)
+    const place = placeMessage(message, important.context)
+    return [
+      { separator: true },
+      ...(current?.priority !== true
+        ? [
+            {
+              label: 'Always important',
+              icon: <BadgeCheck size={14} />,
+              onSelect: () =>
+                changeRule(
+                  message,
+                  { priority: true },
+                  `Mail from ${address} will always come first.`,
+                ),
+            },
+          ]
+        : []),
+      ...(current?.priority !== false
+        ? [
+            {
+              label: 'Not important',
+              icon: <ArrowDown size={14} />,
+              onSelect: () =>
+                changeRule(
+                  message,
+                  { priority: false },
+                  `Mail from ${address} will no longer come first.`,
+                ),
+            },
+          ]
+        : []),
+      ...('category' in place
+        ? (
+            [
+              ['people', 'Other mail'],
+              ['notifications', 'Updates'],
+              ['newsletters', 'Newsletters'],
+            ] as const
+          )
+            .filter(([category]) => category !== place.category)
+            .map(([category, group]) => ({
+              label: `Group under ${group}`,
+              icon: <FolderInput size={14} />,
+              onSelect: () =>
+                changeRule(message, { category }, `Mail from ${address} moved to ${group}.`),
+            }))
+        : []),
+      ...(current
+        ? [
+            {
+              label: 'Sort this sender automatically',
+              icon: <RefreshCw size={14} />,
+              onSelect: () =>
+                changeRule(
+                  message,
+                  { priority: undefined, category: undefined },
+                  `Mail from ${address} is sorted automatically again.`,
+                ),
+            },
+          ]
+        : []),
+    ]
   }
   const canCompose = account?.isReadOnly === false && !compose && !disconnecting && !settingsOpen
   const codexEmail = useContext(CodexEmailBridge)
@@ -866,30 +853,39 @@ export function MailWorkspace({
     editor.querySelector<HTMLElement>('select, input, button')?.focus({ preventScroll: true })
   }, [editingFollowUp, selected])
 
+  /** Closes the message and puts the user back on its row. */
+  function returnToList() {
+    const id = selected
+    chooseMessage('')
+    requestAnimationFrame(() => {
+      const row = Array.from(
+        messageList.current?.querySelectorAll<HTMLButtonElement>('[data-mail-row]') ?? [],
+      ).find((element) => element.dataset.mailRow === id)
+      // The list was covered, so moving through messages may have left its row out of view.
+      row?.focus({ preventScroll: true })
+      row?.scrollIntoView({ block: 'nearest' })
+    })
+  }
+  const position = selectableEntries.findIndex((item) => item.id === selected)
+  const neighbour = (offset: number) => {
+    const item = position < 0 ? undefined : selectableEntries[position + offset]
+    return item && (() => chooseMessage(item.id))
+  }
+  const messageStep = { previous: neighbour(-1), next: neighbour(1) }
   useMailShortcuts({
     calendarOpen,
     settingsOpen,
-    canSearch: !!folderId && !panel && !compose && !disconnecting,
+    canSearch: !!folderId && (!panel || showFollowUps || showOutbox) && !compose && !disconnecting,
     canCompose,
     canNavigateList: !compose && !panel && !settingsOpen,
     list: messageList,
     openSettings,
     closeSettings,
-    search: () => {
-      setSearchOpen(true)
-    },
+    search: focusSearch,
     compose: startCompose,
-    closeReader: selected
-      ? () => {
-          const id = selected
-          chooseMessage('')
-          requestAnimationFrame(() => {
-            const row = Array.from(
-              messageList.current?.querySelectorAll<HTMLButtonElement>('[data-mail-row]') ?? [],
-            ).find((element) => element.dataset.mailRow === id)
-            row?.focus({ preventScroll: true })
-          })
-        }
+    closeReader: selected ? returnToList : undefined,
+    step: selected
+      ? (direction) => (direction === 1 ? messageStep.next : messageStep.previous)?.()
       : undefined,
     trash:
       rowActions?.canTrash && !disconnecting
@@ -925,7 +921,7 @@ export function MailWorkspace({
       setSelected(id)
       setSettingsSection(null)
     } catch {
-      setNotice(
+      setProblem(
         'Could not find the original message for that reminder. The reminder is still saved.',
       )
     }
@@ -962,19 +958,24 @@ export function MailWorkspace({
     requestAnimationFrame(() => followUpTrigger.current?.focus({ preventScroll: true }))
   }
 
+  /** Goes to the search bar, coming back to mail first from a screen that doesn't have one. */
+  function focusSearch() {
+    if (mailSearch.focus()) return
+    onNavigateMail?.()
+    setSettingsSection(null)
+    navigation.closePanel()
+    requestAnimationFrame(() => mailSearch.focus())
+  }
   function switchFolder(id: string, home = false) {
     onNavigateMail?.()
     setSettingsSection(null)
-    setSearchOpen(false)
     clearSearch()
     navigation.openFolder(id, home)
   }
   function switchAccount(id: string) {
     onNavigateMail?.()
-    setRules(new Map())
     setActiveProject('')
     setSettingsSection(null)
-    setSearchOpen(false)
     clearSearch()
     navigation.switchAccount(id)
   }
@@ -985,16 +986,7 @@ export function MailWorkspace({
     if (panel === 'scheduled' || panel === 'follow-ups') {
       switchFolder(inboxFolder?.id ?? '')
     }
-    if (
-      panel === 'projects' ||
-      panel === 'code' ||
-      panel === 'code-projects' ||
-      panel === 'qa' ||
-      panel === 'tasks'
-    ) {
-      clearSearch()
-      setSearchOpen(false)
-    }
+    if (panel === 'projects') clearSearch()
     navigation.openPanel(panel)
     if (panel === 'drafts') setDraftRevision((value) => value + 1)
   }
@@ -1028,7 +1020,7 @@ export function MailWorkspace({
         })
         ownAddresses = senders.map((sender) => sender.email)
       } catch {
-        if (isCurrent()) setNotice('Could not load your sending addresses. Try Reply all again.')
+        if (isCurrent()) setProblem('Could not load your sending addresses. Try Reply all again.')
         return
       }
     }
@@ -1104,6 +1096,7 @@ export function MailWorkspace({
     try {
       await client.disconnect(accountId)
       await mailCache.remove(provider, [accountId])
+      forgetSavedPreference(accountId, senderRulesPreference)
       const remaining = removeMailAccount(session, accountId)
       if (updateSession) updateSession(remaining)
       else leave()
@@ -1113,7 +1106,7 @@ export function MailWorkspace({
         disconnectingNow.current = false
       }
     } catch (cause) {
-      setNotice(
+      setProblem(
         provider === 'gmail'
           ? typeof cause === 'string'
             ? cause
@@ -1146,7 +1139,8 @@ export function MailWorkspace({
       const opener = settingsOpener.current
       if (opener?.isConnected && opener.getClientRects().length)
         opener.focus({ preventScroll: true })
-      else settingsTrigger.current?.focus({ preventScroll: true })
+      else
+        (sidebar.pinned ? settingsTrigger : sidebar.trigger).current?.focus({ preventScroll: true })
     })
   }
   function openCleanupSettings() {
@@ -1183,6 +1177,7 @@ export function MailWorkspace({
           message.value,
           rowActions ? { ...rowActions, run: (action) => void changeMessage(action) } : undefined,
         ),
+        ...(selectedItem ? senderMenu(selectedItem) : []),
         ...(unsubscribeTarget
           ? [
               { separator: true as const },
@@ -1301,6 +1296,33 @@ export function MailWorkspace({
             : []),
         ]
       : []
+  const searchBar = (
+    <MailSearchForm
+      search={mailSearch}
+      provider={provider}
+      placeholder={
+        provider === 'gmail' && gmailScope.all
+          ? 'Search all mail'
+          : homeActive
+            ? 'Search inbox'
+            : 'Search this folder'
+      }
+      disabled={!folderId}
+    />
+  )
+  /** Choosing something in the sidebar puts it away again. */
+  const thenClose =
+    <Args extends unknown[]>(run: (...args: Args) => void) =>
+    (...args: Args) => {
+      sidebar.close()
+      run(...args)
+    }
+  const mailboxOpen =
+    !calendarOpen &&
+    !showProjects &&
+    !showContacts &&
+    !(showDrafts && !compose) &&
+    (!homeActive || readerOpen)
   const workspaceContext = useContextMenuTrigger(
     [
       {
@@ -1315,9 +1337,7 @@ export function MailWorkspace({
         label: 'Search mail',
         icon: <Search size={14} />,
         disabled: compose || disconnecting,
-        onSelect: () => {
-          setSearchOpen(true)
-        },
+        onSelect: focusSearch,
       },
       {
         label: 'Refresh mailbox',
@@ -1334,7 +1354,6 @@ export function MailWorkspace({
       {...(settingsOpen ? {} : workspaceContext)}
       className="relative flex h-full min-h-0 flex-col bg-sidebar"
     >
-      <MailSearchForm search={mailSearch} provider={provider} allMail={gmailScope.all} />
       {settingsSection && (
         <SettingsScreen
           section={settingsSection}
@@ -1387,480 +1406,496 @@ export function MailWorkspace({
         hidden={settingsOpen}
         inert={settingsOpen}
         style={settingsOpen ? { display: 'none' } : undefined}
-        className={`grid min-h-0 flex-1 ${sidebarCollapsed ? 'grid-cols-[48px_minmax(0,1fr)]' : 'grid-cols-[clamp(230px,19vw,270px)_minmax(0,1fr)]'} gap-1 pr-1.5 py-1.5`}
+        className={`relative grid min-h-0 flex-1 ${sidebar.pinned ? 'grid-cols-[clamp(230px,19vw,270px)_minmax(0,1fr)] gap-1 py-1.5 pr-1.5' : 'grid-cols-[minmax(0,1fr)] bg-background'}`}
       >
-        <MailSidebar
-          session={session}
-          provider={provider}
-          collapsed={sidebarCollapsed}
-          toggleCollapsed={() => setSidebarCollapsed((value) => !value)}
-          code={codeNavigation}
-          tasks={{ items: workspaceTasks.tasks ?? [], filter: taskFilter, select: setTaskFilter }}
-          view={{ accountId, folderId, homeActive, panel, calendarOpen }}
-          folderResult={folderResult}
-          actions={{
-            mail: returnToMail,
-            compose: startCompose,
-            folder: switchFolder,
-            panel: openPanel,
-            account: switchAccount,
-            calendar: () => {
-              clearEmailScope?.()
-              openCalendar()
-            },
-            settings: openSettings,
-            addAccount: updateSession
-              ? () => {
-                  openSettings('accounts')
-                  setAddingAccount(true)
-                }
-              : undefined,
-            refresh: () => setRefresh((value) => value + 1),
-            disconnect: () => void disconnect(),
-          }}
-          canCompose={canCompose}
-          disabled={compose || disconnecting}
-          disconnectDisabled={compose || sendBusy || mailActionBusy || disconnecting}
-          refreshDisabled={disconnecting}
-          hasDraft={!compose && !!draftResult.value}
-          settingsTrigger={settingsTrigger}
-        />
-        {calendarContent && (
-          <div
-            hidden={!calendarOpen}
-            inert={!calendarOpen}
-            style={!calendarOpen ? { display: 'none' } : undefined}
-            className="min-h-0 min-w-0"
-          >
-            {calendarContent({ openTask: openTaskFromCalendar })}
-          </div>
+        {sidebar.open && (
+          <div aria-hidden className="fixed inset-0 z-40 bg-black/40" onClick={sidebar.dismiss} />
         )}
         <div
-          hidden={calendarOpen}
-          inert={calendarOpen}
-          style={calendarOpen ? { display: 'none' } : undefined}
-          className={`mail-card grid min-h-0 min-w-0 overflow-hidden rounded-lg border border-border-strong bg-background ${notched ? 'inbox-notched' : ''} ${readerOpen ? 'grid-cols-[minmax(245px,0.88fr)_minmax(0,1fr)]' : 'grid-cols-1'}`}
+          ref={sidebar.drawer}
+          id="workspace-sidebar"
+          hidden={!sidebar.pinned && !sidebar.open}
+          onKeyDown={(event) => {
+            if (event.key !== 'Escape' || !sidebar.open || event.defaultPrevented) return
+            event.preventDefault()
+            event.stopPropagation()
+            sidebar.dismiss()
+          }}
+          className={
+            sidebar.pinned
+              ? 'grid min-h-0 min-w-0'
+              : sidebar.open
+                ? 'fixed inset-y-0 left-0 z-40 grid w-[270px] max-w-[85vw] border-r border-border-strong bg-sidebar py-1.5 shadow-popup'
+                : 'hidden'
+          }
         >
-          {homeActive && !readerOpen ? (
-            <Home
-              scope={account?.name || 'Account'}
-              messageMenu={(item) =>
-                nativeMessageMenu(
-                  item,
-                  provider === 'gmail' && account?.isReadOnly === false
-                    ? {
-                        busy: disconnecting,
-                        isBusy: (message) => mailCache.changes.isBusy(accountId, message),
-                        canArchive: !!inboxFolder,
-                        canTrash: true,
-                        run: (action, message) =>
-                          void changeMessage(action, message, inboxFolder?.id),
-                      }
-                    : undefined,
-                  () => {
-                    navigation.messageFolder(inboxFolder?.id ?? '')
-                    setPage(0)
-                    setSearch('')
-                    chooseMessage(item.id)
-                  },
-                )
-              }
-              messages={(homeList.value?.emails ?? []).map((message) => {
-                const rule = rules.get(smartSender(message))
-                return {
-                  ...message,
-                  isImportant: rule?.priority ?? message.isImportant,
-                  smartCategory: rule?.category ?? message.smartCategory,
-                }
-              })}
-              unreadCount={inboxFolder?.unreadEmails}
-              loading={
-                !homeList.value &&
-                !homeList.error &&
-                !folderResult.error &&
-                (!folderResult.value || !!inboxFolder)
-              }
-              refreshing={homeList.fetching}
-              error={
-                folderResult.error
-                  ? 'Could not load your folders. Refresh to try again.'
-                  : homeList.error
-                    ? homeList.errorMessage || 'Could not load your inbox. Refresh to try again.'
-                    : folderResult.value && !inboxFolder
-                      ? 'This account has no Inbox folder.'
-                      : undefined
-              }
-              reminders={due}
-              onOpen={(id) => {
-                navigation.messageFolder(inboxFolder?.id ?? '')
-                setPage(0)
-                setSearch('')
-                chooseMessage(id)
-              }}
-              onInbox={() => switchFolder(inboxFolder?.id ?? '')}
-              onRefresh={() => setRefresh((value) => value + 1)}
-              onSearch={() => {
-                setSearchOpen(true)
-              }}
-              onCompose={
-                canCompose
-                  ? () => {
-                      setNotice('')
-                      setComposeSeed(undefined)
-                      setComposeEpoch((value) => value + 1)
-                      setCompose(true)
-                    }
-                  : undefined
-              }
-              onReminder={(id) => {
-                const entry = due.find((item) => item.id === id)
-                if (entry) void chooseFollowUp(entry)
-              }}
-            />
-          ) : showDrafts && !compose ? (
-            <GmailDraftsPanel
-              support={draftSupport.value}
-              failed={!!(draftSupport.error || draftResult.error)}
-              draft={draftResult.value}
-              canCompose={canCompose}
-              server={
-                gmailDraftFolder ? { open: () => switchFolder(gmailDraftFolder.id) } : undefined
-              }
-              reopen={() => {
-                if (!canCompose) return
-                setNotice('')
-                setComposeSeed(undefined)
-                setComposeEpoch((value) => value + 1)
-                setCompose(true)
-              }}
-              retry={() => {
-                if (draftSupport.error) setDraftSupportRevision((value) => value + 1)
-                setDraftRevision((value) => value + 1)
-              }}
-              close={() => navigation.closePanel()}
-            />
-          ) : showTasks ? (
-            <TasksWorkspace
-              {...workspaceTasks}
-              accountId={accountId}
-              projects={projectDirectory.value?.projects ?? []}
-              filter={taskFilter}
-              setFilter={setTaskFilter}
-              openCode={openTaskCode}
-              openCalendar={openCalendar}
-              openRequest={taskOpenRequest}
-            />
-          ) : showCode ? (
-            <CodeLanding
-              {...codeNavigation}
-              accountId={accountId}
-              view={codeNavigation.landingView}
-              settings={() => openSettings('integrations')}
-            />
-          ) : showContacts ? (
-            <ContactsDirectory
-              gmailAccountId={provider === 'gmail' ? accountId : undefined}
-              accountName={account?.name || 'this account'}
-              cleanup={cleanupEnabled ? cleanup : undefined}
-              close={() => navigation.closePanel()}
-              compose={
-                canCompose
-                  ? (recipient) => {
-                      setNotice('')
-                      setComposeSeed({ mode: 'new', draft: { ...blankGmailDraft(), recipient } })
-                      setComposeEpoch((epoch) => epoch + 1)
-                      navigation.closePanel()
-                      setCompose(true)
-                    }
-                  : undefined
-              }
-            />
-          ) : (
-            <>
-              {showProjects && (
-                <ProjectsPanel
-                  key={accountId}
-                  scope={panel === 'code-projects' ? 'code' : 'mail'}
-                  revision={projectRevision}
-                  accountId={accountId}
-                  activeId={activeProject}
-                  onSelect={(id) => {
-                    if (id !== activeProject) closeMessage()
-                    setActiveProject(id)
-                  }}
-                  onOpen={chooseMessage}
-                  onWorkspaceOpen={closeMessage}
-                  onDirectoryChange={(directory) => {
-                    void mailCache.client
-                      .cancelQueries({ queryKey: directoryKey, exact: true })
-                      .then(() => mailCache.client.setQueryData(directoryKey, directory))
-                  }}
-                  onRepositoryOpen={(projectId, repositoryId) =>
-                    selectCode({ projectId, repositoryId })
-                  }
-                  openIntegrations={() => openSettings('integrations')}
-                />
+          <MailSidebar
+            session={session}
+            provider={provider}
+            pinned={sidebar.pinned}
+            togglePinned={sidebar.togglePinned}
+            close={sidebar.close}
+            view={{ accountId, folderId, homeActive, panel, calendarOpen }}
+            folderResult={folderResult}
+            actions={{
+              mail: thenClose(returnToMail),
+              compose: thenClose(() => startCompose()),
+              folder: thenClose(switchFolder),
+              panel: thenClose(openPanel),
+              account: thenClose(switchAccount),
+              calendar: thenClose(() => {
+                clearEmailScope?.()
+                openCalendar()
+              }),
+              settings: thenClose(() => openSettings()),
+              addAccount: updateSession
+                ? thenClose(() => {
+                    openSettings('accounts')
+                    setAddingAccount(true)
+                  })
+                : undefined,
+              refresh: () => setRefresh((value) => value + 1),
+              disconnect: thenClose(() => void disconnect()),
+            }}
+            canCompose={canCompose}
+            disabled={compose || disconnecting}
+            disconnectDisabled={compose || sendBusy || mailActionBusy || disconnecting}
+            refreshDisabled={disconnecting}
+            hasDraft={!compose && !!draftResult.value}
+            settingsTrigger={settingsTrigger}
+          />
+        </div>
+        <div className="flex min-h-0 min-w-0 flex-col" inert={sidebar.open}>
+          {(!sidebar.pinned || mailboxOpen) && (
+            <WorkspaceTopBar
+              trigger={sidebar.trigger}
+              open={sidebar.open}
+              openSidebar={sidebar.pinned ? undefined : sidebar.toggle}
+            >
+              {mailboxOpen && (
+                <>
+                  {searchBar}
+                  <IconButton
+                    label={refreshingMail ? 'Refreshing messages…' : 'Refresh'}
+                    className="top-bar-button"
+                    disabled={disconnecting}
+                    onClick={() => setRefresh((value) => value + 1)}
+                  >
+                    <RefreshCw
+                      size={16}
+                      className={refreshingMail ? 'motion-safe:animate-spin' : undefined}
+                      aria-hidden
+                    />
+                  </IconButton>
+                </>
               )}
-              <MailboxPane
-                provider={provider}
-                title={title}
-                folderId={folderId}
-                activeFolder={activeFolder}
-                showProjects={showProjects}
-                readerOpen={readerOpen}
-                list={list}
-                loading={mailListPending}
-                refreshingMail={refreshingMail}
-                disconnecting={disconnecting}
-                searchController={mailSearch}
-                inbox={{
-                  enabled: canUseSmart,
-                  mode: smartMode,
-                  selectedMode: inboxMode,
-                  chooseMode: (mode) => {
-                    navigation.closePanel()
-                    closeMessage()
-                    setInboxMode(mode)
-                  },
-                  auxiliary:
-                    provider === 'gmail' && draftSupport.value === true
+              {!sidebar.pinned && !calendarOpen && (
+                <IconButton
+                  label="Compose"
+                  className="top-bar-button"
+                  disabled={!canCompose}
+                  onClick={() => startCompose()}
+                >
+                  <SquarePen size={17} aria-hidden />
+                </IconButton>
+              )}
+            </WorkspaceTopBar>
+          )}
+          {calendarContent && (
+            <div
+              hidden={!calendarOpen}
+              inert={!calendarOpen}
+              style={!calendarOpen ? { display: 'none' } : undefined}
+              className="min-h-0 min-w-0 flex-1"
+            >
+              {calendarContent()}
+            </div>
+          )}
+          <div
+            hidden={calendarOpen}
+            inert={calendarOpen}
+            style={calendarOpen ? { display: 'none' } : undefined}
+            className={`mail-card grid min-h-0 min-w-0 flex-1 grid-rows-[minmax(0,1fr)] overflow-hidden bg-background ${sidebar.pinned ? 'rounded-lg border border-border-strong' : ''} ${notched ? 'inbox-notched' : ''} ${readerOpen && showProjects ? 'grid-cols-[minmax(245px,0.88fr)_minmax(0,1fr)]' : 'grid-cols-[minmax(0,1fr)] [&>*]:col-start-1 [&>*]:row-start-1'}`}
+          >
+            {homeActive && !readerOpen ? (
+              <Home
+                scope={account?.name || 'Account'}
+                messageMenu={(item) =>
+                  nativeMessageMenu(
+                    item,
+                    provider === 'gmail' && account?.isReadOnly === false
                       ? {
-                          active: showFollowUps ? 'follow-ups' : showOutbox ? 'scheduled' : null,
-                          choose: openPanel,
-                          dueCount: due.length,
-                          queuedCount,
-                          disabled: compose || disconnecting,
+                          busy: disconnecting,
+                          isBusy: (message) => mailCache.changes.isBusy(accountId, message),
+                          canArchive: !!inboxFolder,
+                          canTrash: true,
+                          run: (action, message) =>
+                            void changeMessage(action, message, inboxFolder?.id),
                         }
                       : undefined,
-                  smart,
-                  dates: inboxGroups,
+                    () => {
+                      navigation.messageFolder(inboxFolder?.id ?? '')
+                      setPage(0)
+                      resetSearch()
+                      chooseMessage(item.id)
+                    },
+                  )
+                }
+                messages={(homeList.value?.emails ?? []).map((message) => {
+                  const rule = rules.get(smartSender(message))
+                  return {
+                    ...message,
+                    isImportant: rule?.priority ?? markedImportant(message),
+                    smartCategory: rule?.category ?? message.smartCategory,
+                  }
+                })}
+                unreadCount={inboxFolder?.unreadEmails}
+                loading={
+                  !homeList.value &&
+                  !homeList.error &&
+                  !folderResult.error &&
+                  (!folderResult.value || !!inboxFolder)
+                }
+                refreshing={homeList.fetching}
+                error={
+                  folderResult.error
+                    ? 'Could not load your folders. Refresh to try again.'
+                    : homeList.error
+                      ? homeList.errorMessage || 'Could not load your inbox. Refresh to try again.'
+                      : folderResult.value && !inboxFolder
+                        ? 'This account has no Inbox folder.'
+                        : undefined
+                }
+                reminders={due}
+                onOpen={(id) => {
+                  navigation.messageFolder(inboxFolder?.id ?? '')
+                  setPage(0)
+                  resetSearch()
+                  chooseMessage(id)
                 }}
-                selection={selection}
-                actions={listRowActions}
-                selected={selected}
-                chooseMessage={chooseMessage}
-                rowUnsubscribe={rowUnsubscribe}
-                canArchive={canArchive}
-                scope={JSON.stringify([accountId, page])}
-                changeSelection={(action) => void changeSelection(action)}
-                refresh={() => setRefresh((value) => value + 1)}
-                listRef={messageList}
-                folderState={
-                  folderResult.value && !queryFolder
-                    ? 'empty'
-                    : folderResult.error && !folderResult.value
-                      ? 'error'
-                      : undefined
+                onInbox={() => switchFolder(inboxFolder?.id ?? '')}
+                onRefresh={() => setRefresh((value) => value + 1)}
+                onSearch={focusSearch}
+                searchBar={searchBar}
+                onCompose={
+                  canCompose
+                    ? () => {
+                        setNotice('')
+                        setComposeSeed(undefined)
+                        setComposeEpoch((value) => value + 1)
+                        setCompose(true)
+                      }
+                    : undefined
                 }
-                inboxPanel={
-                  showFollowUps ? (
-                    <FollowUpList
-                      full
-                      embedded
-                      entries={followUps}
-                      now={followUpNow}
-                      choose={(entry) => void chooseFollowUp(entry)}
-                      done={dismissFollowUp}
-                      check={checkFollowUp}
-                      busy={followUpBusy}
-                      note={followUpNote}
-                    />
-                  ) : showOutbox ? (
-                    <ScheduledOutbox
-                      embedded
-                      entries={scheduleEntries}
-                      cancel={(id) => void scheduledMail.cancel(id)}
-                      remove={(id) => void scheduledMail.remove(id)}
-                      reconcile={(id) => void scheduledMail.reconcile(id)}
-                      busy={scheduleBusy}
-                      ready={scheduleReady}
-                      error={scheduleError}
-                    />
-                  ) : undefined
+                onReminder={(id) => {
+                  const entry = due.find((item) => item.id === id)
+                  if (entry) void chooseFollowUp(entry)
+                }}
+              />
+            ) : showDrafts && !compose ? (
+              <GmailDraftsPanel
+                support={draftSupport.value}
+                failed={!!(draftSupport.error || draftResult.error)}
+                draft={draftResult.value}
+                canCompose={canCompose}
+                server={
+                  gmailDraftFolder ? { open: () => switchFolder(gmailDraftFolder.id) } : undefined
                 }
-                reminders={
-                  dueInInbox.length > 0 ? (
-                    <FollowUpList
-                      entries={dueInInbox}
-                      now={followUpNow}
-                      choose={(entry) => void chooseFollowUp(entry)}
-                      done={dismissFollowUp}
-                      busy={followUpBusy}
-                    />
-                  ) : undefined
+                reopen={() => {
+                  if (!canCompose) return
+                  setNotice('')
+                  setComposeSeed(undefined)
+                  setComposeEpoch((value) => value + 1)
+                  setCompose(true)
+                }}
+                retry={() => {
+                  if (draftSupport.error) setDraftSupportRevision((value) => value + 1)
+                  setDraftRevision((value) => value + 1)
+                }}
+                close={() => navigation.closePanel()}
+              />
+            ) : showContacts ? (
+              <ContactsDirectory
+                gmailAccountId={provider === 'gmail' ? accountId : undefined}
+                accountName={account?.name || 'this account'}
+                cleanup={cleanupEnabled ? cleanup : undefined}
+                close={() => navigation.closePanel()}
+                compose={
+                  canCompose
+                    ? (recipient) => {
+                        setNotice('')
+                        setComposeSeed({ mode: 'new', draft: { ...blankGmailDraft(), recipient } })
+                        setComposeEpoch((epoch) => epoch + 1)
+                        navigation.closePanel()
+                        setCompose(true)
+                      }
+                    : undefined
                 }
               />
-              {compose ? (
-                identities.value && draftReady ? (
-                  <Composer
-                    client={client}
+            ) : (
+              <>
+                {showProjects && (
+                  <ProjectsPanel
+                    key={accountId}
+                    revision={projectRevision}
                     accountId={accountId}
-                    identities={identities.value}
-                    gmailMode={provider === 'gmail'}
-                    scheduleMessage={
-                      provider === 'gmail' && draftSupport.value === true ? addScheduled : undefined
-                    }
-                    seed={composeSeed}
-                    loadedDraft={provider === 'gmail' ? draftResult.value : undefined}
-                    close={() => {
-                      setCompose(false)
-                      setDraftRevision((value) => value + 1)
+                    activeId={activeProject}
+                    onSelect={(id) => {
+                      if (id !== activeProject) closeMessage()
+                      setActiveProject(id)
                     }}
-                    busyChange={setSendBusy}
-                    onSent={(text) => {
-                      setNotice(text)
-                      setCompose(false)
-                      setDraftRevision((value) => value + 1)
-                      setRefresh((n) => n + 1)
-                    }}
+                    onOpen={chooseMessage}
                   />
-                ) : (
-                  <section className="p-5">
-                    <p className={muted}>
-                      {draftSupport.error || draftResult.error
-                        ? 'Could not load your local draft. Close and reopen Compose to retry.'
-                        : identities.error
-                          ? 'No sending identities could be loaded.'
-                          : 'Opening composer…'}
-                    </p>
-                    <button
-                      className={button + ' mt-3'}
-                      onClick={() => {
+                )}
+                <MailboxPane
+                  provider={provider}
+                  accountId={accountId}
+                  accountName={account?.name}
+                  title={title}
+                  folderId={folderId}
+                  activeFolder={activeFolder}
+                  showProjects={showProjects}
+                  readerOpen={readerOpen}
+                  list={list}
+                  loading={mailListPending}
+                  refreshingMail={refreshingMail}
+                  search={search}
+                  inbox={{
+                    enabled: canUseSmart,
+                    selectedMode: inboxMode,
+                    chooseMode: (mode) => {
+                      navigation.closePanel()
+                      closeMessage()
+                      setPage(0)
+                      setInboxMode(mode)
+                    },
+                    auxiliary:
+                      provider === 'gmail' && draftSupport.value === true
+                        ? {
+                            active: showFollowUps ? 'follow-ups' : showOutbox ? 'scheduled' : null,
+                            choose: openPanel,
+                            dueCount: due.length,
+                            queuedCount,
+                            disabled: compose || disconnecting,
+                          }
+                        : undefined,
+                    smart,
+                    dates: inboxGroups,
+                    important: important.inbox && {
+                      inbox: important.inbox,
+                      open: important.open,
+                      toggle: important.toggle,
+                      archive:
+                        rowActions && canArchive && !disconnecting
+                          ? (messages) => void changeSelection('archive', messages)
+                          : undefined,
+                      beyond: Math.max(0, (fetchedPage?.total ?? 0) - entries.length),
+                    },
+                  }}
+                  selection={selection}
+                  actions={listRowActions}
+                  selected={selected}
+                  chooseMessage={chooseMessage}
+                  rowUnsubscribe={rowUnsubscribe}
+                  canArchive={canArchive}
+                  scope={JSON.stringify([accountId, page])}
+                  changeSelection={(action) => void changeSelection(action)}
+                  refresh={() => setRefresh((value) => value + 1)}
+                  listRef={messageList}
+                  folderState={
+                    folderResult.value && !queryFolder
+                      ? 'empty'
+                      : folderResult.error && !folderResult.value
+                        ? 'error'
+                        : undefined
+                  }
+                  inboxPanel={
+                    showFollowUps ? (
+                      <FollowUpList
+                        full
+                        embedded
+                        entries={followUps}
+                        now={followUpNow}
+                        choose={(entry) => void chooseFollowUp(entry)}
+                        done={dismissFollowUp}
+                        check={checkFollowUp}
+                        busy={followUpBusy}
+                        note={followUpNote}
+                      />
+                    ) : showOutbox ? (
+                      <ScheduledOutbox
+                        embedded
+                        entries={scheduleEntries}
+                        cancel={(id) => void scheduledMail.cancel(id)}
+                        remove={(id) => void scheduledMail.remove(id)}
+                        reconcile={(id) => void scheduledMail.reconcile(id)}
+                        busy={scheduleBusy}
+                        ready={scheduleReady}
+                        error={scheduleError}
+                      />
+                    ) : undefined
+                  }
+                  reminders={
+                    dueInInbox.length > 0 ? (
+                      <FollowUpList
+                        entries={dueInInbox}
+                        now={followUpNow}
+                        choose={(entry) => void chooseFollowUp(entry)}
+                        done={dismissFollowUp}
+                        busy={followUpBusy}
+                      />
+                    ) : undefined
+                  }
+                />
+                {compose ? (
+                  identities.value && draftReady ? (
+                    <Composer
+                      client={client}
+                      accountId={accountId}
+                      identities={identities.value}
+                      gmailMode={provider === 'gmail'}
+                      scheduleMessage={
+                        provider === 'gmail' && draftSupport.value === true
+                          ? addScheduled
+                          : undefined
+                      }
+                      seed={composeSeed}
+                      loadedDraft={provider === 'gmail' ? draftResult.value : undefined}
+                      close={() => {
                         setCompose(false)
                         setDraftRevision((value) => value + 1)
                       }}
-                    >
-                      Close compose
-                    </button>
-                  </section>
-                )
-              ) : selected ? (
-                <NativeReader
-                  accountId={accountId}
-                  selected={selected}
-                  selectedItem={selectedItem}
-                  provider={provider}
-                  message={message}
-                  conversation={conversation}
-                  conversationEnabled={conversationEnabled}
-                  thread={thread}
-                  sent={timeline.anchorSent}
-                  loadThreadMessages={loadThreadMessages}
-                  onRespond={provider === 'gmail' && canCompose ? respond : undefined}
-                  toolbarActions={readerToolbarActions}
-                  readerMenu={readerMenu}
-                  optionsTrigger={optionsTrigger}
-                  closeLabel={
-                    showProjects
-                      ? 'Back to project'
-                      : search
-                        ? 'Back to search results'
-                        : 'Close message'
-                  }
-                  closeMessage={closeMessage}
-                >
-                  {message.value && (
-                    <>
-                      {canUseSmart && sender && smartMode !== 'classic' && (
-                        <div className="mt-2 grid gap-2 rounded-md border border-border-strong p-2">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <label className="flex flex-wrap items-center gap-1.5 text-xs text-muted">
-                              Sender category
-                              <Select
-                                aria-label="Sender category"
-                                className="h-8 w-auto min-w-36 bg-surface"
-                                value={rule?.category ?? ''}
-                                onValueChange={(next) => {
-                                  const category = smartCategories.find((value) => value === next)
-                                  changeRule({ category })
-                                }}
-                                options={[
-                                  { value: '', label: 'Automatic' },
-                                  ...smartCategories.map((category) => ({
-                                    value: category,
-                                    label: smartSections[category][0],
-                                  })),
-                                ]}
-                              />
-                            </label>
-                            <button
-                              type="button"
-                              className={button + ' text-xs'}
-                              aria-pressed={rule?.priority ?? selectedItem?.isImportant ?? false}
-                              onClick={() =>
-                                changeRule({
-                                  priority: !(rule?.priority ?? selectedItem?.isImportant),
-                                })
-                              }
-                            >
-                              Priority sender
-                            </button>
-                            {rule && (
-                              <button
-                                type="button"
-                                className="text-xs text-primary hover:underline"
-                                onClick={() =>
-                                  changeRule({ category: undefined, priority: undefined })
-                                }
-                              >
-                                Reset sender rules
-                              </button>
-                            )}
-                          </div>
-                          <p className="text-[10px] text-muted">
-                            Applies for this session. Does not change Gmail labels.
-                          </p>
-                        </div>
-                      )}
-                      {reminder && (
-                        <p className="mt-1 text-xs text-muted">
-                          {reminder.mode === 'waiting_reply' ? 'Waiting for reply' : 'Follow up'} ·{' '}
-                          {new Date(reminder.dueAt).toLocaleDateString()}
-                        </p>
-                      )}
-                      {provider === 'gmail' &&
-                        draftSupport.value === true &&
-                        editingFollowUp === selected && (
-                          <div ref={followUpEditor} id={followUpEditorId}>
-                            <FollowUpEditor
-                              key={selected}
-                              current={reminder}
-                              sentFolder={
-                                activeFolder?.role === 'sent' || reminder?.mode === 'waiting_reply'
-                              }
-                              busy={followUpBusy}
-                              save={saveFollowUp}
-                              cancel={closeFollowUpEditor}
-                            />
-                          </div>
+                      busyChange={setSendBusy}
+                      onSent={(text) => {
+                        setNotice(text)
+                        setCompose(false)
+                        setDraftRevision((value) => value + 1)
+                        setRefresh((n) => n + 1)
+                      }}
+                    />
+                  ) : (
+                    <section className="p-5">
+                      <p className={muted}>
+                        {draftSupport.error || draftResult.error
+                          ? 'Could not load your local draft. Close and reopen Compose to retry.'
+                          : identities.error
+                            ? 'No sending identities could be loaded.'
+                            : 'Opening composer…'}
+                      </p>
+                      <button
+                        className={button + ' mt-3'}
+                        onClick={() => {
+                          setCompose(false)
+                          setDraftRevision((value) => value + 1)
+                        }}
+                      >
+                        Close compose
+                      </button>
+                    </section>
+                  )
+                ) : selected ? (
+                  <NativeReader
+                    accountId={accountId}
+                    selected={selected}
+                    selectedItem={selectedItem}
+                    provider={provider}
+                    message={message}
+                    conversation={conversation}
+                    conversationEnabled={conversationEnabled}
+                    thread={thread}
+                    sent={timeline.anchorSent}
+                    loadThreadMessages={loadThreadMessages}
+                    onRespond={provider === 'gmail' && canCompose ? respond : undefined}
+                    toolbarActions={readerToolbarActions}
+                    readerMenu={readerMenu}
+                    optionsTrigger={optionsTrigger}
+                    closeLabel={
+                      showProjects
+                        ? 'Back to project'
+                        : search
+                          ? 'Back to search results'
+                          : 'Close message'
+                    }
+                    closeMessage={showProjects ? closeMessage : returnToList}
+                    back={showProjects ? undefined : homeActive ? 'Home' : title}
+                    step={showProjects || position < 0 ? undefined : messageStep}
+                  >
+                    {message.value && (
+                      <>
+                        {importantFirst && selectedItem && (
+                          <SortingLine
+                            place={placeMessage(selectedItem, important.context)}
+                            setImportant={(priority) =>
+                              changeRule(
+                                selectedItem,
+                                { priority },
+                                priority
+                                  ? 'Mail from this sender will always come first.'
+                                  : 'Mail from this sender will no longer come first.',
+                              )
+                            }
+                          />
                         )}
-                    </>
-                  )}
-                </NativeReader>
-              ) : null}
-            </>
-          )}
+                        {reminder && (
+                          <p className="mt-1 text-xs text-muted">
+                            {reminder.mode === 'waiting_reply' ? 'Waiting for reply' : 'Follow up'}{' '}
+                            · {new Date(reminder.dueAt).toLocaleDateString()}
+                          </p>
+                        )}
+                        {provider === 'gmail' &&
+                          draftSupport.value === true &&
+                          editingFollowUp === selected && (
+                            <div ref={followUpEditor} id={followUpEditorId}>
+                              <FollowUpEditor
+                                key={selected}
+                                current={reminder}
+                                sentFolder={
+                                  activeFolder?.role === 'sent' ||
+                                  reminder?.mode === 'waiting_reply'
+                                }
+                                busy={followUpBusy}
+                                save={saveFollowUp}
+                                cancel={closeFollowUpEditor}
+                              />
+                            </div>
+                          )}
+                      </>
+                    )}
+                  </NativeReader>
+                ) : null}
+              </>
+            )}
+          </div>
         </div>
       </div>
+      <MailProblem
+        activity={mailCache.activity}
+        accountId={accountId}
+        problem={problem}
+        dismissProblem={() => setProblem('')}
+        refresh={() => setRefresh((value) => value + 1)}
+        refreshing={refreshingMail}
+      />
       <footer
         aria-label="Mail status and pagination"
-        className="flex min-h-10 shrink-0 items-center gap-3 border-t border-border-strong/65 bg-sidebar px-4 py-1"
+        className={`flex min-h-10 shrink-0 items-center gap-3 px-4 py-1 ${sidebar.pinned ? 'border-t border-border-strong/65 bg-sidebar' : 'bg-background'}`}
       >
         <MailActivityStatus
           activity={mailCache.activity}
           accountId={accountId}
           notice={notice}
           dismissNotice={() => setNotice('')}
+          failed={!!(folderResult.error || (homeActive ? homeList.error : list.error))}
           fallback={
             folderResult.error || (homeActive ? homeList.error : list.error)
               ? (homeActive ? homeList.value : list.value)
-                ? 'Saved messages · Refresh unavailable'
-                : 'Mail unavailable · Try Refresh'
+                ? 'Couldn’t refresh your mail. Showing saved messages.'
+                : 'Your mail couldn’t be loaded.'
               : refreshingMail
                 ? (homeActive ? homeList.value : list.value)
                   ? 'Refreshing mail…'
                   : 'Loading mail…'
-                : 'Ready'
+                : ''
           }
           refresh={() => setRefresh((value) => value + 1)}
           refreshing={homeActive ? homeList.fetching : list.fetching}
@@ -1868,11 +1903,10 @@ export function MailWorkspace({
         {!settingsOpen &&
           !calendarOpen &&
           folderId &&
-          (!homeActive || readerOpen) &&
+          !importantFirst &&
+          !homeActive &&
+          !readerOpen &&
           !showProjects &&
-          !showRevenue &&
-          !showCode &&
-          !showQa &&
           !showContacts &&
           !showDrafts &&
           !showOutbox &&

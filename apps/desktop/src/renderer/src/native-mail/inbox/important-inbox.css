@@ -1,0 +1,190 @@
+/* Mail lists: one centered column, no stripes or rules, and controls that wait for the pointer. */
+.calm-column {
+  width: 100%;
+  max-width: 940px;
+  margin-inline: auto;
+}
+
+.top-bar-button {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0;
+  border-radius: 8px;
+  color: var(--muted);
+}
+
+.top-bar-button:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--strong);
+}
+
+.calm-mail .native-mail-row {
+  margin-inline: 8px;
+  border: 0;
+  border-radius: 8px;
+}
+
+.calm-mail .native-mail-row:not(:hover, .bg-selected) {
+  background: transparent;
+}
+
+.calm-mail .native-mail-row.bg-selected {
+  background: var(--raised);
+  box-shadow: none;
+}
+
+.calm-mail .native-mail-avatar {
+  display: none;
+}
+
+.calm-mail .native-mail-open,
+.mail-bundle-open {
+  padding-left: 12px;
+  font-size: 14px;
+}
+
+.calm-mail .native-mail-open:not(.native-mail-open-detailed) {
+  min-height: 46px;
+  grid-template-columns: 7px clamp(72px, 21cqw, 200px) minmax(0, 1fr) auto;
+}
+
+.calm-mail .native-mail-meta {
+  font-size: 12px;
+}
+
+.calm-mail .native-mail-meta > * {
+  width: auto;
+  white-space: nowrap;
+}
+
+/* The checkbox takes the unread dot's place while it is wanted. */
+.calm-mail .native-mail-check {
+  position: absolute;
+  z-index: 1;
+  left: 5px;
+  width: 22px;
+  padding: 0;
+  opacity: 0;
+}
+
+.calm-mail .native-mail-row:is(:hover, :focus-within, [data-selecting]) .native-mail-check {
+  opacity: 1;
+}
+
+.calm-mail .native-mail-row:is(:hover, :focus-within, [data-selecting]) .native-mail-unread {
+  opacity: 0;
+}
+
+.calm-mail .native-mail-actions {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+
+.native-mail-open-detailed {
+  display: grid;
+  grid-template-columns: 7px minmax(0, 1fr) auto;
+  min-height: 74px;
+}
+
+.calm-mail .native-mail-open-detailed {
+  font-size: 16px;
+}
+
+.calm-mail .native-mail-open-detailed .native-mail-reason {
+  margin-top: 3px;
+  font-size: 13.5px;
+}
+
+.mail-bundle {
+  position: relative;
+  margin-inline: 8px;
+  border-radius: 8px;
+}
+
+.mail-bundle:is(:hover, :focus-within) {
+  background: var(--hover);
+}
+
+.mail-bundle-open {
+  display: grid;
+  grid-template-columns: 7px clamp(72px, 21cqw, 200px) minmax(0, 1fr) auto 13px;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 46px;
+  padding-block: 4px;
+  padding-right: 12px;
+  border-radius: 8px;
+  text-align: left;
+}
+
+.mail-bundle-open:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.mail-bundle-date {
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.mail-bundle .mail-bundle-archive {
+  position: absolute;
+  top: 50%;
+  right: 32px;
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0;
+  translate: 0 -50%;
+  background: var(--hover);
+  opacity: 0;
+}
+
+.mail-bundle:is(:hover, :focus-within) .mail-bundle-archive {
+  opacity: 1;
+}
+
+.mail-bundle:has(.mail-bundle-archive):is(:hover, :focus-within) .mail-bundle-date {
+  visibility: hidden;
+}
+
+.mail-bundle-messages {
+  margin: 2px 0 8px 17px;
+}
+
+@media (hover: none) {
+  .calm-mail .native-mail-check,
+  .mail-bundle .mail-bundle-archive {
+    opacity: 1;
+  }
+
+  .calm-mail .native-mail-unread,
+  .mail-bundle:has(.mail-bundle-archive) .mail-bundle-date {
+    visibility: hidden;
+  }
+}
+
+/* A new message takes the same column as the list and the reader. */
+.calm-mail ~ .native-composer {
+  background: var(--background);
+}
+
+.calm-mail ~ .native-composer > * {
+  width: 100%;
+  max-width: 808px;
+  margin-inline: auto;
+}
+
+.calm-mail ~ .native-composer .native-compose-heading {
+  border-bottom-color: transparent;
+}
+
+.calm-mail [aria-label='Conversation selection'] {
+  border-bottom: 0;
+}

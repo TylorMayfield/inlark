@@ -9,7 +9,6 @@ import {
   Undo2,
   List as TextSelect,
 } from '@inlark/ui/icons'
-import { api } from './api'
 import { contextWebLink } from './context-menu-actions'
 
 export async function copyContextText(text: string) {
@@ -19,7 +18,10 @@ export async function copyContextText(text: string) {
 export function openContextLink(url: string) {
   const safe = contextWebLink(url)
   if (!safe) return Promise.reject(new Error('Unsupported link'))
-  return isTauri() ? invoke('open_mail_link', { url: safe }) : api.openExternal(safe)
+  // The browser sample's API carries its sample mail, so the desktop app never loads it.
+  return isTauri()
+    ? invoke('open_mail_link', { url: safe })
+    : import('./api').then(({ api }) => api.openExternal(safe))
 }
 
 function textField(element: Element) {

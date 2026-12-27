@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { friendlyError } from '@inlark/core'
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import {
   ContextMenuTarget,
   Dropdown,
   MenuItem,
   useContextMenuTrigger,
   type ContextMenuEntry,
+  Notice,
 } from '@inlark/ui'
 import { copyContextText } from './ContextMenus'
 import { useDelayedPending } from './use-remote-resource'
@@ -58,8 +60,8 @@ function HomeMailRow({
     setActionError('')
     try {
       await action()
-    } catch {
-      setActionError('Could not complete that action. Try again.')
+    } catch (cause) {
+      setActionError(friendlyError(cause, 'That didn’t work. Try again.'))
     }
   }
   return (
@@ -140,12 +142,9 @@ function HomeMailRow({
           </Dropdown>
         )}
         {actionError && (
-          <div className="home-row-error" role="alert">
-            <span>{actionError}</span>
-            <button type="button" onClick={() => setActionError('')}>
-              Dismiss
-            </button>
-          </div>
+          <Notice className="mx-2.5 mb-3 ml-11.25" onDismiss={() => setActionError('')}>
+            {actionError}
+          </Notice>
         )}
       </li>
     </ContextMenuTarget>
@@ -184,6 +183,7 @@ export function Home({
   onInbox,
   onRefresh,
   onSearch,
+  searchBar,
   onCompose,
   onReminder,
   messageMenu,
@@ -199,6 +199,7 @@ export function Home({
   onInbox: () => void
   onRefresh: () => void
   onSearch: () => void
+  searchBar: ReactNode
   onCompose?: () => void
   onReminder?: (id: string) => void
   messageMenu?: (message: HomeMessage) => ContextMenuEntry[]
@@ -300,16 +301,13 @@ export function Home({
           <HomeIcon size={15} aria-hidden />
           <span>Home</span>
         </span>
+        <div className="ml-auto flex min-w-0 flex-1 justify-end">{searchBar}</div>
         <div className="home-tools">
           <span className="home-scope" title={scope}>
             <span aria-hidden />
             {scope}
           </span>
           <span className="home-tool-divider" aria-hidden />
-          <button type="button" className="home-search" aria-label="Search mail" onClick={onSearch}>
-            <Search size={15} aria-hidden />
-            <span>Search mail</span>
-          </button>
           <button
             type="button"
             className="home-refresh"
@@ -345,12 +343,12 @@ export function Home({
             </button>
           </div>
           {error && (
-            <div className="home-error" role="alert">
-              <span>{error}</span>
-              <button type="button" onClick={onRefresh} disabled={loading || refreshing}>
-                Try again <RefreshCw size={12} aria-hidden />
-              </button>
-            </div>
+            <Notice
+              className="mb-5.5"
+              action={{ label: 'Try again', run: onRefresh, disabled: loading || refreshing }}
+            >
+              {error}
+            </Notice>
           )}
           <div className="home-stats" aria-label="Inbox overview" aria-busy={pending}>
             <button type="button" onClick={onInbox} className="home-stat">

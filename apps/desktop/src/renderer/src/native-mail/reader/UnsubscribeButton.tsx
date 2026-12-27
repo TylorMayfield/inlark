@@ -1,3 +1,4 @@
+import { Notice } from '@inlark/ui'
 import { button } from '../controls'
 import { useUnsubscribe } from '../use-unsubscribe'
 
@@ -27,9 +28,7 @@ export function UnsubscribeButton({
             : 'Unsubscribe'}
       </button>
       {state === 'error' && (
-        <p role="alert" className="basis-full text-xs text-muted">
-          The mailing list didn’t confirm your request. Try Unsubscribe again.
-        </p>
+        <Notice>{'The mailing list didn’t confirm your request. Try Unsubscribe again.'}</Notice>
       )}
       {state === 'accepted' && (
         <p role="status" className="basis-full text-xs text-muted">

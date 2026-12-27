@@ -1,5 +1,6 @@
+import { friendlyError } from '@inlark/core'
 import { SidebarItem } from '../navigation/WorkspaceSidebar'
-import { Button, Select } from '@inlark/ui'
+import { Button, Select, Notice } from '@inlark/ui'
 import { ArrowLeft, Lock, Mail } from '@inlark/ui/icons'
 import { useId, useRef, useState, type FormEvent } from 'react'
 import type { NativeMailProvider, NativeSession } from '../contracts'
@@ -66,13 +67,7 @@ export function AddAccountForm({
       if (!session.accounts.length) throw new Error('No accessible mailboxes were found.')
       await connected(session, provider)
     } catch (cause) {
-      setError(
-        typeof cause === 'string'
-          ? cause
-          : cause instanceof Error
-            ? cause.message
-            : 'Couldn’t connect. Check your sign-in details and try again.',
-      )
+      setError(friendlyError(cause, 'Couldn’t connect. Check your sign-in details and try again.'))
       requestAnimationFrame(() => secret.current?.focus())
     } finally {
       busy.current = false
@@ -200,11 +195,7 @@ export function AddAccountForm({
             </p>
           )}
         </fieldset>
-        {error && (
-          <p role="alert" className="native-add-account-error">
-            {error}
-          </p>
-        )}
+        {error && <Notice className="mt-4">{error}</Notice>}
         <div className="native-add-account-actions">
           <Button type="button" disabled={pending} onClick={cancel}>
             Cancel

@@ -1,5 +1,12 @@
 import { useEffect, useState } from 'react'
-import { ContextMenuTarget, Dropdown, MenuItem, Modal, type ContextMenuEntry } from '@inlark/ui'
+import {
+  ContextMenuTarget,
+  Dropdown,
+  MenuItem,
+  Modal,
+  type ContextMenuEntry,
+  Notice,
+} from '@inlark/ui'
 import {
   ArrowLeft,
   ArrowUpRight,
@@ -198,16 +205,17 @@ export function StorageSettings() {
 
       <div className="storage-feedback" aria-live="polite" aria-atomic="true">
         {error && (
-          <div role="alert" className="storage-error">
+          <Notice
+            action={
+              !locations && available
+                ? { label: 'Try again', run: () => void controller.loadLocations() }
+                : undefined
+            }
+          >
             {error}
-            {!locations && available && (
-              <button type="button" onClick={() => void controller.loadLocations()}>
-                Try again
-              </button>
-            )}
-          </div>
+          </Notice>
         )}
-        {notice && <p className="storage-notice">{notice}</p>}
+        {notice && <Notice tone="success">{notice}</Notice>}
       </div>
 
       {scanning || starting ? (

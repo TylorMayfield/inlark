@@ -161,10 +161,41 @@ export function mailtoDraft(url: string): Partial<Draft> {
     text: parsed.searchParams.get('body') || '',
   }
 }
-export function friendlyError(error: unknown): string {
-  return error instanceof Error
-    ? error.message.replace(/^Error invoking remote method '[^']+': (?:\w*Error: )?/, '')
-    : 'Something went wrong. Please try again.'
+/** Failures raised by the runtime or a library. Their text describes code, not what happened. */
+const technicalErrors = new Set([
+  'TypeError',
+  'SyntaxError',
+  'RangeError',
+  'ReferenceError',
+  'ZodError',
+  '$ZodError',
+  'AbortError',
+  'DataCloneError',
+  'InvalidStateError',
+  'NotAllowedError',
+  'QuotaExceededError',
+  'SecurityError',
+])
+/** Messages the desktop bridge itself writes when a call never reached the app’s own code. */
+const bridgeError =
+  /^(?:invalid args |missing required key |state not managed|command \S+ (?:not |is not )|\S+ not allowed)/i
+
+/**
+ * What to tell the user about a failure. Desktop commands reject with a plain sentence, so a string
+ * is as good as an Error. Anything written for developers is replaced by `fallback`.
+ */
+export function friendlyError(
+  error: unknown,
+  fallback = 'Something went wrong. Please try again.',
+): string {
+  if (error instanceof Error && technicalErrors.has(error.name)) return fallback
+  const text = (typeof error === 'string' ? error : error instanceof Error ? error.message : '')
+    .replace(/^Error invoking remote method '[^']+': /, '')
+    .trim()
+  const remote = /^(\w*Error): /.exec(text)
+  if (remote && technicalErrors.has(remote[1])) return fallback
+  const message = remote ? text.slice(remote[0].length) : text
+  return !message || message.length > 600 || bridgeError.test(message) ? fallback : message
 }
 /** The first HTTPS (or else mailto) List-Unsubscribe target, never one carrying credentials. */
 export function parseUnsubscribe(value?: string, post?: string): Message['unsubscribe'] {

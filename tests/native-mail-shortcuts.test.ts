@@ -123,6 +123,14 @@ describe('native mail delete shortcut', () => {
     },
   )
 
+  it('moves between messages with J and K while an open one covers the list', () => {
+    const step = vi.fn()
+    mount({ step })
+    press('j')
+    press('k')
+    expect(step.mock.calls).toEqual([[1], [-1]])
+  })
+
   it('passes the focused message in the current list to the trash action', () => {
     mount()
     vi.stubGlobal('document', { activeElement: focusedRow })

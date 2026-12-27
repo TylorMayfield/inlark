@@ -11,8 +11,6 @@ mod contacts_commands;
 mod docker;
 mod docker_commands;
 mod local_process;
-#[cfg(windows)]
-mod local_process_windows;
 mod local_tool_commands;
 mod local_tools;
 mod storage;
@@ -20,8 +18,6 @@ mod storage_commands;
 mod subscription_commands;
 mod subscription_store;
 
-mod appstore_commands;
-mod github_commands;
 mod gmail_cleanup_commands;
 mod gmail_commands;
 mod gmail_drafts;
@@ -33,18 +29,8 @@ mod mail_link;
 mod profile;
 mod project_commands;
 mod projects;
-mod repository_check_commands;
-mod repository_checks;
-mod repository_commands;
-mod repository_dependencies;
-mod repository_project_commands;
-mod repository_task_claude;
-mod repository_task_events;
-mod repository_task_images;
-mod repository_tasks;
-mod revenuecat_commands;
 
-use inlark_tauri_preview::{github, jmap_live, repositories};
+use inlark_tauri_preview::jmap_live;
 use profile::{PreviewProfile, Theme};
 use serde::Serialize;
 use tauri::{webview::NewWindowResponse, Manager, State, Url, WebviewWindowBuilder};
@@ -112,11 +98,7 @@ async fn open_mail_link(url: String) -> Result<(), &'static str> {
 }
 
 fn main() {
-    // Configure libgit2 globals before Tauri creates worker threads.
-    unsafe { inlark_tauri_preview::repository_worktree::initialize_network() }
-        .expect("could not initialize repository networking");
     tauri::Builder::default()
-        .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             preview_runtime_info,
             preview_set_theme,
@@ -134,7 +116,6 @@ fn main() {
             codex_commands::codex_set_enabled,
             codex_commands::codex_status,
             codex_commands::codex_run,
-            codex_commands::codex_task_run,
             codex_commands::codex_plan_mail,
             codex_commands::assistant_provider,
             codex_commands::assistant_set_provider,
@@ -165,71 +146,6 @@ fn main() {
             project_commands::projects_edit,
             project_commands::projects_link,
             project_commands::projects_open,
-            project_commands::projects_link_repository,
-            appstore_commands::appstore_connected,
-            appstore_commands::appstore_connect,
-            appstore_commands::appstore_disconnect,
-            appstore_commands::appstore_apps,
-            appstore_commands::appstore_versions,
-            appstore_commands::appstore_reviews,
-            appstore_commands::appstore_builds,
-            revenuecat_commands::revenuecat_connected,
-            revenuecat_commands::revenuecat_connect,
-            revenuecat_commands::revenuecat_disconnect,
-            revenuecat_commands::revenuecat_projects,
-            revenuecat_commands::revenuecat_overview,
-            revenuecat_commands::revenuecat_apps,
-            revenuecat_commands::revenuecat_products,
-            revenuecat_commands::revenuecat_customers,
-            revenuecat_commands::revenuecat_subscriptions,
-            github_commands::github_connection,
-            github_commands::github_connect,
-            github_commands::github_disconnect,
-            github_commands::github_repositories,
-            github_commands::github_repository,
-            repository_commands::repository_choose_folder,
-            repository_commands::repository_local_status,
-            repository_commands::repository_clone,
-            repository_commands::repository_attach,
-            repository_commands::repository_diff,
-            repository_commands::repository_stage,
-            repository_commands::repository_commit,
-            repository_commands::repository_generate_commit_message,
-            repository_commands::repository_create_branch,
-            repository_commands::repository_switch_branch,
-            repository_commands::repository_fetch,
-            repository_commands::repository_pull,
-            repository_commands::repository_push,
-            repository_commands::repository_reveal,
-            repository_commands::repository_create_pull_request,
-            repository_commands::repository_find_pull_request,
-            repository_project_commands::repository_dependencies,
-            repository_project_commands::repository_dependencies_saved,
-            repository_check_commands::repository_check_environment,
-            repository_check_commands::repository_check_configure,
-            repository_check_commands::repository_check_runs,
-            repository_check_commands::repository_check_start,
-            repository_check_commands::repository_check_cancel,
-            repository_check_commands::repository_check_scaffold,
-            repository_check_commands::repository_screens,
-            repository_check_commands::repository_flows,
-            repository_check_commands::repository_screen_scan,
-            repository_check_commands::repository_probe_plan,
-            repository_check_commands::repository_probe_start,
-            repository_check_commands::repository_flow_video,
-            repository_check_commands::repository_qa_evidence,
-            repository_check_commands::repository_maestro_environment,
-            repository_check_commands::repository_maestro_apps,
-            repository_check_commands::repository_maestro_install_app,
-            repository_check_commands::repository_maestro_start,
-            repository_check_commands::repository_maestro_create_device,
-            repository_check_commands::repository_screen_image,
-            repository_project_commands::repository_tasks,
-            repository_project_commands::repository_task_create,
-            repository_project_commands::repository_task_start,
-            repository_project_commands::repository_task_reply,
-            repository_project_commands::repository_task_attach_image,
-            repository_project_commands::repository_task_image,
             subscription_commands::gmail_subscriptions_list,
             subscription_commands::gmail_subscriptions_scan,
             subscription_commands::gmail_subscriptions_unsubscribe,
@@ -296,25 +212,6 @@ fn main() {
             app.manage(calendar_feeds::FeedStore::new(profile.clone()));
             app.manage(contacts::Store::new(profile.clone()));
             app.manage(projects::Store::new(profile.clone()));
-            app.manage(std::sync::Arc::new(github::GitHub::new(&profile)?));
-            app.manage(std::sync::Arc::new(
-                inlark_tauri_preview::appstore::AppStore::new(&profile)?,
-            ));
-            app.manage(std::sync::Arc::new(
-                inlark_tauri_preview::revenuecat::RevenueCat::new(&profile)?,
-            ));
-            app.manage(std::sync::Arc::new(
-                inlark_tauri_preview::repository_worktree::Worktrees::new(&profile),
-            ));
-            app.manage(std::sync::Arc::new(repository_tasks::Store::new(
-                profile.clone(),
-            )));
-            app.manage(std::sync::Arc::new(repository_dependencies::Cache::new(
-                profile.clone(),
-            )));
-            app.manage(std::sync::Arc::new(repository_checks::Store::new(
-                profile.clone(),
-            )));
             app.manage(subscription_store::Store::new(profile.clone()));
             app.manage(PreviewProfile::new(profile));
             let config = app.config();

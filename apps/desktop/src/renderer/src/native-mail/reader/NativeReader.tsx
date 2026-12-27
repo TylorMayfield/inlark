@@ -1,5 +1,5 @@
-import { useContextMenuTrigger, type ContextMenuEntry } from '@inlark/ui'
-import type { ReactNode, RefObject } from 'react'
+import { useContextMenuTrigger, type ContextMenuEntry, Notice } from '@inlark/ui'
+import { useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react'
 import type { visibleConversation } from '../../gmail-conversation'
 import { MessageLoading } from '../../LoadingStates'
 import type { ResponseMode } from '../../mail-actions'
@@ -37,6 +37,8 @@ export function NativeReader({
   optionsTrigger,
   closeLabel,
   closeMessage,
+  back,
+  step,
   children,
 }: {
   accountId: string
@@ -55,13 +57,27 @@ export function NativeReader({
   optionsTrigger: RefObject<HTMLButtonElement | null>
   closeLabel: string
   closeMessage: () => void
+  /** Set when the message has the screen to itself: the name of the list it returns to. */
+  back?: string
+  step?: { previous?: () => void; next?: () => void }
   children?: ReactNode
 }) {
+  const body = message.value
   const readerContext = useContextMenuTrigger(readerMenu, 'Message options')
+  const reader = useRef<HTMLElement>(null)
+  const alone = back !== undefined
+  // The row that opened this message is covered, so the arrow keys and Space scroll the message.
+  useLayoutEffect(() => {
+    if (!alone || !reader.current) return
+    reader.current.scrollTop = 0
+    reader.current.focus({ preventScroll: true })
+  }, [alone, selected])
   return (
     <article
       {...readerContext}
-      className="native-reader min-w-0 overflow-auto bg-surface"
+      ref={reader}
+      tabIndex={alone ? -1 : undefined}
+      className={`native-reader min-w-0 overflow-auto focus-visible:outline-none ${alone ? 'reader-alone bg-background' : 'bg-surface'}`}
       aria-label="Message reader"
     >
       <ReaderToolbar
@@ -72,15 +88,27 @@ export function NativeReader({
         optionsTrigger={optionsTrigger}
         closeLabel={closeLabel}
         onClose={closeMessage}
+        back={back}
+        step={step}
       />
       <div className="reader-content">
         {message.value ? (
           <>
             <h2 className="reader-subject">{message.value.subject || '(No subject)'}</h2>
             {conversationEnabled && !conversation.value && conversation.error && (
-              <div className="reader-conversation-status text-xs text-muted" role="status">
-                Conversation history unavailable. This message is still open.
-              </div>
+              <Notice
+                tone="warning"
+                className="mb-3"
+                action={
+                  conversation.retry && {
+                    label: 'Try again',
+                    run: conversation.retry,
+                    disabled: conversation.fetching,
+                  }
+                }
+              >
+                {'The rest of this conversation couldn’t be loaded. This message is still open.'}
+              </Notice>
             )}
             {conversation.value?.truncated && (
               <p className="mb-3 text-xs text-muted">
@@ -99,6 +127,7 @@ export function NativeReader({
                 <ConversationMessage
                   key={item.id}
                   item={item}
+                  foldable
                   accountId={accountId}
                   onRespond={onRespond}
                 />
@@ -143,7 +172,7 @@ export function NativeReader({
                   <NativeMailBody
                     key={selected}
                     html={message.value.htmlBody}
-                    text={messageText(message.value)}
+                    text={() => messageText(body!)}
                   />
                 </div>
               </ThreadMessage>
@@ -165,9 +194,19 @@ export function NativeReader({
             </div>
           </>
         ) : message.error ? (
-          <p className={muted} role="alert">
-            Could not load this message. Try Refresh.
-          </p>
+          <Notice
+            layout="page"
+            title="This message couldn’t be loaded."
+            action={
+              message.retry && {
+                label: 'Try again',
+                run: message.retry,
+                disabled: message.fetching,
+              }
+            }
+          >
+            {message.errorMessage}
+          </Notice>
         ) : selected ? (
           <MessageLoading
             subject={selectedItem?.subject}

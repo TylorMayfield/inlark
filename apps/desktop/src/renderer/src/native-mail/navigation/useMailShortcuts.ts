@@ -15,6 +15,8 @@ export function useMailShortcuts(options: {
   trash?: (focusedId?: string) => void
   codex?: () => void
   undo?: () => void
+  /** Moves to the next or previous message while an open one covers the list. */
+  step?: (direction: 1 | -1) => void
 }) {
   const current = useRef(options)
   useLayoutEffect(() => {
@@ -107,8 +109,15 @@ export function useMailShortcuts(options: {
         return
       }
       if (key !== 'j' && key !== 'k') return
+      if (state.step) {
+        event.preventDefault()
+        state.step(key === 'j' ? 1 : -1)
+        return
+      }
       const rows = Array.from(
-        state.list.current?.querySelectorAll<HTMLButtonElement>('[data-mail-row]') ?? [],
+        state.list.current?.querySelectorAll<HTMLButtonElement>(
+          '[data-mail-row], [data-mail-bundle]',
+        ) ?? [],
       )
       if (!rows.length) return
       const focusedRow = document.activeElement

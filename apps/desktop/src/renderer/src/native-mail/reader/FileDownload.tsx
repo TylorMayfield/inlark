@@ -1,4 +1,4 @@
-import { ContextMenuTarget } from '@inlark/ui'
+import { ContextMenuTarget, Notice } from '@inlark/ui'
 import { Download, Paperclip } from '@inlark/ui/icons'
 import { useEffect, useRef, useState } from 'react'
 import { copyContextText } from '../../ContextMenus'
@@ -89,9 +89,7 @@ export function FileDownload({
           </button>
         )}
         {status === 'error' && (
-          <p className="basis-full text-muted" role="alert">
-            Could not prepare this attachment. It may be over the 8 MB limit.
-          </p>
+          <Notice>{'Could not prepare this attachment. It may be over the 8 MB limit.'}</Notice>
         )}
       </li>
     </ContextMenuTarget>

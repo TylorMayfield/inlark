@@ -41,5 +41,8 @@ export default defineConfig({
       },
     },
   ],
-  server: { port: 5173, fs: { allow: [fileURLToPath(new URL('../..', import.meta.url))] } },
+  server: {
+    port: 5173,
+    fs: { allow: [fileURLToPath(new URL('../..', import.meta.url))] },
+  },
 })

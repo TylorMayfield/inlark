@@ -254,13 +254,6 @@
   padding: 0 24px 20px;
 }
 
-.native-compose-feedback {
-  padding: 12px 24px;
-  color: var(--red);
-  font-size: 12px;
-  overflow-wrap: anywhere;
-}
-
 .native-compose-review {
   flex: 1;
   min-height: 0;
@@ -347,13 +340,6 @@
   font-size: 11px;
   line-height: 1.6;
   color: var(--muted);
-}
-
-.reply-assist [role='alert'] {
-  margin: 0;
-  padding: 8px 12px;
-  border-top: 1px solid var(--border);
-  color: var(--red);
 }
 
 .reply-assist-progress {

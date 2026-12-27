@@ -1,3 +1,4 @@
+import { Notice } from '@inlark/ui'
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { AlertCircle, Check, ChevronUp, Info, RefreshCw, X } from '@inlark/ui/icons'
 import { activitySummary, type MailActivityEntry, type MailActivity } from './mail-activity'
@@ -12,11 +13,80 @@ function StateIcon({ state }: { state: MailActivityEntry['state'] }) {
   return <Check size={14} className="shrink-0 text-success" aria-hidden />
 }
 
-/** A quiet, persistent home for work in progress, confirmations, and failures. */
+/** The latest change that failed, until it is dismissed. Too important for the status line. */
+export function MailProblem({
+  activity,
+  accountId,
+  problem,
+  dismissProblem,
+  refresh,
+  refreshing = false,
+}: {
+  activity: MailActivity
+  accountId?: string
+  /** A failure that isn’t about one change to mail. */
+  problem?: string
+  dismissProblem: () => void
+  refresh: () => void
+  refreshing?: boolean
+}) {
+  const entries = useSyncExternalStore(
+    activity.subscribe,
+    activity.getSnapshot,
+    activity.getSnapshot,
+  )
+  const { current, errors } = activitySummary(entries, accountId)
+  const failed = current?.state === 'error' ? current : undefined
+  return (
+    <>
+      {problem && (
+        <Notice
+          layout="bar"
+          className="shrink-0 border-t border-b-0 px-4"
+          onDismiss={dismissProblem}
+        >
+          {problem}
+        </Notice>
+      )}
+      {failed && (
+        <Notice
+          key={failed.id}
+          layout="bar"
+          className="shrink-0 border-t border-b-0 px-4"
+          title={failed.text}
+          action={{
+            label: refreshing ? 'Refreshing…' : 'Refresh mail',
+            run: refresh,
+            disabled: refreshing,
+          }}
+          onDismiss={() => activity.dismiss(failed.id)}
+        >
+          {failed.subject && <p className="truncate">{failed.subject}</p>}
+          {failed.detail && <p className="text-muted">{failed.detail}</p>}
+          {!!failed.affectedSubjects?.length && (
+            <p className="text-muted">
+              Messages to check: {failed.affectedSubjects.slice(0, 3).join(', ')}
+              {failed.affectedSubjects.length > 3 &&
+                `, and ${failed.affectedSubjects.length - 3} more in Activity`}
+            </p>
+          )}
+          {errors > 1 && (
+            <p className="text-muted">
+              {errors - 1} more {errors === 2 ? 'problem' : 'problems'} in Activity.
+            </p>
+          )}
+        </Notice>
+      )}
+    </>
+  )
+}
+
+/** A quiet, persistent home for work in progress and confirmations, and a record of failures. */
 export function MailActivityStatus({
   activity,
   accountId,
   fallback = 'Ready',
+  failed = false,
   notice,
   dismissNotice,
   refresh,
@@ -25,6 +95,8 @@ export function MailActivityStatus({
   activity: MailActivity
   accountId?: string
   fallback?: ReactNode
+  /** The fallback reports that mail couldn’t be refreshed. */
+  failed?: boolean
   notice?: string
   dismissNotice?: () => void
   refresh?: () => void
@@ -57,12 +129,14 @@ export function MailActivityStatus({
   }, [expanded])
   const control =
     'shrink-0 rounded px-1.5 py-1 text-[11px] text-muted hover:bg-hover hover:text-foreground disabled:opacity-45 focus-visible:outline-2'
+  // A failure is spelled out above the status line, which goes on reporting everything else.
+  const since = current?.state === 'error' ? summary.entries.indexOf(current) : -1
+  const latest = summary.entries
+    .filter((entry, at) => entry.state === 'pending' || (entry.state === 'success' && at > since))
+    .at(-1)
+  const shownNotice = !summary.pending && !summary.errors ? notice : undefined
   const text =
-    notice && !summary.errors && !summary.pending
-      ? notice
-      : summary.pending > 1 && !summary.errors
-        ? `Syncing ${summary.pending} changes…`
-        : current?.text
+    shownNotice || (summary.pending > 1 ? `Syncing ${summary.pending} changes…` : latest?.text)
   return (
     <div
       ref={root}
@@ -76,17 +150,19 @@ export function MailActivityStatus({
       >
         {text ? (
           <>
-            {current && !(notice && !summary.errors && !summary.pending) ? (
-              <StateIcon state={current.state} />
+            {latest && !shownNotice ? (
+              <StateIcon state={latest.state} />
             ) : (
               <Info size={13} className="shrink-0" aria-hidden />
             )}
-            <span className={'truncate ' + (summary.errors ? 'text-danger' : '')} title={text}>
+            <span className="truncate" title={text}>
               {text}
             </span>
-            {!!summary.errors && !!summary.pending && (
-              <span className="shrink-0">{summary.pending} syncing</span>
-            )}
+          </>
+        ) : failed ? (
+          <>
+            <AlertCircle size={14} className="shrink-0 text-star" aria-hidden />
+            <span className="truncate text-secondary">{fallback}</span>
           </>
         ) : (
           fallback
@@ -105,17 +181,17 @@ export function MailActivityStatus({
           </kbd>
         </button>
       )}
-      {current?.state === 'error' && refresh && (
+      {failed && !text && refresh && (
         <button
           type="button"
           className={control + ' text-primary'}
           disabled={refreshing}
           onClick={refresh}
         >
-          {refreshing ? 'Refreshing…' : 'Refresh mail'}
+          {refreshing ? 'Refreshing…' : 'Try again'}
         </button>
       )}
-      {notice && !summary.errors && !summary.pending && dismissNotice && (
+      {shownNotice && dismissNotice && (
         <button
           type="button"
           aria-label="Dismiss status"

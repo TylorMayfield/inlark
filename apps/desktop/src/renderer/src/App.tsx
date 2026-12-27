@@ -32,6 +32,7 @@ import {
   MenuRadioItem,
   Spinner,
   useContextMenuTrigger,
+  Notice,
 } from '@inlark/ui'
 import {
   Archive,
@@ -114,7 +115,7 @@ import { useMailCompose } from './legacy-mail/useMailCompose'
 import { MailListLoading, MessageLoading } from './LoadingStates'
 import { MailActivity } from './mail-activity'
 import { MailActivityStatus } from './MailActivityStatus'
-import { MailSearchModal } from './MailSearchModal'
+import { focusSearchField, SearchBar } from './SearchBar'
 import {
   clearColorOverrides,
   countLightSwitch,
@@ -253,8 +254,9 @@ export function App() {
   })
   const [paletteOpen, setPaletteOpen] = useState(false),
     [help, setHelp] = useState(false)
-  const [searchOpen, setSearchOpen] = useState(false),
-    [search, setSearch] = useState(route.q || '')
+  const searchField = useRef<HTMLInputElement>(null)
+  /** Set when search is asked for from a conversation, which closes before the field is there. */
+  const searchAfterReader = useRef(false)
   const [filters, setFilters] = useState<Partial<MailQuery>>({}),
     [filterOpen, setFilterOpen] = useState(false)
   const [selected, setSelected] = useState(new Set<string>()),
@@ -517,7 +519,6 @@ export function App() {
     !!composer ||
     settingsOpen ||
     paletteOpen ||
-    searchOpen ||
     help ||
     filterOpen ||
     !!folderDialog ||
@@ -885,8 +886,11 @@ export function App() {
     localStorage.setItem('sidebar-collapsed', String(collapsed))
   }, [collapsed])
   useEffect(() => {
-    setSearch(route.q || '')
-  }, [route.q])
+    if (route.thread || !searchAfterReader.current) return
+    searchAfterReader.current = false
+    const frame = requestAnimationFrame(() => focusSearchField(searchField))
+    return () => cancelAnimationFrame(frame)
+  }, [route.thread])
   useEffect(() => {
     const unread = mailboxCounts.unread
     document.title =
@@ -1044,8 +1048,9 @@ export function App() {
     return () => window.clearTimeout(timer)
   }, [arriving])
   const focusSearch = () => {
-    setSearch(route.q || '')
-    setSearchOpen(true)
+    if (focusSearchField(searchField) || !route.thread) return
+    searchAfterReader.current = true
+    back()
   }
   const latest = thread.data && replyTarget(thread.data)
   // The newest mailing-list message carries the sender's current unsubscribe address.
@@ -1180,11 +1185,7 @@ export function App() {
           else if (selected.size || allMatching) {
             setSelected(new Set())
             setAllMatching(false)
-          } else if (searchOpen || route.q) {
-            setSearch('')
-            setSearchOpen(false)
-            if (route.q) go({ q: undefined }, false)
-          }
+          } else if (route.q) go({ q: undefined }, false)
         },
       },
       select: {
@@ -1327,6 +1328,29 @@ export function App() {
     setDraftSelected(new Set())
     go({ view: wider.location.view, account: wider.location.account, folder: undefined }, false)
   }
+  const searchBar = (
+    <SearchBar
+      // Moving somewhere else, or a new search, starts the field over.
+      key={JSON.stringify([homeActive, view, route.account, route.folder, route.q])}
+      field={searchField}
+      value={route.q || ''}
+      placeholder={'Search ' + searchName}
+      shortcut={keys('search')}
+      onSubmit={(text) => {
+        searchField.current?.blur()
+        go(
+          {
+            ...(homeActive ? { view: 'all' } : {}),
+            q: text.trim() || undefined,
+            thread: undefined,
+            threadAccount: undefined,
+          },
+          false,
+        )
+      }}
+      onClear={() => go({ q: undefined }, false)}
+    />
+  )
   const filterLocations = locationOptions({
     location,
     views,
@@ -1553,7 +1577,7 @@ export function App() {
         label: 'Search mail',
         icon: <Search size={14} />,
         disabled: blocked,
-        onSelect: () => setPaletteOpen(true),
+        onSelect: focusSearch,
       },
       {
         label: 'Refresh mail',
@@ -1601,31 +1625,8 @@ export function App() {
       <CommandPalette
         open={paletteOpen}
         onClose={() => setPaletteOpen(false)}
-        onSearch={(q) => {
-          setSearchOpen(false)
-          go({ q, view: 'all' })
-        }}
+        onSearch={(q) => go({ q, view: 'all' })}
         commands={commands}
-      />
-      <MailSearchModal
-        open={searchOpen}
-        onOpenChange={setSearchOpen}
-        value={search}
-        onChange={setSearch}
-        placeholder={'Search ' + searchName}
-        scope={homeActive ? 'All mail' : title}
-        onSubmit={() => {
-          setSearchOpen(false)
-          go(
-            {
-              ...(homeActive ? { view: 'all' } : {}),
-              q: search.trim() || undefined,
-              thread: undefined,
-              threadAccount: undefined,
-            },
-            false,
-          )
-        }}
       />
       <ShortcutDialog open={help} onClose={() => setHelp(false)} />
       {unlockDialog}
@@ -1874,14 +1875,15 @@ export function App() {
             }}
             onInbox={() => go({ view: 'inbox', account: route.account })}
             onRefresh={() => void refresh()}
-            onSearch={() => setPaletteOpen(true)}
+            onSearch={focusSearch}
+            searchBar={searchBar}
             onCompose={() => void compose()}
           />
         ) : (
           <>
             <div
               className={cn(
-                'list-heading flex items-center justify-between pt-5.25 pb-4.75 px-7 shrink-0 gap-4 [&_h1]:m-0 [&_h1]:flex',
+                'list-heading relative z-20 flex items-center justify-between pt-5.25 pb-4.75 px-7 shrink-0 gap-4 [&_h1]:m-0 [&_h1]:flex',
                 '[&_h1]:items-center [&_h1]:gap-2.5 [&_h1]:text-[22px] [&_h1]:tracking-[-0.65px] [&_h1]:leading-[1.3]',
                 '[&_h1]:font-semibold [&_h1>span]:text-[12px] [&_h1>span]:tracking-[0] [&_h1>span]:font-medium',
                 '[&_h1>span]:text-muted [&_h1>span]:bg-surface [&_h1>span]:border [&_h1>span]:border-solid',
@@ -1968,37 +1970,19 @@ export function App() {
                       : total.toLocaleString() + (incomplete.length ? '+' : '')}
                   </span>
                 </h1>
-                {route.q && (
+                {route.q && wider && (
                   <p className="search-summary flex items-baseline gap-1.5 min-w-0">
-                    <span className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">
-                      Results for “{route.q}”
-                    </span>
-                    <IconButton
-                      label="Clear search"
-                      onClick={() => {
-                        setSearch('')
-                        go({ q: undefined }, false)
-                      }}
+                    <button
+                      className="search-wider shrink-0 border-0 bg-none bg-transparent p-0 text-primary text-[12px] hover:underline"
+                      onClick={searchWider}
                     >
-                      <X size={13} />
-                    </IconButton>
-                    {wider && (
-                      <>
-                        <span className="text-faint" aria-hidden="true">
-                          ·
-                        </span>
-                        <button
-                          className="search-wider shrink-0 border-0 bg-none bg-transparent p-0 text-primary text-[12px] hover:underline"
-                          onClick={searchWider}
-                        >
-                          {wider.label}
-                        </button>
-                      </>
-                    )}
+                      {wider.label}
+                    </button>
                   </p>
                 )}
               </div>
-              <div className="list-heading-actions flex items-center gap-1.25 @max-[680px]/mail:gap-[2px]">
+              <div className="list-heading-actions flex min-w-0 items-center gap-1.25 @max-[680px]/mail:gap-[2px]">
+                {searchBar}
                 <IconButton
                   label="Refresh mail"
                   shortcut={keys('refresh')}
@@ -2010,13 +1994,6 @@ export function App() {
                       mail.isFetching && !mail.isFetchingNextPage && 'spin animate-spin',
                     )}
                   />
-                </IconButton>
-                <IconButton
-                  label={'Search ' + searchName}
-                  shortcut={keys('search')}
-                  onClick={focusSearch}
-                >
-                  <Search size={16} />
                 </IconButton>
                 {view !== 'drafts' && (
                   <Dropdown
@@ -2315,18 +2292,16 @@ export function App() {
               />
             )}
             {(mail.isError || mail.data?.pages.some((p) => p.failedAccounts.length)) && (
-              <div
-                className={cn(
-                  'connection-banner [&_button]:ml-auto [&_button]:border-0 [&_button]:bg-none [&_button]:bg-transparent',
-                  '[&_button]:text-primary py-2.25 px-7.5 text-[11px] flex items-center gap-2.25 text-secondary bg-primary-tint',
-                )}
+              <Notice
+                tone="warning"
+                layout="bar"
+                icon={WifiOff}
+                action={{ label: 'Try again', run: () => void refresh() }}
               >
-                <WifiOff size={13} />
                 {mail.isError
                   ? friendlyError(mail.error)
                   : 'Some accounts are unavailable. Showing mail from connected accounts.'}
-                <button onClick={() => void refresh()}>Retry</button>
-              </div>
+              </Notice>
             )}
             {!!incomplete.length && view !== 'drafts' && !arrivingMail && (
               <div

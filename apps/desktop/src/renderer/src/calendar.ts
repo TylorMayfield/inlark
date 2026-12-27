@@ -11,8 +11,10 @@ export type CalendarEvent = {
   end: string
   location: string
   notes: string
+  /** Left by the removed Tasks workspace. Kept so saved calendars still load. */
   taskId?: string
 }
+export type CalendarRequest = { date: string; sequence: number }
 
 export function dateKey(value = new Date()) {
   return [value.getFullYear().toString().padStart(4, '0'), value.getMonth() + 1, value.getDate()]
@@ -116,4 +118,11 @@ export function eventsOn<T extends CalendarEvent>(events: T[], day: string) {
         a.title.localeCompare(b.title) ||
         a.id.localeCompare(b.id),
     )
+}
+
+export function eventsOverlap(a: CalendarEvent, b: CalendarEvent): boolean {
+  const start = (event: CalendarEvent) => `${event.date}T${event.allDay ? '00:00' : event.start}`
+  const end = (event: CalendarEvent) =>
+    event.allDay ? `${event.endDate}T24:00` : `${event.endDate}T${event.end}`
+  return start(a) < end(b) && start(b) < end(a)
 }

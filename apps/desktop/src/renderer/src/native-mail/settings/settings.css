@@ -268,12 +268,6 @@
   padding-top: 20px;
   border-top: 1px solid var(--border);
 }
-.native-add-account-error {
-  margin: 16px 0 0;
-  color: var(--red);
-  font-size: 12px;
-  line-height: 1.7;
-}
 .native-add-account-privacy {
   display: flex;
   align-items: center;

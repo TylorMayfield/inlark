@@ -1,3 +1,4 @@
+import { Notice } from '@inlark/ui'
 import {
   Box,
   FileText,
@@ -106,11 +107,7 @@ function ContainerLogs({
           </button>
         </div>
       </header>
-      {error && (
-        <p role="alert" className="px-4 py-3 text-[12px] text-danger">
-          {error}
-        </p>
-      )}
+      {error && <Notice>{error}</Notice>}
       {busy && output === undefined ? (
         <p role="status" className="p-4 text-[12px] text-muted">
           Loading logs…
@@ -467,11 +464,7 @@ export function DockerManager({
               them.
             </p>
           )}
-          {storageError && (
-            <p role="alert" className="text-[12px] text-danger">
-              {storageError} Container controls are still available.
-            </p>
-          )}
+          {storageError && <Notice>{storageError} Container controls are still available.</Notice>}
           <div className="flex flex-wrap items-center gap-3">
             <label className="input-group min-w-40 flex-1">
               <Search size={14} aria-hidden />
@@ -642,11 +635,7 @@ export function DockerManager({
       )}
       <div aria-live="polite" className="min-h-5 text-[12px] leading-relaxed">
         {notice && <p className="text-secondary">{notice}</p>}
-        {(error || operationError) && (
-          <p role="alert" className="mt-1 text-danger">
-            {error || operationError}
-          </p>
-        )}
+        {(error || operationError) && <Notice className="mt-1">{error || operationError}</Notice>}
         {!notice && !error && !operationError && (
           <p className="text-faint">
             Containers refresh every 15 seconds. Storage refreshes every minute.

@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react'
-import { Button, Spinner } from '@inlark/ui'
-import { AlertCircle, ArrowUpRight, Check, Copy, Info } from '@inlark/ui/icons'
+import { Button, Spinner, Notice } from '@inlark/ui'
+import { ArrowUpRight, Check, Copy, Info } from '@inlark/ui/icons'
 import {
   microsoftAdminPage,
   outlookImapHelp,
@@ -283,15 +283,7 @@ export function MicrosoftSignInCard({
           Opening Microsoft’s sign-in page…
         </div>
       )}
-      {problem && !busy && (
-        <div
-          role="alert"
-          className="flex gap-2 mt-3 ml-6 text-[11px] leading-[1.6] text-danger [&_svg]:shrink-0 [&_svg]:mt-[3px]"
-        >
-          <AlertCircle size={13} />
-          <span>{problem.message}</span>
-        </div>
-      )}
+      {problem && !busy && <Notice className="mt-3 ml-6">{problem.message}</Notice>}
       {!personal && !busy && (
         <Note>
           Work and school accounts often need an administrator’s approval first. If Microsoft asks

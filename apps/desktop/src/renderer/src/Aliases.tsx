@@ -1,7 +1,7 @@
-import { cn } from '@inlark/ui'
+import { cn, Notice } from '@inlark/ui'
 import { useState } from 'react'
 import { z } from 'zod'
-import { AlertCircle, Plus, X } from '@inlark/ui/icons'
+import { Plus, X } from '@inlark/ui/icons'
 import { Button, IconButton, Modal, Spinner } from '@inlark/ui'
 import { friendlyError, type Account, type AliasInput } from '@inlark/core'
 import { api } from './api'
@@ -13,8 +13,6 @@ const row = cn(
   '[&+.alias-row]:border-t [&+.alias-row]:border-solid [&+.alias-row]:border-t-border',
   'max-[700px]:grid-cols-[minmax(0,_1fr)_150px_32px]',
 )
-const formError =
-  'form-error flex gap-2 text-[11px] leading-[1.6] my-3.75 mx-0 text-danger [&_svg]:shrink-0 [&_svg]:mt-[3px]'
 
 /**
  * Settings → Accounts → Email addresses…: aliases this account may send from. They're only
@@ -159,21 +157,13 @@ export function AliasesDialog({
           </Button>
         </div>
         {addError ? (
-          <div role="alert" className={cn(formError, 'mt-2')}>
-            <AlertCircle size={14} />
-            {addError}
-          </div>
+          <Notice className="mt-3.5">{addError}</Notice>
         ) : (
           <p className="alias-hint mt-2 mb-0 text-[11px] leading-[1.6] text-muted">
             Addresses without a name of their own use the account’s.
           </p>
         )}
-        {error && (
-          <div role="alert" className={formError}>
-            <AlertCircle size={14} />
-            {error}
-          </div>
-        )}
+        {error && <Notice className="mt-3.5">{error}</Notice>}
         <div className="modal-actions flex justify-end gap-2 mt-6">
           <Button onClick={onClose} disabled={saving}>
             Cancel

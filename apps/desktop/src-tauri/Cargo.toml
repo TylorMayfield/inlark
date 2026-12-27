@@ -11,17 +11,11 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tauri = { version = "2", features = [] }
-tauri-plugin-dialog = "2"
-git2 = { version = "=0.21.0", default-features = false, features = ["https"] }
-tempfile = "3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-quick-xml = "=0.42.0"
 sha2 = "0.11"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls-native-roots"] }
 getrandom = "=0.3.4"
-regex = "1"
-ring = "0.17"
 imap = "=3.0.0-alpha.15"
 imap-proto = "=0.16.6"
 chrono = { version = "0.4", default-features = false, features = ["std"] }
@@ -33,12 +27,6 @@ url = "2"
 sysinfo = { version = "=0.40.5", default-features = false, features = ["disk"] }
 trash = "=5.4.0"
 lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "native-tls"] }
-oxc_allocator = "0.158.0"
-oxc_ast = "0.158.0"
-oxc_ast_visit = "0.158.0"
-oxc_parser = "0.158.0"
-oxc_span = "0.158.0"
-oxc_syntax = "0.158.0"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
@@ -48,7 +36,7 @@ keyring = { version = "=3.6.3", features = ["apple-native"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 keyring = { version = "=3.6.3", features = ["windows-native"] }
-windows-sys = { version = "=0.61.2", features = ["Win32_Storage_FileSystem", "Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp"] }
+windows-sys = { version = "=0.61.2", features = ["Win32_Storage_FileSystem", "Win32_Foundation"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 keyring = { version = "=3.6.3", features = ["sync-secret-service", "crypto-rust", "vendored"] }

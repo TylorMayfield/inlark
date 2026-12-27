@@ -1,89 +1,125 @@
 import { SlidersHorizontal } from '@inlark/ui/icons'
-import { Select } from '@inlark/ui'
-import { MailSearchModal } from '../../MailSearchModal'
+import { Button, Select } from '@inlark/ui'
+import { useEffect, useState } from 'react'
+import { SearchBar } from '../../SearchBar'
 import type { NativeMailProvider } from '../contracts'
-import { button, input } from '../controls'
+import { input } from '../controls'
 import type { MailSearch } from './useMailSearch'
 
+const shortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘F' : 'Ctrl F'
+
+/** The search bar above the message list and Home, with Gmail's filters. */
 export function MailSearchForm({
-  search: controller,
+  search,
   provider,
-  allMail,
+  placeholder,
+  disabled,
 }: {
   search: MailSearch
   provider: NativeMailProvider
-  allMail: boolean
+  placeholder: string
+  disabled?: boolean
 }) {
-  const {
-    open,
-    setOpen,
-    input: searchInput,
-    setInput: setSearchInput,
-    filtersOpen: searchFiltersOpen,
-    setFiltersOpen: setSearchFiltersOpen,
-    filters: searchFilters,
-    setFilters: setSearchFilters,
-    error: searchError,
-    setError: setSearchError,
-    submit: submitSearch,
-  } = controller
+  // A new search, folder or account starts the bar over from what is applied.
   return (
-    <MailSearchModal
-      open={open}
-      onOpenChange={setOpen}
-      value={searchInput}
-      onChange={(value) => {
-        setSearchInput(value)
-        setSearchError('')
+    <MailSearchFields
+      key={search.applied.revision}
+      search={search}
+      provider={provider}
+      placeholder={placeholder}
+      disabled={disabled}
+    />
+  )
+}
+
+function MailSearchFields({
+  search,
+  provider,
+  placeholder,
+  disabled,
+}: Parameters<typeof MailSearchForm>[0]) {
+  const { applied } = search
+  const [filters, setFilters] = useState(applied.filters)
+  const filterCount = [filters.sender.trim(), filters.age, filters.attachment].filter(
+    Boolean,
+  ).length
+  const [filtersOpen, setFiltersOpen] = useState(false)
+  const { field } = search
+  useEffect(() => {
+    if (!filtersOpen) return
+    const outside = (event: Event) => {
+      const target = event.target
+      if (!(target instanceof Element) || field.current?.form?.contains(target)) return
+      // The date range menu renders outside the form.
+      if (target.closest('[role="listbox"], [role="presentation"], [data-base-ui-inert]')) return
+      setFiltersOpen(false)
+    }
+    document.addEventListener('pointerdown', outside)
+    document.addEventListener('focusin', outside)
+    return () => {
+      document.removeEventListener('pointerdown', outside)
+      document.removeEventListener('focusin', outside)
+    }
+  }, [filtersOpen, field])
+  return (
+    <SearchBar
+      field={search.field}
+      value={applied.text}
+      active={!!applied.query}
+      open={filtersOpen}
+      placeholder={placeholder}
+      shortcut={shortcut}
+      disabled={disabled}
+      onSubmit={(text) => search.submit(text, filters)}
+      onClear={search.clear}
+      onLeave={() => {
+        setFilters(applied.filters)
+        setFiltersOpen(false)
+        search.focusList()
       }}
-      onSubmit={submitSearch}
-      placeholder={provider === 'gmail' && allMail ? 'Search all mail' : 'Search this folder'}
-      scope={
-        provider === 'gmail' && allMail
-          ? 'Inbox, archive, and sent'
-          : 'Searching the current folder'
+      actions={
+        provider === 'gmail' && (
+          <button
+            type="button"
+            className={`-mr-1 shrink-0 items-center gap-1 rounded px-1 py-1 text-[11px] hover:bg-hover hover:text-foreground ${filterCount ? 'inline-flex text-primary' : 'hidden group-focus-within/search:inline-flex group-data-open/search:inline-flex'}`}
+            aria-expanded={filtersOpen}
+            aria-controls="gmail-search-filters"
+            aria-label={filterCount ? `Filters, ${filterCount} set` : 'Filters'}
+            title="Search filters"
+            disabled={disabled}
+            onClick={() => setFiltersOpen((open) => !open)}
+          >
+            <SlidersHorizontal size={14} aria-hidden />
+            {filterCount > 0 && <span className="tabular-nums">{filterCount}</span>}
+          </button>
+        )
       }
-      error={searchError}
     >
-      {provider === 'gmail' && (
-        <button
-          className={button + ' mt-3 flex items-center gap-1.5 text-xs text-muted'}
-          aria-expanded={searchFiltersOpen}
-          aria-controls="gmail-search-filters"
-          type="button"
-          onClick={() => setSearchFiltersOpen((open) => !open)}
-        >
-          <SlidersHorizontal size={14} aria-hidden /> Filters
-        </button>
-      )}
-      {provider === 'gmail' && searchFiltersOpen && (
+      {provider === 'gmail' && filtersOpen && (
         <fieldset
           id="gmail-search-filters"
-          className="mt-3 flex w-full flex-wrap items-end gap-2 rounded-md border border-border-strong bg-raised p-2.5"
+          className="absolute top-full right-0 z-30 mt-1.5 grid w-full gap-3 rounded-md border border-border-strong bg-raised p-3 shadow-popup"
         >
           <legend className="sr-only">Gmail search filters</legend>
-          <label className="grid min-w-36 flex-[2] gap-1 text-xs text-muted">
+          <label className="grid gap-1 text-xs text-muted">
             From
             <input
               className={input}
-              value={searchFilters.sender}
+              value={filters.sender}
               maxLength={254}
               placeholder="name@example.com"
               onChange={(event) =>
-                setSearchFilters((value) => ({
-                  ...value,
-                  sender: event.target.value,
-                }))
+                setFilters((value) => ({ ...value, sender: event.target.value }))
               }
             />
           </label>
-          <label className="grid min-w-28 flex-1 gap-1 text-xs text-muted">
+          <label className="grid gap-1 text-xs text-muted">
             <span id="gmail-search-date-label">Date range</span>
             <Select
               aria-labelledby="gmail-search-date-label"
               className={input}
-              value={searchFilters.age}
-              onValueChange={(age) => setSearchFilters((value) => ({ ...value, age }))}
+              value={filters.age}
+              onValueChange={(age) => setFilters((value) => ({ ...value, age }))}
               options={[
                 { value: '', label: 'Any time' },
                 { value: '7d', label: 'Past 7 days' },
@@ -95,18 +131,18 @@ export function MailSearchForm({
           <label className="flex min-h-8 shrink-0 items-center gap-2 text-xs whitespace-nowrap text-foreground">
             <input
               type="checkbox"
-              checked={searchFilters.attachment}
+              checked={filters.attachment}
               onChange={(event) =>
-                setSearchFilters((value) => ({
-                  ...value,
-                  attachment: event.target.checked,
-                }))
+                setFilters((value) => ({ ...value, attachment: event.target.checked }))
               }
             />
             Has attachments
           </label>
+          <Button type="submit" variant="primary" disabled={disabled}>
+            Search
+          </Button>
         </fieldset>
       )}
-    </MailSearchModal>
+    </SearchBar>
   )
 }

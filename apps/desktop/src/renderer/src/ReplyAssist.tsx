@@ -1,5 +1,6 @@
+import { friendlyError } from '@inlark/core'
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import { Button, IconButton } from '@inlark/ui'
+import { Button, IconButton, Notice } from '@inlark/ui'
 import { ArrowUp, RefreshCw, Sparkles, X } from '@inlark/ui/icons'
 import { CodexEmailBridge, type CodexEmailContext } from './codex-email'
 import { useCodexControls } from './CodexControls'
@@ -69,13 +70,7 @@ export function ReplyAssist({
       if (mounted.current && current === generation.current) setResult({ text, original })
     } catch (error) {
       if (mounted.current && current === generation.current)
-        setError(
-          error instanceof Error
-            ? error.message
-            : typeof error === 'string'
-              ? error
-              : 'Could not draft your reply. Try again.',
-        )
+        setError(friendlyError(error, 'Could not draft your reply. Try again.'))
     } finally {
       lock.current = false
       if (mounted.current && current === generation.current) setWorking(false)
@@ -164,8 +159,16 @@ export function ReplyAssist({
               )}
             </div>
           )}
-          {bytes > replyGistLimit && <p role="alert">Keep your gist under 3,000 bytes.</p>}
-          {error && <p role="alert">{error}</p>}
+          {bytes > replyGistLimit && (
+            <Notice tone="warning" layout="bar" role="alert" className="border-t border-b-0 px-3">
+              Keep your gist under 3,000 bytes.
+            </Notice>
+          )}
+          {error && (
+            <Notice layout="bar" className="border-t border-b-0 px-3">
+              {error}
+            </Notice>
+          )}
           {result && !working && (
             <div className="reply-assist-result">
               <p className="reply-assist-preview" role="status">

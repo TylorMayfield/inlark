@@ -1,15 +1,4 @@
-export type MailPanel =
-  | 'scheduled'
-  | 'follow-ups'
-  | 'projects'
-  | 'contacts'
-  | 'drafts'
-  | 'code'
-  | 'qa'
-  | 'code-projects'
-  | 'revenue'
-  | 'app-store'
-  | 'tasks'
+export type MailPanel = 'scheduled' | 'follow-ups' | 'projects' | 'contacts' | 'drafts'
 export type MailNavigationState = {
   accountId: string
   folder: string
@@ -23,7 +12,7 @@ export type MailNavigationAction =
   | { type: 'folder'; id: string; home?: boolean }
   | { type: 'panel'; panel: MailPanel }
   | { type: 'close-panel' }
-  | { type: 'account'; id: string; codeAvailable?: boolean }
+  | { type: 'account'; id: string }
   | { type: 'page'; value: Update<number> }
   | { type: 'message'; value: Update<string> }
   | { type: 'message-folder'; id: string }
@@ -56,14 +45,7 @@ export function mailNavigation(
         page: 0,
         selected: '',
         landing: homeIsActive(state) ? 'home' : 'mail',
-        panel:
-          state.panel === 'revenue' ||
-          state.panel === 'app-store' ||
-          state.panel === 'tasks' ||
-          (action.codeAvailable &&
-            (state.panel === 'code' || state.panel === 'code-projects' || state.panel === 'qa'))
-            ? state.panel
-            : null,
+        panel: null,
       }
     case 'page':
       return {

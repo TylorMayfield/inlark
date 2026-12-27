@@ -171,78 +171,11 @@ Nothing is uploaded, and scanning begins only when the user chooses a location.
 - Extend provider-specific capabilities explicitly. Do not implement unsupported methods
   as successful no-ops or make UI components send raw IPC command names.
 
-## Repositories and GitHub
+## Projects
 
-Repository identity and metadata live in `packages/core/src/repository.ts`, without
-mail or runtime dependencies. GitHub is the first explicit provider. Repository IDs
-are strings so large provider IDs retain their precision; project links deduplicate
-by provider and ID, including after a rename or transfer.
-
-`renderer/src/repositories` owns the settings card, repository picker and project
-cards and local workbench. Its `RepositoryServices` port exposes connection status,
-token connection, disconnect, paged metadata, local Git operations and pull requests.
-`JmapWorkspace` supplies
-the native adapter through `RepositoryProvider`. Tests and previews can inject a
-replacement port. Repository features do not import mail internals or native IPC.
-Mail projects compose these features without making GitHub a mail provider.
-
-The Rust library separates `repositories.rs` (validated metadata), `github/api.rs`
-(bounded HTTP), `github/credentials.rs` (profile-scoped OS credentials) and
-`github/mod.rs` (connection lifecycle). `github_commands.rs` is only the IPC adapter.
-The API accepts validated owner/name references, uses a fixed GitHub origin, rejects
-redirects, bounds response sizes and timeouts, and returns safe errors rather than
-provider response bodies. Pagination returns the next page number without following
-provider-supplied URLs. Public metadata lookup runs anonymously first; private lookup
-and anonymous rate limits can retry with the saved token. Link payloads contain only
-`provider`, `owner` and `name`, even when selected from a full metadata response.
-
-One GitHub connection is supported per app profile, independently of Gmail/JMAP.
-Token entry uses a fine-grained personal access token and verifies the account and
-repository access before saving. Tokens never appear in command results, project
-files or browser storage. There is no hosted authentication service or telemetry.
-Linking and browsing require
-[Metadata: read-only](https://docs.github.com/en/rest/repos/repos#list-repositories-for-the-authenticated-user).
-Private cloning/pulling also requires Contents read, pushing requires Contents write,
-and pull request creation requires Pull requests write. Permissions are selected for
-the user's chosen repositories rather than requested globally.
-OAuth and additional accounts can replace/extend the connection port later.
-
-`projects-v1` adds a defaulted `repositories` array so existing conversation-only
-files remain readable. A native link command resolves metadata before saving, then
-rechecks the connected Gmail account. Project persistence owns validation, limits,
-serialization and atomic replacement. Linking/unlinking changes local metadata only;
-disconnecting GitHub leaves existing project links available offline.
-
-`repository_worktree` owns local checkout persistence, libgit2 operations, staging
-locks and fixed-origin network transport. `repository_commands.rs` adapts it to IPC
-using blocking workers. Checkouts are recorded per profile in
-`repository-worktrees-v1.json`, independently of project links. Attach verifies the
-checkout root, Git directory and matching GitHub origin. A moved checkout can be
-reconnected from the workbench. Clone uses a private sibling directory and exclusive
-rename so it never replaces a pre-existing destination.
-
-Status includes HEAD, branch, index and working-file versions. Renderer polls local
-changes without clearing the last confirmed view. Diffs have bounded previews and
-literal paths; stage/unstage respect each side of a rename and use the standard Git
-index lock plus atomic replacement. Commit locks HEAD and its branch and verifies
-the reviewed HEAD, branch and index. Pull and branch switching protect ignored files
-as well as visible changes. Pull only fast-forwards a clean checkout. Push sends the
-reviewed commit to its reviewed working branch without force or default-branch writes.
-
-Git transport uses libgit2 HTTPS against the linked GitHub repository, with bounded
-network waits and no redirects, shell commands, credential helpers or repository hooks.
-Credentials are passed only to a matching native authentication callback. Custom
-filter/LFS files must be staged externally; signing, conflict resolution, rebase and
-submodule updates remain in external Git tools. PR creation verifies the remote head,
-checks for an existing PR, and performs one explicit POST. An ambiguous response is
-reconciled through GET requests; uncertainty exposes a read-only status check rather
-than repeating creation.
-
-Run `vitest run tests/repositories.test.ts tests/repository-worktree.test.ts tests/architecture.test.ts` for shared
-contracts and dependency checks, and `cargo test --locked --manifest-path
-apps/desktop/src-tauri/Cargo.toml` for GitHub HTTP/credential lifecycle and project
-migration tests. Local Git tests use disposable bare remotes and real file/index
-operations. HTTP fixtures never use real credentials or GitHub mutations.
+`projects-v1` stores local links from a project to Gmail conversations. The native store
+owns validation, limits, serialization and atomic replacement. Files written by earlier
+versions can contain a `repositories` array; it is preserved unchanged and not shown.
 
 ## Enforced checks and remaining work
 

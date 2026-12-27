@@ -5,6 +5,8 @@ import { Menu } from '@base-ui/react/menu'
 import { cn } from './lib/utils'
 import { menuItemClassName, menuPopupClassName } from './lib/menu-styles'
 export { cn } from './lib/utils'
+export { splitNotice } from './lib/notice-text'
+export { Notice, type NoticeAction, type NoticeTone } from './components/notice'
 import { Check, X, LoaderCircle } from './icons'
 const buttonVariants = {
   default: '',

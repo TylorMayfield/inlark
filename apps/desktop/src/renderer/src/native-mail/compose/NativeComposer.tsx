@@ -9,7 +9,7 @@ import {
   Trash2,
   X,
 } from '@inlark/ui/icons'
-import { Button, IconButton, Select } from '@inlark/ui'
+import { Button, IconButton, Select, Notice } from '@inlark/ui'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   attachmentBytes,
@@ -108,6 +108,8 @@ export function NativeComposer({
         ? 'Your other draft is still open. Finish it or discard it, then try again.'
         : '',
   )
+  /** What to fix before this message can be reviewed. Editing the message clears it. */
+  const [invalid, setInvalid] = useState('')
   const [confirm, setConfirm] = useState(false)
   const [busy, setBusy] = useState(false)
   const [uncertain, setUncertain] = useState(loadedDraft?.submissionPending ?? false)
@@ -138,6 +140,7 @@ export function NativeComposer({
     const value = { ...latest.current, ...changes }
     latest.current = value
     setDraft(value)
+    setInvalid('')
     if (!local) return
     const revision = ++sequence.current
     setSaveState('saving')
@@ -154,6 +157,7 @@ export function NativeComposer({
 
   function attachFiles(list: FileList | null) {
     if (!list?.length) return
+    setInvalid('')
     const next = [...files, ...Array.from(list)]
     if (
       next.length > attachmentCount ||
@@ -269,19 +273,28 @@ export function NativeComposer({
 
   function review(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (
-      !recipients ||
-      !identity ||
-      (!messageBody.trim() && quote?.mode !== 'forward' && !files.length) ||
-      uncertain
-    ) {
-      setStatus(
-        parsed && 'error' in parsed
-          ? parsed.error
-          : 'Choose a sender, a valid recipient, and enter a message or add an attachment.',
+    if (uncertain) return
+    const refuse = (text: string, field: string) => {
+      setInvalid(text)
+      document.getElementById(field)?.focus()
+    }
+    if (!recipient.trim()) return refuse('Add a recipient before sending.', 'native-compose-to')
+    if (!recipients)
+      return refuse(
+        parsed && 'error' in parsed ? parsed.error : 'Check the email address you’re sending to.',
+        !gmailMode || 'error' in parseGmailRecipients(recipient, '', '')
+          ? 'native-compose-to'
+          : 'error' in parseGmailRecipients(recipient, cc, '')
+            ? 'native-compose-cc'
+            : 'native-compose-bcc',
       )
+    if (!identity) {
+      setInvalid('Choose the address to send this message from.')
       return
     }
+    if (!messageBody.trim() && quote?.mode !== 'forward' && !files.length)
+      return refuse('Write a message or attach a file before sending.', 'native-compose-message')
+    setInvalid('')
     setStatus('')
     setConfirm(true)
     requestAnimationFrame(() => document.getElementById('native-compose-review')?.focus())
@@ -452,6 +465,8 @@ export function NativeComposer({
       </header>
       <form
         className="native-compose-form"
+        // Problems are explained in the composer instead of the browser’s own bubble.
+        noValidate
         onSubmit={review}
         onKeyDown={(event) => {
           if (
@@ -528,6 +543,7 @@ export function NativeComposer({
                 <label className="compose-field">
                   <span>Bcc</span>
                   <input
+                    id="native-compose-bcc"
                     maxLength={10000}
                     value={bcc}
                     autoComplete="off"
@@ -811,10 +827,25 @@ export function NativeComposer({
             </div>
           </div>
         )}
+        {invalid && !confirm && (
+          <Notice tone="warning" layout="bar" role="alert" className="border-t border-b-0">
+            {invalid}
+          </Notice>
+        )}
+        {saveState === 'error' && !status && !uncertain && (
+          <Notice
+            layout="bar"
+            className="border-t border-b-0"
+            title="Your draft isn’t being saved."
+            action={{ label: 'Try again', run: () => autosave({}), disabled: busy }}
+          >
+            Keep this message open so you don’t lose it.
+          </Notice>
+        )}
         {status && (
-          <p role="alert" className="native-compose-feedback">
+          <Notice layout="bar" className="border-t border-b-0">
             {status}
-          </p>
+          </Notice>
         )}
       </form>
     </section>

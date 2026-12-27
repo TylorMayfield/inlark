@@ -1,3 +1,4 @@
+import { Notice } from '@inlark/ui'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { decodeCalendar, type CalendarEvent } from './calendar'
@@ -264,11 +265,7 @@ export function CalendarSubscriptions({
       {!sync.available && (
         <p className="cal-sub-help">Open the desktop app to connect calendar subscriptions.</p>
       )}
-      {sync.problem && (
-        <p className="cal-error" role="alert">
-          {sync.problem}
-        </p>
-      )}
+      {sync.problem && <Notice className="mt-2.5">{sync.problem}</Notice>}
       {!form && (
         <div className="cal-google-connect">
           <strong>Bring your Google Calendar along</strong>
@@ -321,10 +318,9 @@ export function CalendarSubscriptions({
                   : ' · Not yet synced'}
               </p>
               {error && (
-                <p className="cal-error" role="status">
-                  {error}
-                  {snapshot ? ' Showing the last synced copy.' : ''}
-                </p>
+                <Notice tone="warning" className="mt-2.5">
+                  {error + (snapshot ? ' Showing the last synced copy.' : '')}
+                </Notice>
               )}
               {snapshot?.limited && (
                 <p className="cal-sub-help">
@@ -412,11 +408,7 @@ export function CalendarSubscriptions({
               with a private or published link may be able to read its events.
             </p>
           )}
-          {error && (
-            <p className="cal-error" role="alert">
-              {error}
-            </p>
-          )}
+          {error && <Notice className="mt-2.5">{error}</Notice>}
           <div className="cal-form-actions">
             <button className="cal-button" type="button" disabled={sync.busy} onClick={closeForm}>
               Cancel

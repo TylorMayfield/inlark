@@ -1,7 +1,7 @@
-import { cn } from '@inlark/ui'
+import { cn, Notice } from '@inlark/ui'
 import { useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { AlertCircle, Check } from '@inlark/ui/icons'
+import { Check } from '@inlark/ui/icons'
 import { Button, Modal, Select, Spinner } from '@inlark/ui'
 import {
   folderRoles,
@@ -224,13 +224,7 @@ export function FolderMappingsDialog({
         }}
       >
         {review.isError ? (
-          <div
-            role="alert"
-            className="form-error flex gap-2 text-[11px] leading-[1.6] my-3.75 mx-0 text-danger [&_svg]:shrink-0 [&_svg]:mt-[3px]"
-          >
-            <AlertCircle size={14} />
-            {friendlyError(review.error)}
-          </div>
+          <Notice className="my-3.75">{friendlyError(review.error)}</Notice>
         ) : review.data && choices ? (
           <FolderMappingEditor
             review={review.data}
@@ -247,15 +241,7 @@ export function FolderMappingsDialog({
             Loading folders…
           </div>
         )}
-        {error && (
-          <div
-            role="alert"
-            className="form-error flex gap-2 text-[11px] leading-[1.6] my-3.75 mx-0 text-danger [&_svg]:shrink-0 [&_svg]:mt-[3px]"
-          >
-            <AlertCircle size={14} />
-            {error}
-          </div>
-        )}
+        {error && <Notice className="my-3.75">{error}</Notice>}
         <div
           className={cn(
             'modal-actions flex justify-end gap-2 mt-6 [&>.modal-action-start]:mr-auto [&>.modal-action-start]:-ml-2.5',

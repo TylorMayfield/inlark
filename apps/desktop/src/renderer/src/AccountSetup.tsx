@@ -1,4 +1,4 @@
-import { cn } from '@inlark/ui'
+import { cn, Notice } from '@inlark/ui'
 import {
   Fragment,
   useEffect,
@@ -13,7 +13,6 @@ import {
 import { useQuery } from '@tanstack/react-query'
 import { z } from 'zod'
 import {
-  AlertCircle,
   ArrowLeft,
   Check,
   LockKeyhole,
@@ -1189,10 +1188,9 @@ export function AccountSetup({
         </header>
       )}
       {accountProblem && phase === 'server' && (
-        <div className="form-error flex gap-2 text-[11px] leading-[1.6] my-3.75 text-danger [&_svg]:shrink-0 [&_svg]:mt-[3px] account-form-problem mt-3.5 mb-0 mx-0">
-          <AlertCircle size={14} />
-          <span>{accountProblem}</span>
-        </div>
+        <Notice className="mt-3.5" role={null}>
+          {accountProblem}
+        </Notice>
       )}
 
       {phase === 'email' && (
@@ -1286,13 +1284,9 @@ export function AccountSetup({
                 )}
               </div>
               {notice && (
-                <div
-                  className="form-notice flex gap-2 text-[11px] leading-[1.6] my-3.75 text-muted [&_svg]:shrink-0 [&_svg]:mt-[3px] setup-notice mt-2.5 mb-1 mx-0"
-                  role="status"
-                >
-                  <AlertCircle size={14} />
-                  <span>{notice}</span>
-                </div>
+                <Notice tone="warning" className="mt-2.5 mb-1">
+                  {notice}
+                </Notice>
               )}
               {!editing && candidates.length > 1 && (
                 <div
@@ -1733,15 +1727,7 @@ export function AccountSetup({
         </section>
       )}
 
-      {error && (
-        <div
-          role="alert"
-          className="form-error flex gap-2 text-[11px] leading-[1.6] my-3.75 mx-0 text-danger [&_svg]:shrink-0 [&_svg]:mt-[3px]"
-        >
-          <AlertCircle size={14} />
-          <span>{error}</span>
-        </div>
-      )}
+      {error && <Notice className="my-3.75">{error}</Notice>}
       <footer
         className={cn(
           'account-form-footer flex justify-end gap-2',

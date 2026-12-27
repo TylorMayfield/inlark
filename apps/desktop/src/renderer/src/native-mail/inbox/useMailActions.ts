@@ -91,9 +91,10 @@ export function useMailActions({
     }
   }
 
-  async function changeSelection(action: BulkMailAction) {
+  /** Changes the checked conversations, or the given ones, such as a whole group. */
+  async function changeSelection(action: BulkMailAction, items?: readonly NativeMessage[]) {
     if (
-      !checkedEntries.length ||
+      !(items ?? checkedEntries).length ||
       provider !== 'gmail' ||
       !writable ||
       disconnectingNow.current ||
@@ -101,7 +102,7 @@ export function useMailActions({
       (action === 'trash' && activeFolder?.role === 'trash')
     )
       return
-    const transaction = selection.beginBulk()
+    const transaction = selection.beginBulk(items)
     if (!transaction) return
     const { targets } = transaction
     const verbs: Record<BulkMailAction, string> = {

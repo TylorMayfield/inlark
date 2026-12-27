@@ -1,6 +1,10 @@
+import { friendlyError } from '@inlark/core'
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react'
-import { buildGmailSearch, emptyGmailFilters } from '../../gmail-search'
+import { buildGmailSearch, emptyGmailFilters, type GmailSearchFilters } from '../../gmail-search'
+import { focusSearchField } from '../../SearchBar'
 import type { NativeMailProvider } from '../contracts'
+
+const noSearch = { text: '', filters: emptyGmailFilters, query: '' }
 
 export function useMailSearch({
   provider,
@@ -13,12 +17,10 @@ export function useMailSearch({
   readerOpen: boolean
   onApply: () => void
 }) {
-  const [open, setOpen] = useState(false)
-  const [input, setInput] = useState('')
-  const [filtersOpen, setFiltersOpen] = useState(false)
-  const [filters, setFilters] = useState(emptyGmailFilters)
-  const [error, setError] = useState('')
-  const [query, setQuery] = useState('')
+  const field = useRef<HTMLInputElement>(null)
+  // The revision gives the search bar a fresh start whenever the applied search changes.
+  const [applied, setApplied] = useState({ ...noSearch, revision: 0 })
+  const { query } = applied
   const returnTo = useRef<{ id: string; scroll: number } | null>(null)
   useLayoutEffect(() => {
     if (readerOpen || !returnTo.current || !list.current) return
@@ -31,43 +33,37 @@ export function useMailSearch({
     list.current.scrollTop = scroll
   }, [readerOpen, list])
 
-  function apply(text: string) {
+  function show(next: typeof noSearch) {
+    setApplied((current) => ({ ...next, revision: current.revision + 1 }))
+  }
+  function apply(next: typeof noSearch) {
     returnTo.current = null
-    setError('')
-    setQuery(text.trim())
+    show(next)
     onApply()
     if (list.current) list.current.scrollTop = 0
   }
-  function clear() {
-    setInput('')
-    setFilters(emptyGmailFilters)
-    setFiltersOpen(false)
-    apply('')
-  }
-  function submit() {
-    try {
-      apply(provider === 'gmail' ? buildGmailSearch(input, filters) : input)
-      setOpen(false)
-    } catch (cause) {
-      if (cause instanceof Error) setError(cause.message)
-    }
-  }
+  const focusList = () => list.current?.focus({ preventScroll: true })
   return {
-    open,
-    setOpen,
-    input,
-    setInput,
-    filtersOpen,
-    setFiltersOpen,
-    filters,
-    setFilters,
-    error,
-    setError,
+    field,
+    applied,
     query,
-    setQuery,
-    apply,
-    clear,
-    submit,
+    focus: () => focusSearchField(field),
+    focusList,
+    /** Drops the search without leaving the open message. */
+    reset: () => show(noSearch),
+    clear: () => apply(noSearch),
+    /** Runs a search, or says why it can't. */
+    submit: (text: string, filters: GmailSearchFilters): string | void => {
+      let built: string
+      try {
+        built = provider === 'gmail' ? buildGmailSearch(text, filters) : text.trim()
+      } catch (cause) {
+        return friendlyError(cause, 'Could not run that search.')
+      }
+      apply({ text: text.trim(), filters, query: built })
+      // J and K move through the results straight away.
+      requestAnimationFrame(focusList)
+    },
     forgetReturn: () => {
       returnTo.current = null
     },
