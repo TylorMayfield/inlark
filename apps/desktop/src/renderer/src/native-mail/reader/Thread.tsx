@@ -32,6 +32,7 @@ export function ThreadMessage({
   onRespond,
   allowReply = true,
   headerAction,
+  reply,
 }: {
   message: NativeMessage
   sent?: boolean
@@ -40,6 +41,8 @@ export function ThreadMessage({
   allowReply?: boolean
   /** A control at the end of the header, such as folding the message. */
   headerAction?: ReactNode
+  /** The place for a reply being written to this message. */
+  reply?: ReactNode
 }) {
   const dateLabel = threadDate(message)
   return (
@@ -99,6 +102,7 @@ export function ThreadMessage({
         </div>
       </header>
       {children}
+      {reply}
     </section>
   )
 }
@@ -159,12 +163,14 @@ export function ConversationMessage({
   accountId,
   onRespond,
   foldable = false,
+  reply,
 }: {
   item: NativeMessage
   accountId: string
   onRespond?: (mode: ResponseMode, body: NativeBody) => void
   /** Starts as a single line that opens on request. */
   foldable?: boolean
+  reply?: ReactNode
 }) {
   const [folded, setFolded] = useState(foldable)
   // Folding swaps one button for another, so keyboard focus follows to the new one.
@@ -184,7 +190,7 @@ export function ConversationMessage({
     () => gmail.message(accountId, item.id),
   )
   const loadedBody = body.value
-  if (folded)
+  if (folded && !reply)
     return (
       <FoldedMessage
         message={item}
@@ -217,6 +223,7 @@ export function ConversationMessage({
       }
       sent={item.sent}
       allowReply={!item.sent}
+      reply={reply}
       onRespond={onRespond && loadedBody ? (mode) => onRespond(mode, loadedBody) : undefined}
     >
       <div className="mt-2 grid gap-2.5">

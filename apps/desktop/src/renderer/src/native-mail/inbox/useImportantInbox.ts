@@ -4,6 +4,7 @@ import { nativeMailKeys } from '../../native-mail-cache'
 import { useSavedPreference } from '../../saved-preference'
 import { smartCategories, type SenderRule } from '../../smart-inbox'
 import type { NativeMailClient, NativeMessage } from '../contracts'
+import { rankCorrespondents } from '../compose/recipients'
 import { useNativeMailCache } from '../runtime'
 import { importantInbox, visibleMessages, type Correspondents } from './importance'
 
@@ -58,14 +59,30 @@ async function loadCorrespondents(
   sentFolderId: string,
 ): Promise<Correspondents> {
   const sent = await client.query(accountId, sentFolderId, 0, 100, 'newer_than:180d')
-  const addresses = new Set<string>()
-  for (const message of sent.emails)
-    for (const { email } of [...(message.to ?? []), ...(message.cc ?? [])])
-      addresses.add(email.trim().toLowerCase())
+  const people = rankCorrespondents(sent.emails)
   return {
-    addresses: [...addresses],
+    people,
+    addresses: people.map(({ email }) => email),
     threads: sent.emails.map((message) => [message.threadId, message.receivedAt ?? null]),
   }
+}
+
+/** Who the user writes to. Everything that asks shares one request. */
+export function useCorrespondents(
+  client: Pick<NativeMailClient, 'query'>,
+  accountId: string,
+  sentFolderId: string | undefined,
+  enabled: boolean,
+) {
+  return useQuery(
+    {
+      queryKey: nativeMailKeys.correspondents(accountId),
+      queryFn: () => loadCorrespondents(client, accountId, sentFolderId!),
+      enabled: enabled && !!sentFolderId,
+      staleTime: correspondentsAge,
+    },
+    useNativeMailCache().client,
+  ).data
 }
 
 export function useImportantInbox({
@@ -87,16 +104,7 @@ export function useImportantInbox({
   rules: ReadonlyMap<string, SenderRule>
   now: number
 }) {
-  const cache = useNativeMailCache()
-  const { data: people } = useQuery(
-    {
-      queryKey: nativeMailKeys.correspondents(accountId),
-      queryFn: () => loadCorrespondents(client, accountId, sentFolderId!),
-      enabled: enabled && !!sentFolderId,
-      staleTime: correspondentsAge,
-    },
-    cache.client,
-  )
+  const people = useCorrespondents(client, accountId, sentFolderId, enabled)
   const context = useMemo(() => {
     const addresses = new Set(people?.addresses)
     // Notes to self are not mail from someone else.

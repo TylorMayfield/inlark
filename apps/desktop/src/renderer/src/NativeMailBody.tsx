@@ -148,7 +148,7 @@ export function NativeMailBody({
         </div>
       )}
       {!body || plain || frameError ? (
-        <div className="whitespace-pre-wrap break-words text-sm leading-relaxed">
+        <div className="mail-plain-text whitespace-pre-wrap break-words text-sm leading-relaxed">
           {textParts.map((part, index) =>
             part.url ? (
               <a

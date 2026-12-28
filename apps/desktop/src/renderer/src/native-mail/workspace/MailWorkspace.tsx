@@ -1,3 +1,4 @@
+import { useQuery } from '@tanstack/react-query'
 import { IconButton, useContextMenuTrigger, type ContextMenuEntry } from '@inlark/ui'
 import {
   Archive,
@@ -113,6 +114,7 @@ import {
 } from '../../gmail-conversation'
 
 import { NativeComposer as Composer, type HeldMessage } from '../compose/NativeComposer'
+import { recipientSuggestions } from '../compose/recipients'
 import { forgetHeldMessage, noteHeldMessage, takeUnsentNotice } from '../compose/unsent-notice'
 import { button, muted } from '../controls'
 import { addresses, messageText, when } from '../formatting'
@@ -121,6 +123,7 @@ import { SortingLine } from '../inbox/ImportantInbox'
 import { actionReason, importantWindow, placeMessage } from '../inbox/importance'
 import {
   senderRulesPreference,
+  useCorrespondents,
   useImportantInbox,
   useSenderRules,
 } from '../inbox/useImportantInbox'
@@ -245,6 +248,9 @@ export function MailWorkspace({
   /** A composer asked for while the last message was still going out. */
   const composeNext = useRef<{ accountId: string; seed?: ComposeSeed } | null>(null)
   const [sendBusy, setSendBusy] = useState(false)
+  /** The room under an open email for the reply being written to it. */
+  const [replySlot, setReplySlot] = useState<HTMLElement | null>(null)
+  const leaveComposer = useRef<(() => Promise<boolean>) | null>(null)
   const [notice, showNotice] = useState('')
   const [problem, setProblem] = useState('')
   /** Confirms something in the status line, and clears the last problem. */
@@ -672,6 +678,32 @@ export function MailWorkspace({
   const tracked = new Set(
     tracking.topics.flatMap(({ rows }) => rows.map(({ message }) => message.threadId)),
   )
+  const correspondents = useCorrespondents(
+    client,
+    accountId,
+    folders.find((item) => item.role === 'sent')?.id,
+    provider === 'gmail' && compose && !disconnecting,
+  )
+  const { data: contacts } = useQuery(
+    {
+      queryKey: ['saved-people'],
+      queryFn: () => services.people!.list(),
+      enabled: compose && !!services.people,
+      staleTime: 0,
+    },
+    mailCache.client,
+  )
+  const people = useMemo(
+    () =>
+      recipientSuggestions({
+        contacts,
+        correspondents: correspondents?.people,
+        senders: fetchedPage?.emails
+          .filter(({ smartCategory }) => !smartCategory || smartCategory === 'people')
+          .flatMap(({ from }) => from ?? []),
+      }),
+    [contacts, correspondents, fetchedPage],
+  )
   const important = useImportantInbox({
     enabled: importantFirst,
     client,
@@ -1028,6 +1060,37 @@ export function MailWorkspace({
         }
       : undefined
   const openedTopic = opened && provider === 'gmail' ? tracking.find(opened) : undefined
+  const composer: ComposerSource | undefined =
+    outgoing?.source ??
+    (identities.value && draftReady
+      ? {
+          client,
+          accountId,
+          identities: identities.value,
+          gmailMode: provider === 'gmail',
+          seed: composeSeed,
+          loadedDraft: provider === 'gmail' ? draftResult.value : undefined,
+        }
+      : undefined)
+  /** The email a reply answers, when it is open. The reply is then written right under it. */
+  const answered = (composer ? (composer.loadedDraft ?? composer.seed?.draft) : composeSeed?.draft)
+    ?.replySourceId
+  const replying =
+    compose &&
+    !!answered &&
+    !!message.value &&
+    !!selected &&
+    [selected, ...thread.before.map(({ id }) => id), ...thread.after.map(({ id }) => id)].includes(
+      answered,
+    ) &&
+    (!!composer || !(draftSupport.error || draftResult.error || identities.error))
+  const wasReplying = useRef(false)
+  useEffect(() => {
+    // Keys go back to the email once its reply is closed or on its way.
+    if (wasReplying.current && !compose && selected)
+      document.querySelector<HTMLElement>('.native-reader')?.focus({ preventScroll: true })
+    wasReplying.current = replying
+  }, [replying, compose, selected])
   const canCompose = account?.isReadOnly === false && !compose && !disconnecting && !settingsOpen
   const codexEmail = useContext(CodexEmailBridge)
   const codexControls = useCodexControls()
@@ -1095,14 +1158,28 @@ export function MailWorkspace({
     return id === undefined ? undefined : () => chooseMessage(id)
   }
   const messageStep = { previous: neighbour(-1), next: neighbour(1) }
+  /** Runs something that takes the open email away, once any reply under it is saved and closed. */
+  function afterReply(run: () => void) {
+    const leave = replying ? leaveComposer.current : null
+    if (!leave) return run()
+    void leave().then((closed) => {
+      if (closed) run()
+    })
+  }
   /** Closes the message and puts the user back on its row. */
   function returnToList() {
+    afterReply(showList)
+  }
+  function showList() {
     const ids = [selected, neighbourId(1), neighbourId(-1)]
     chooseMessage('')
     focusRow(...ids)
   }
   /** Archives or trashes the open message, then moves to the row that takes its place. */
   function removeOpened(action: 'archive' | 'trash') {
+    afterReply(() => remove(action))
+  }
+  function remove(action: 'archive' | 'trash') {
     const ids = [neighbourId(1), neighbourId(-1)]
     void changeMessage(action)
     if (!showProjects) focusRow(...ids)
@@ -1194,6 +1271,9 @@ export function MailWorkspace({
     else if (ids.length) focusRow(...ids.map(({ id }) => id))
   }
   function chooseMessage(id: string) {
+    afterReply(() => showMessage(id))
+  }
+  function showMessage(id: string) {
     setMessageDialog(undefined)
     if (id) clearSelection()
     mailSearch.rememberMessage(id, selected)
@@ -1342,6 +1422,13 @@ export function MailWorkspace({
           detail,
         })
       held.current = null
+      // The conversation gains the reply that was just sent.
+      const answered = (source.loadedDraft ?? source.seed?.draft)?.replySourceId
+      if (answered)
+        void mailCache.client.invalidateQueries({
+          queryKey: nativeMailScope('gmail', source.accountId),
+          predicate: ({ queryKey }) => queryKey.includes('conversation'),
+        })
       setOutgoing(undefined)
       setDraftRevision((value) => value + 1)
       setRefresh((value) => value + 1)
@@ -1654,18 +1741,6 @@ export function MailWorkspace({
             : []),
         ]
       : []
-  const composer: ComposerSource | undefined =
-    outgoing?.source ??
-    (identities.value && draftReady
-      ? {
-          client,
-          accountId,
-          identities: identities.value,
-          gmailMode: provider === 'gmail',
-          seed: composeSeed,
-          loadedDraft: provider === 'gmail' ? draftResult.value : undefined,
-        }
-      : undefined)
   const searchBar = (
     <MailSearchForm
       search={mailSearch}
@@ -2107,7 +2182,7 @@ export function MailWorkspace({
                     ) : undefined
                   }
                 />
-                {compose ? (
+                {compose && !replying ? (
                   composer ? null : (
                     <section className="p-5">
                       <p className={muted}>
@@ -2154,6 +2229,8 @@ export function MailWorkspace({
                     closeMessage={showProjects ? closeMessage : returnToList}
                     back={showProjects ? undefined : homeActive ? 'Home' : title}
                     step={showProjects || position < 0 ? undefined : messageStep}
+                    replyingTo={replying ? answered : undefined}
+                    replySlot={setReplySlot}
                   >
                     {message.value && (
                       <>
@@ -2214,6 +2291,11 @@ export function MailWorkspace({
                 {...composer}
                 {...sending(composer)}
                 hidden={!compose}
+                inline={replying}
+                slot={replySlot}
+                back={selected ? 'Email' : homeActive ? 'Home' : title}
+                people={people}
+                leave={leaveComposer}
                 scheduleMessage={
                   composer.accountId === accountId &&
                   provider === 'gmail' &&

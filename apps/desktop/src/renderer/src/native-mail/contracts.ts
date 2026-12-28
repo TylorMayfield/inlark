@@ -190,12 +190,18 @@ export interface NativeFollowUpStore {
   check(accountId: string, id: string): Promise<FollowUp[]>
 }
 
+/** People saved on this device. */
+export interface NativePeople {
+  list(): Promise<NativeAddress[]>
+}
+
 export interface NativeMailServices {
   jmap: NativeMailClient
   gmail: NativeGmailClient
   drafts: NativeDraftStore
   schedule: NativeScheduleStore
   followUp: NativeFollowUpStore
+  people?: NativePeople
 }
 
 export type NativeMailProvider = 'gmail' | 'jmap'

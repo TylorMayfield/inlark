@@ -1,4 +1,4 @@
-import type { NativeMessage, SmartCategory } from '../contracts'
+import type { NativeAddress, NativeMessage, SmartCategory } from '../contracts'
 import { markedImportant, smartSender, type SenderRule } from '../../smart-inbox'
 
 /** Who the user writes to, from their recent sent mail. */
@@ -6,6 +6,8 @@ export type Correspondents = {
   addresses: string[]
   /** Each conversation the user wrote in, with when they last did. */
   threads: [threadId: string, sentAt: string | null][]
+  /** The same people with their names, those written to most often first. */
+  people: NativeAddress[]
 }
 export type ImportanceContext = {
   rules: ReadonlyMap<string, SenderRule>

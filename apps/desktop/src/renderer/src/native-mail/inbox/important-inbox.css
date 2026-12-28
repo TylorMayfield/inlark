@@ -170,21 +170,6 @@
   }
 }
 
-/* A new message takes the same column as the list and the reader. */
-.calm-mail ~ .native-composer {
-  background: var(--background);
-}
-
-.calm-mail ~ .native-composer > * {
-  width: 100%;
-  max-width: 808px;
-  margin-inline: auto;
-}
-
-.calm-mail ~ .native-composer .native-compose-heading {
-  border-bottom-color: transparent;
-}
-
 .calm-mail [aria-label='Conversation selection'] {
   border-bottom: 0;
 }

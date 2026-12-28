@@ -102,6 +102,9 @@ export function RecipientField({
       <label htmlFor={id}>{label}</label>
       <div className="recipient-chips [&_input]:flex-1 [&_input]:min-w-30 [&_input]:py-1.25 [&_input]:px-0 flex-1 min-w-0 flex flex-wrap items-center gap-1">
         {chips.map((chip, i) => {
+          // People load after a saved draft opens, so its addresses gain their names then.
+          const name =
+            chip.name || suggestions.find((person) => same(person, chip))?.name || chip.email
           const secure = valid(chip.email) ? security?.(chip) : undefined
           return (
             <span
@@ -137,12 +140,12 @@ export function RecipientField({
                 ) : (
                   <LockOpen size={11} aria-label={secure.label} />
                 ))}
-              {chip.name || chip.email}
+              {name}
               {!disabled && (
                 <button
                   type="button"
                   tabIndex={-1}
-                  aria-label={'Remove ' + (chip.name || chip.email)}
+                  aria-label={'Remove ' + name}
                   onClick={(event) => {
                     event.stopPropagation()
                     set(

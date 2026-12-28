@@ -209,7 +209,7 @@
   max-width: 808px;
   margin-inline: auto;
   border-bottom: 0;
-  background: var(--background);
+  background: var(--bg);
 }
 
 .reader-alone .reader-content {
@@ -228,4 +228,8 @@
 .reader-alone .reader-back {
   margin-left: 0;
   color: var(--muted);
+}
+
+.reader-alone .mail-plain-text {
+  font-size: 15px;
 }

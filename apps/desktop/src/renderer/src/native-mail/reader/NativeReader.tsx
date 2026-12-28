@@ -39,6 +39,8 @@ export function NativeReader({
   closeMessage,
   back,
   step,
+  replyingTo,
+  replySlot,
   children,
 }: {
   accountId: string
@@ -60,9 +62,14 @@ export function NativeReader({
   /** Set when the message has the screen to itself: the name of the list it returns to. */
   back?: string
   step?: { previous?: () => void; next?: () => void }
+  /** The message being answered, which leaves room for the reply under it. */
+  replyingTo?: string
+  replySlot?: (slot: HTMLElement | null) => void
   children?: ReactNode
 }) {
   const body = message.value
+  const replyTo = (id: string) =>
+    id === replyingTo ? <div ref={replySlot} className="reply-slot" /> : undefined
   const readerContext = useContextMenuTrigger(readerMenu, 'Message options')
   const reader = useRef<HTMLElement>(null)
   const alone = back !== undefined
@@ -130,9 +137,15 @@ export function NativeReader({
                   foldable
                   accountId={accountId}
                   onRespond={onRespond}
+                  reply={replyTo(item.id)}
                 />
               ))}
-              <ThreadMessage key={selected} message={message.value} sent={sent}>
+              <ThreadMessage
+                key={selected}
+                message={message.value}
+                sent={sent}
+                reply={replyTo(selected)}
+              >
                 <div className="mt-2">
                   <header className="mb-3 grid gap-1.5">
                     {!!message.value.to?.length && (
@@ -182,6 +195,7 @@ export function NativeReader({
                   item={item}
                   accountId={accountId}
                   onRespond={onRespond}
+                  reply={replyTo(item.id)}
                 />
               ))}
               {thread.hiddenAfter > 0 && (
