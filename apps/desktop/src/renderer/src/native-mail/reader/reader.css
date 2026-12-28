@@ -162,37 +162,55 @@
 
 .message-file {
   display: flex;
-  align-items: center;
-  gap: 8px;
+  align-items: stretch;
   width: fit-content;
   max-width: 100%;
   min-height: 32px;
-  padding: 4px 10px;
   border: 1px solid var(--border-strong);
   border-radius: 8px;
   background: var(--surface);
   color: var(--text);
   font-size: 12px;
+}
+
+.message-file-name,
+.message-file-action,
+.message-file-save {
+  display: flex;
+  align-items: center;
+  border-radius: 7px;
+}
+
+.message-file-name {
+  gap: 8px;
+  min-width: 0;
+  padding: 4px 6px 4px 10px;
   text-align: left;
 }
 
-.message-file:hover {
-  background: var(--hover);
-}
-
-.message-file:focus-visible,
-.message-pictures-toggle:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
+.message-file-action,
+.message-file-save {
+  flex-shrink: 0;
+  padding: 4px 9px;
 }
 
 .message-file-action {
-  flex-shrink: 0;
   color: var(--muted);
 }
 
-.message-file:hover .message-file-action {
+.message-file-name:hover,
+.message-file-action:hover,
+.message-file-save:hover {
+  background: var(--hover);
   color: var(--text);
+}
+
+.message-file-name:focus-visible,
+.message-file-action:focus-visible,
+.message-file-save:focus-visible,
+.message-pictures-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 .message-file-ready {
@@ -200,7 +218,6 @@
 }
 
 .message-file-save {
-  flex-shrink: 0;
   color: var(--accent);
   font-weight: 600;
 }

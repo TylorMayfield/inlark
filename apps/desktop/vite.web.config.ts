@@ -2,6 +2,7 @@ import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
+import { pdfAssets } from './vite.pdf-assets'
 import { SenderAvatarResolver } from './src/main/sender-avatar'
 
 const avatars = new SenderAvatarResolver()
@@ -13,6 +14,7 @@ export default defineConfig({
   plugins: [
     react(),
     tailwindcss(),
+    pdfAssets(),
     {
       name: 'demo-sender-avatars',
       configureServer(server) {
