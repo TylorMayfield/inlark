@@ -1,4 +1,12 @@
-import { ChevronDown, ChevronUp, MailForward, Paperclip, Reply, ReplyAll } from '@inlark/ui/icons'
+import {
+  ChevronDown,
+  ChevronRight,
+  ChevronUp,
+  MailForward,
+  Paperclip,
+  Reply,
+  ReplyAll,
+} from '@inlark/ui/icons'
 import { IconButton, Notice } from '@inlark/ui'
 import { useRef, useState, type ReactNode } from 'react'
 import { MessageBodyLoading } from '../../LoadingStates'
@@ -10,7 +18,8 @@ import type { NativeBody, NativeMessage } from '../contracts'
 import { addresses, messageSnippet, messageText, when } from '../formatting'
 import { useCachedRemote } from '../queries'
 import { useNativeMailServices } from '../runtime'
-import { MessageFiles, MessageInvites } from './Invites'
+import { sortFiles } from '../message-files'
+import { MessageFiles, MessageInvites, MessagePictures } from './Invites'
 
 function threadDate(message: NativeMessage): string {
   const date = message.receivedAt ? new Date(message.receivedAt) : null
@@ -203,7 +212,7 @@ export function ConversationMessage({
               ? 'This message couldn’t be loaded.'
               : (item.preview ?? '')
         }
-        hasAttachment={item.hasAttachment || !!loadedBody?.attachments?.length}
+        hasAttachment={loadedBody ? sortFiles(loadedBody).files.length > 0 : item.hasAttachment}
         open={() => toggle(false)}
         buttonRef={toggleRef}
       />
@@ -242,18 +251,13 @@ export function ConversationMessage({
                 viewDay={viewDay}
               />
             )}
+            <MessageFiles accountId={accountId} emailId={item.id} body={loadedBody} />
             <NativeMailBody
               key={item.id}
               html={loadedBody.htmlBody}
               text={() => messageText(loadedBody)}
             />
-            {!!loadedBody.attachments?.length && (
-              <MessageFiles
-                accountId={accountId}
-                emailId={item.id}
-                attachments={loadedBody.attachments}
-              />
-            )}
+            <MessagePictures accountId={accountId} emailId={item.id} body={loadedBody} />
           </>
         ) : body.error ? (
           <Notice
@@ -267,6 +271,98 @@ export function ConversationMessage({
         )}
       </div>
     </ThreadMessage>
+  )
+}
+
+const dayLabel = (message?: NativeMessage) => {
+  const date = message?.receivedAt ? new Date(message.receivedAt) : null
+  return date && !Number.isNaN(date.valueOf())
+    ? date.toLocaleDateString([], {
+        month: 'short',
+        day: 'numeric',
+        ...(date.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' as const } : {}),
+      })
+    : ''
+}
+
+/**
+ * A long thread keeps everything before the previous message on one line, so the open message
+ * starts near the top. Short threads list each message as before.
+ */
+export function EarlierMessages({
+  earlier,
+  shown,
+  hidden,
+  loadMore,
+  replyingTo,
+  children,
+}: {
+  /** Every earlier message, oldest first. */
+  earlier: NativeMessage[]
+  /** The latest of them, which are ready to show. */
+  shown: NativeMessage[]
+  hidden: number
+  loadMore: () => void
+  replyingTo?: string
+  children: (message: NativeMessage) => ReactNode
+}) {
+  const [opened, setOpened] = useState(false)
+  const stacked = earlier.slice(0, -1)
+  const more = hidden > 0 && (
+    <LoadThreadMessages direction="earlier" count={hidden} onClick={loadMore} />
+  )
+  if (stacked.length < 2)
+    return (
+      <>
+        {more}
+        {shown.map(children)}
+      </>
+    )
+  // A reply being written to one of these messages must stay in view.
+  const open = opened || stacked.some((message) => message.id === replyingTo)
+  const unread = stacked.filter((message) => message.keywords && !message.keywords.$seen).length
+  const people = [
+    ...new Set(
+      stacked.map((message) =>
+        message.sent ? 'You' : message.from?.[0]?.name || message.from?.[0]?.email || '',
+      ),
+    ),
+  ].filter(Boolean)
+  const days = [...new Set([dayLabel(stacked[0]), dayLabel(stacked.at(-1))])].filter(Boolean)
+  return (
+    <>
+      <div className="border-t border-border py-1">
+        <button
+          type="button"
+          className="thread-message-folded"
+          aria-expanded={open}
+          onClick={() => {
+            if (!open && hidden > 0) loadMore()
+            setOpened(!open)
+          }}
+        >
+          <ChevronRight
+            size={14}
+            className={'shrink-0 text-muted' + (open ? ' rotate-90' : '')}
+            aria-hidden
+          />
+          <span className="shrink-0 font-medium">{stacked.length} earlier messages</span>
+          {unread > 0 && (
+            <span className="flex shrink-0 items-center gap-1.5 text-primary">
+              <span className="size-1.5 rounded-full bg-primary" aria-hidden />
+              {unread} unread
+            </span>
+          )}
+          <span className="min-w-0 flex-1 truncate text-muted">
+            {people.slice(0, 3).join(', ')}
+            {people.length > 3 && ` +${people.length - 3}`}
+          </span>
+          <span className="shrink-0 text-[11px] text-muted">{days.join(' – ')}</span>
+        </button>
+      </div>
+      {open && more}
+      {(open ? shown : shown.slice(-1)).map(children)}
+    </>
   )
 }
 

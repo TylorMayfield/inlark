@@ -1,7 +1,11 @@
 import { createElement, type ComponentProps } from '../apps/desktop/node_modules/react'
 import { renderToStaticMarkup } from '../apps/desktop/node_modules/react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
-import type { NativeBody } from '../apps/desktop/src/renderer/src/native-mail/contracts'
+import type {
+  NativeBody,
+  NativeMessage,
+} from '../apps/desktop/src/renderer/src/native-mail/contracts'
+import { sortFiles } from '../apps/desktop/src/renderer/src/native-mail/message-files'
 import { messageSnippet } from '../apps/desktop/src/renderer/src/native-mail/formatting'
 
 const body: NativeBody = {
@@ -37,9 +41,60 @@ describe('folded message text', () => {
   })
 })
 
+describe('sorting attachments', () => {
+  const file = (
+    id: string,
+    filename: string,
+    contentType: string,
+    size: number | null,
+    cid?: string,
+  ) => ({
+    id,
+    filename,
+    contentType,
+    size,
+    ...(cid ? { contentId: cid } : {}),
+  })
+  const names = (attachments: NativeBody['attachments'], htmlBody?: string) => {
+    const { files, pictures } = sortFiles({ ...body, htmlBody, attachments })
+    return { files: files.map((f) => f.id), pictures: pictures.map((f) => f.id) }
+  }
+
+  it('sets small pictures placed in the message apart from attached files', () => {
+    expect(
+      names(
+        [
+          file('1', 'image001.png', 'image/png', 4_000),
+          file('2', 'logo.png', 'image/png', 4_000, 'Logo@mail'),
+          file('3', 'mark.gif', 'image/gif', 900, 'a b@mail'),
+          file('4', 'agreement.pdf', 'application/pdf', 4_000),
+        ],
+        '<img src="cid:logo@mail"><img src=cid:a%20b@mail>',
+      ),
+    ).toEqual({ files: ['4'], pictures: ['1', '2', '3'] })
+  })
+
+  it('keeps anything that may matter with the files', () => {
+    expect(
+      names(
+        [
+          file('photo', 'image001.png', 'image/png', 900_000),
+          file('unplaced', 'logo.png', 'image/png', 4_000, 'other@mail'),
+          file('plain', 'receipt.png', 'image/png', 4_000),
+          file('unsized', 'image002.png', 'image/png', null),
+          file('disguised', 'image003.png', 'application/pdf', 4_000),
+        ],
+        '<img src="cid:logo@mail"><img src="cid:%zz">',
+      ).pictures,
+    ).toEqual([])
+  })
+})
+
 describe('native message reader loading feedback', async () => {
   vi.stubGlobal('location', { search: '', protocol: 'file:' })
   vi.stubGlobal('window', {})
+  const { EarlierMessages } =
+    await import('../apps/desktop/src/renderer/src/native-mail/reader/Thread')
   const { NativeReader } =
     await import('../apps/desktop/src/renderer/src/native-mail/reader/NativeReader')
   vi.unstubAllGlobals()
@@ -119,5 +174,50 @@ describe('native message reader loading feedback', async () => {
     const markup = render({ message: { ...idle, error: true } })
     expect(markup).toContain('This message couldn’t be loaded.')
     expect(markup).not.toContain('message-body-loading')
+  })
+
+  describe('earlier messages', () => {
+    const past = (count: number, unread: number[] = []): NativeMessage[] =>
+      Array.from({ length: count }, (_, n) => ({
+        id: `past-${n}`,
+        threadId: 'thread',
+        from: [{ name: n % 2 ? 'Maya' : 'Theo', email: `p${n % 2}@example.test` }],
+        receivedAt: new Date(2020, 0, n + 1, 12).toISOString(),
+        keywords: unread.includes(n) ? {} : { $seen: true },
+        hasAttachment: false,
+      }))
+    const earlier = (messages: NativeMessage[], hidden = 0, replyingTo?: string) =>
+      renderToStaticMarkup(
+        createElement(EarlierMessages, {
+          earlier: messages,
+          shown: messages.slice(hidden),
+          hidden,
+          loadMore: () => {},
+          replyingTo,
+          children: (message: NativeMessage) => createElement('i', { key: message.id }, message.id),
+        }),
+      )
+    const listed = (markup: string) => [...markup.matchAll(/<i>(.*?)<\/i>/g)].map((m) => m[1])
+
+    it('lists every message of a short thread', () => {
+      const markup = earlier(past(2))
+      expect(listed(markup)).toEqual(['past-0', 'past-1'])
+      expect(markup).not.toContain('earlier messages')
+    })
+
+    it('puts all but the previous message of a long thread on one line', () => {
+      const markup = earlier(past(8, [1, 2, 7]), 3)
+      expect(listed(markup)).toEqual(['past-7'])
+      expect(markup).toContain('7 earlier messages')
+      expect(markup).toContain('2 unread')
+      expect(markup).toContain('Theo, Maya')
+      expect(markup).toContain('aria-expanded="false"')
+    })
+
+    it('stays open around a message being answered', () => {
+      const markup = earlier(past(5), 0, 'past-1')
+      expect(listed(markup)).toHaveLength(5)
+      expect(markup).toContain('aria-expanded="true"')
+    })
   })
 })

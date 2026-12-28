@@ -22,6 +22,9 @@ pub(super) struct AttachmentInfo {
     filename: String,
     content_type: String,
     size: u32,
+    /// Lets the reader tell pictures the message shows in place from attached files.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    content_id: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -119,6 +122,14 @@ fn clean_filename(value: &str, default: &str) -> String {
     }
 }
 
+fn clean_content_id(value: &str) -> Option<String> {
+    let id = value.trim().trim_start_matches('<').trim_end_matches('>');
+    (!id.is_empty()
+        && id.len() <= 250
+        && !id.chars().any(|ch| ch.is_control() || ch.is_whitespace()))
+    .then(|| id.to_owned())
+}
+
 fn param<'a>(params: &'a BodyParams<'a>, wanted: &str) -> Option<&'a str> {
     params
         .as_ref()?
@@ -172,6 +183,7 @@ fn part(
             filename,
             content_type: mime_type(&format!("{}/{}", common.ty.ty, common.ty.subtype)),
             size: other.octets,
+            content_id: other.id.as_deref().and_then(clean_content_id),
         },
         path,
         encoding: Encoding::new(&other.transfer_encoding),
@@ -413,6 +425,18 @@ mod tests {
             clean_filename("foo\u{202E}Bar.txt", "unused"),
             "foo_Bar.txt"
         );
+    }
+
+    #[test]
+    fn content_ids_lose_their_brackets_and_reject_anything_malformed() {
+        assert_eq!(
+            clean_content_id("<logo@mail>").as_deref(),
+            Some("logo@mail")
+        );
+        assert_eq!(clean_content_id("logo").as_deref(), Some("logo"));
+        assert_eq!(clean_content_id("<>"), None);
+        assert_eq!(clean_content_id("<a\r\nb>"), None);
+        assert_eq!(clean_content_id(&"a".repeat(251)), None);
     }
 
     #[test]

@@ -574,6 +574,7 @@ fn attachment_wire_fetches_only_text_until_explicit_attachment_click() {
     let encoded = serde_json::to_value(detail).unwrap();
     assert_eq!(encoded["attachments"][0]["filename"], "_test.bin");
     assert_eq!(encoded["attachments"][0]["size"], 4);
+    assert!(encoded["attachments"][0].get("contentId").is_none());
     assert!(!String::from_utf8(calls.lock().unwrap().clone())
         .unwrap()
         .contains("BODY.PEEK[2]"));
@@ -652,6 +653,7 @@ fn multipart_alternatives_keep_html_and_plain_text_with_bounded_separate_fetches
         let serialized = serde_json::to_value(email).unwrap();
         assert_eq!(serialized["attachments"].as_array().unwrap().len(), 1);
         assert_eq!(serialized["attachments"][0]["id"], "2");
+        assert_eq!(serialized["attachments"][0]["contentId"], "logo");
         if !fail_html {
             assert_eq!(serialized["htmlBody"], html);
         }

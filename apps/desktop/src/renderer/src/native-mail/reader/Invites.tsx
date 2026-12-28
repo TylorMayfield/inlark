@@ -1,6 +1,6 @@
 import { friendlyError } from '@inlark/core'
 import { Notice } from '@inlark/ui'
-import { Check } from '@inlark/ui/icons'
+import { Check, ChevronDown, FileImage } from '@inlark/ui/icons'
 import { useQuery } from '@tanstack/react-query'
 import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { isSubscribedEvent } from '../../CalendarSubscriptions'
@@ -20,8 +20,9 @@ import { readCalendarInvites } from '../../calendar-parser'
 import { nativeMailKeys } from '../../native-mail-cache'
 import { useLocalCalendar } from '../../use-local-calendar'
 import { attachmentData } from '../attachment-data'
-import type { NativeAttachment } from '../contracts'
+import type { NativeAttachment, NativeBody } from '../contracts'
 import { button, primary } from '../controls'
+import { sortFiles } from '../message-files'
 import { useNativeMailCache, useNativeMailServices } from '../runtime'
 import { FileDownload } from './FileDownload'
 import { inviteAnswers } from './invite-answers'
@@ -424,36 +425,85 @@ export function MessageInvites({
 }
 
 /** Attached files, without the unnamed calendar part that the event above already shows. */
+/** The files attached to an email, shown before its text. */
 export function MessageFiles({
   accountId,
   emailId,
-  attachments,
-  title,
+  body,
 }: {
   accountId: string
   emailId: string
-  attachments: NativeAttachment[]
-  title?: string
+  body: NativeBody
 }) {
-  const { data } = useInvites(accountId, emailId, attachments)
+  const { data } = useInvites(accountId, emailId, body.attachments ?? [])
   const shown = !!data?.length && data.every((invite) => invite.cancelled || invite.events.length)
-  const files = attachments.filter(
+  const files = sortFiles(body).files.filter(
     (file) => !(shown && isCalendarFile(file) && file.filename === `attachment-${file.id}`),
   )
   if (!files.length) return null
   return (
-    <div className={title ? 'mt-3' : undefined}>
-      {title && <h3 className="mb-1 text-xs font-medium">{title}</h3>}
-      <ul className="grid gap-1.5" aria-label="Attachments">
-        {files.map((file) => (
-          <FileDownload
-            key={emailId + ':' + file.id}
-            accountId={accountId}
-            emailId={emailId}
-            file={file}
-          />
-        ))}
-      </ul>
+    <FileList label="Attachments" accountId={accountId} emailId={emailId} attachments={files} />
+  )
+}
+
+/** Signature logos and other small pictures, out of the way after the text until asked for. */
+export function MessagePictures({
+  accountId,
+  emailId,
+  body,
+}: {
+  accountId: string
+  emailId: string
+  body: NativeBody
+}) {
+  const [open, setOpen] = useState(false)
+  const { pictures } = sortFiles(body)
+  if (!pictures.length) return null
+  return (
+    <div className="mt-2 grid justify-items-start gap-1.5">
+      <button
+        type="button"
+        className="message-pictures-toggle"
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+      >
+        <FileImage size={14} aria-hidden />
+        {pictures.length} small {pictures.length === 1 ? 'image' : 'images'}
+        <ChevronDown size={13} className={open ? 'rotate-180' : undefined} aria-hidden />
+      </button>
+      {open && (
+        <FileList
+          label="Small images"
+          accountId={accountId}
+          emailId={emailId}
+          attachments={pictures}
+        />
+      )}
     </div>
+  )
+}
+
+function FileList({
+  label,
+  accountId,
+  emailId,
+  attachments,
+}: {
+  label: string
+  accountId: string
+  emailId: string
+  attachments: NativeAttachment[]
+}) {
+  return (
+    <ul className="message-files" aria-label={label}>
+      {attachments.map((file) => (
+        <FileDownload
+          key={emailId + ':' + file.id}
+          accountId={accountId}
+          emailId={emailId}
+          file={file}
+        />
+      ))}
+    </ul>
   )
 }

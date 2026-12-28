@@ -144,6 +144,83 @@
   white-space: nowrap;
 }
 
+.message-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  margin-block: 4px;
+}
+
+.message-file-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  min-width: 0;
+  max-width: min(280px, 100%);
+}
+
+.message-file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  text-align: left;
+}
+
+.message-file:hover {
+  background: var(--hover);
+}
+
+.message-file:focus-visible,
+.message-pictures-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.message-file-action {
+  flex-shrink: 0;
+  color: var(--muted);
+}
+
+.message-file:hover .message-file-action {
+  color: var(--text);
+}
+
+.message-file-ready {
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+.message-file-save {
+  flex-shrink: 0;
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.message-pictures-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: -6px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.message-pictures-toggle:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
 @container mail-reader (max-width: 420px) {
   .reader-toolbar {
     gap: 4px;

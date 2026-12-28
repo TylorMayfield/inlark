@@ -41,6 +41,8 @@ export type NativeAttachment = {
   filename: string
   contentType: string
   size?: number | null
+  /** How the message’s HTML refers to this part, when it shows it in place. */
+  contentId?: string
 }
 export type NativeAttachmentBytes = { filename: string; contentType: string; base64: string }
 export type NativeThreading = { inReplyTo: string; references: string[] }
