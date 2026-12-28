@@ -181,6 +181,9 @@ describe('email frame sizing', () => {
   it('anchors height-dependent viewport units outside the frame, preserving width units', () => {
     expect(emailViewportLengths('calc(100vh - 20px)', 800, 600)).toBe('calc(800px - 20px)')
     expect(emailViewportLengths('50dvh 20svh 10lvh 5vb', 800, 600)).toBe('400px 160px 80px 40px')
+    expect(emailViewportLengths('100cqh 50cqb 50cqmin 50cqmax 50cqw', 800, 600)).toBe(
+      '800px 400px 300px 400px 50cqw',
+    )
     expect(emailViewportLengths('50vmin 50vmax 100vw 25%', 800, 600)).toBe('300px 400px 100vw 25%')
   })
 
@@ -203,6 +206,89 @@ describe('email frame sizing', () => {
     expect(r.write).toHaveBeenCalledTimes(1)
     r.resize(r.frame as never)
     expect(r.jobs.size).toBe(0)
+    r.stop()
+  })
+
+  it('stops an email that keeps switching between two layouts, with all of it reachable', () => {
+    const r = reader()
+    for (let i = 0; i < 60; i++) {
+      r.content(i % 2 ? 900 : 5000)
+      r.resize()
+      r.flush()
+    }
+    expect(r.write.mock.calls.length).toBeLessThan(15)
+    expect(r.frame.style.height).toBe('900px')
+    expect(r.rootOverflow()).toBe('auto')
+    r.stop()
+  })
+
+  it('stops an email that grows with its own frame', () => {
+    const r = reader()
+    for (let i = 0; i < 60; i++) {
+      r.content(parseFloat(r.frame.style.height) + 38)
+      r.resize()
+      r.flush()
+    }
+    expect(parseFloat(r.frame.style.height)).toBeLessThan(700)
+    expect(r.rootOverflow()).toBe('auto')
+    r.stop()
+  })
+
+  it('stops when the space around an email keeps switching between two widths', () => {
+    const r = reader()
+    for (let i = 0; i < 60; i++) {
+      r.width(i % 2 ? 600 : 585)
+      r.content(i % 2 ? 900 : 700)
+      r.resize(r.frame as never)
+      r.flush()
+    }
+    expect(r.write.mock.calls.length).toBeLessThan(15)
+    r.stop()
+  })
+
+  it('fits a stopped email again once its content or the window really changes', () => {
+    const now = vi.spyOn(performance, 'now').mockReturnValue(5000)
+    const r = reader()
+    const spin = () => {
+      for (let i = 0; i < 40; i++) {
+        r.content(i % 2 ? 900 : 5000)
+        r.resize()
+        r.flush()
+      }
+      expect(r.rootOverflow()).toBe('auto')
+    }
+    const settles = (height: number) => {
+      r.flush()
+      expect(r.frame.style.height).toBe(`${height}px`)
+      expect(r.rootOverflow()).toBe('hidden')
+    }
+    spin()
+    r.content(400)
+    r.doc.dispatchEvent(new Event('toggle'))
+    settles(400)
+    spin()
+    r.content(500)
+    r.width(320)
+    r.resize(r.frame as never)
+    settles(500)
+    spin()
+    now.mockReturnValue(9000)
+    r.content(600)
+    r.resize()
+    settles(600)
+    r.stop()
+    now.mockRestore()
+  })
+
+  it('follows a long run of images that each change the height', () => {
+    const r = reader()
+    for (let i = 1; i <= 40; i++) {
+      r.content(300 + i * 50)
+      r.doc.dispatchEvent(new Event('load'))
+      r.flush()
+    }
+    expect(r.frame.style.height).toBe('2300px')
+    expect(r.rootOverflow()).toBe('hidden')
     r.stop()
   })
 
