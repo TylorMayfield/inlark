@@ -2079,6 +2079,7 @@ export function MailWorkspace({
               />
             ) : undefined
           }
+          cancelAccountSetup={() => setAddingAccount(false)}
           disconnect={() => void disconnect()}
           disconnectDisabled={
             sendBusy || disconnecting || compose || scheduleBusy || mailActionBusy || cleanup.busy

@@ -176,12 +176,10 @@ export function SenderCleanupPanel({
   const [creating, setCreating] = useState(false)
   return (
     <section
-      className={
-        embedded ? 'native-settings-cleanup' : 'min-h-0 overflow-auto bg-surface p-5 sm:p-7'
-      }
+      className={embedded ? undefined : 'min-h-0 overflow-auto bg-surface p-5 sm:p-7'}
       aria-label="Sender cleanup settings"
     >
-      <div className={embedded ? undefined : 'mx-auto max-w-2xl'}>
+      <div className={embedded ? 'native-settings-cleanup' : 'mx-auto max-w-2xl'}>
         {!embedded && close && (
           <button
             type="button"
@@ -191,22 +189,27 @@ export function SenderCleanupPanel({
             <ArrowLeft size={14} aria-hidden /> Back to mail
           </button>
         )}
-        <header className={embedded ? 'native-settings-cleanup-account' : 'mb-6'}>
-          {!embedded && (
-            <>
-              <p className="mb-2 text-xs font-medium text-muted">Settings / Mail</p>
-              <h2 className="text-2xl font-semibold tracking-tight">Sender cleanup</h2>
-              <p className="mt-2 text-sm text-muted">
-                Automatically move older mail from specific senders to Trash.
-              </p>
-            </>
+        {!embedded && (
+          <header className="mb-6">
+            <p className="mb-2 text-xs font-medium text-muted">Settings / Mail</p>
+            <h2 className="text-2xl font-semibold tracking-tight">Sender cleanup</h2>
+            <p className="mt-2 text-sm text-muted">
+              Automatically move older mail from specific senders to Trash.
+            </p>
+            <p className="mt-1 break-all text-xs text-muted">Rules for {accountName}</p>
+          </header>
+        )}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          {embedded ? (
+            <p className="native-settings-footnote flex-1">
+              Move older mail from chosen senders to Trash. Rules for{' '}
+              <span className="break-all">{accountName}</span>.
+            </p>
+          ) : (
+            <h3 className="text-sm font-semibold">
+              Sender rules {cleanup.rules ? `· ${cleanup.rules.length}` : ''}
+            </h3>
           )}
-          <p className="mt-1 break-all text-xs text-muted">Rules for {accountName}</p>
-        </header>
-        <div className="native-settings-cleanup-bar flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold">
-            Sender rules {cleanup.rules ? `· ${cleanup.rules.length}` : ''}
-          </h3>
           <div className="flex gap-2">
             {!!cleanup.rules?.length && (
               <Button size="small" disabled={cleanup.busy} onClick={() => void cleanup.run(true)}>
@@ -243,18 +246,33 @@ export function SenderCleanupPanel({
         {cleanup.rules === null ? (
           !cleanup.error && <p className="mt-2 text-xs text-muted">Loading rules…</p>
         ) : cleanup.rules.length === 0 ? (
-          <div className={embedded ? 'native-settings-cleanup-empty' : 'mt-2'}>
+          <div className={embedded ? 'native-settings-list native-settings-empty' : 'mt-2'}>
             <p className="text-[13px] font-medium text-secondary">No sender rules yet</p>
             <p className="mt-1.5 text-xs leading-relaxed text-muted">
               Create one here or choose Create sender cleanup rule from an email’s options menu.
             </p>
           </div>
         ) : (
-          <ul className="native-settings-cleanup-rules mt-2 divide-y divide-border rounded-lg border border-border">
+          <ul
+            className={
+              embedded
+                ? 'native-settings-list'
+                : 'mt-2 divide-y divide-border rounded-lg border border-border'
+            }
+          >
             {cleanup.rules.map((rule) => (
-              <li key={rule.sender} className="flex items-center justify-between gap-3 px-3 py-2.5">
+              <li
+                key={rule.sender}
+                className={
+                  embedded
+                    ? 'native-settings-row'
+                    : 'flex items-center justify-between gap-3 px-3 py-2.5'
+                }
+              >
                 <div className="min-w-0">
-                  <p className="break-all text-sm">{rule.sender}</p>
+                  <p className={embedded ? 'native-settings-row-title' : 'break-all text-sm'}>
+                    {rule.sender}
+                  </p>
                   <p className="text-xs text-muted">
                     Trash after {rule.days} {rule.days === 1 ? 'day' : 'days'}
                     {rule.keepUnread ? ' · Keep unread' : ''}
@@ -275,7 +293,11 @@ export function SenderCleanupPanel({
             ))}
           </ul>
         )}
-        <p className="mt-4 text-xs leading-relaxed text-muted">
+        <p
+          className={
+            embedded ? 'native-settings-footnote' : 'mt-4 text-xs leading-relaxed text-muted'
+          }
+        >
           Rules apply to existing and new Inbox messages. Starred messages are always kept. Cleanup
           runs while inlark is open and Gmail is connected.
         </p>
