@@ -94,6 +94,7 @@ import {
   TerminalIcon as TerminalGlyph,
   Trash2 as Trash2Glyph,
   Undo2 as Undo2Glyph,
+  UserCheck01Icon as UserCheckGlyph,
   UserRound as UserRoundGlyph,
   WifiOff as WifiOffGlyph,
   WindowsNewIcon as WindowsGlyph,
@@ -200,6 +201,7 @@ export const Sun = icon(SunGlyph)
 export const Terminal = icon(TerminalGlyph)
 export const Trash2 = icon(Trash2Glyph)
 export const Undo2 = icon(Undo2Glyph)
+export const UserCheck = icon(UserCheckGlyph)
 export const UserRound = icon(UserRoundGlyph)
 export const WifiOff = icon(WifiOffGlyph)
 export const Windows = icon(WindowsGlyph)

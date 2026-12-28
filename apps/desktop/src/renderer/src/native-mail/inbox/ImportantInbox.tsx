@@ -1,4 +1,4 @@
-import { Archive, ChevronDown, ChevronRight, LabelImportant } from '@inlark/ui/icons'
+import { Archive, ChevronDown, ChevronRight, LabelImportant, UserCheck } from '@inlark/ui/icons'
 import { IconButton } from '@inlark/ui'
 import type { ReactNode } from 'react'
 import { CatchUpEntry } from '../catch-up/CatchUpEntry'
@@ -8,6 +8,7 @@ import { useSavedBody } from './useSavedBody'
 import {
   bundleLimit,
   bundlePart,
+  emailedBefore,
   gmailImportant,
   importantLimit,
   placeMessage,
@@ -30,15 +31,20 @@ function shortDate(value?: string | null): string {
 }
 
 function Reason({ reason }: { reason: ImportanceReason }) {
-  if (reason.label === gmailImportant)
+  const gmail = reason.label === gmailImportant
+  if (gmail || reason.label === emailedBefore)
     return (
       <span
         role="img"
-        aria-label={gmailImportant}
-        title={gmailImportant}
-        className="shrink-0 self-center text-star"
+        aria-label={reason.label}
+        title={reason.label}
+        className={`shrink-0 self-center ${gmail ? 'text-star' : 'text-success'}`}
       >
-        <LabelImportant size={15} fill="currentColor" aria-hidden />
+        {gmail ? (
+          <LabelImportant size={15} fill="currentColor" aria-hidden />
+        ) : (
+          <UserCheck size={15} strokeWidth={2} aria-hidden />
+        )}
       </span>
     )
   return (
