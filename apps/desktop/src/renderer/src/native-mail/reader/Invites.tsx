@@ -109,10 +109,13 @@ function repeatText(invite: CalendarInvite, adding: boolean): string {
 
 function InviteCard({
   accountId,
+  mailbox,
   invite,
   viewDay,
 }: {
+  /** The account that was invited. */
   accountId: string
+  mailbox: string
   invite: CalendarInvite
   viewDay?: (date: string) => void
 }) {
@@ -199,7 +202,7 @@ function InviteCard({
       return
     }
     moveFocus.current = true
-    inviteAnswers.send({ gmail, activity, accountId, invite, answer: choice, restore })
+    inviteAnswers.send({ gmail, activity, accountId, mailbox, invite, answer: choice, restore })
   }
 
   const status =
@@ -410,6 +413,7 @@ export function MessageInvites({
         <InviteCard
           key={invite.key + invite.occurrenceIds.join()}
           accountId={accountOf(emailId) ?? accountId}
+          mailbox={accountId}
           invite={invite}
           viewDay={viewDay}
         />

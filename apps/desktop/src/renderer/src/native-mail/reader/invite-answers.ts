@@ -94,13 +94,17 @@ export class InviteAnswers {
     gmail,
     activity,
     accountId,
+    mailbox = accountId,
     invite,
     answer,
     restore,
   }: {
     gmail: Pick<NativeGmailClient, 'answerInvite'>
     activity: MailActivity
+    /** The account the answer goes out from. */
     accountId: string
+    /** Where its progress and undo show, when that account is one of several on screen. */
+    mailbox?: string
     invite: CalendarInvite
     answer: InviteAnswer
     restore?: () => void
@@ -110,7 +114,7 @@ export class InviteAnswers {
     if (!reply || this.sending.has(id)) return
     const word = answer === 'accepted' ? 'Accepted' : 'Declined'
     const activityId = activity.start({
-      accountId,
+      accountId: mailbox,
       subject: invite.title,
       text: `${answer === 'accepted' ? 'Accepting' : 'Declining'} the invite…`,
     })
