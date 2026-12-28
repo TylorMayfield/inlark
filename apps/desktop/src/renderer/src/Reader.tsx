@@ -18,11 +18,6 @@ import {
   ChevronRight,
   ShieldX,
   Mail,
-  FileText,
-  File,
-  FileImage,
-  FileArchive,
-  FileSpreadsheet,
   FolderInput,
   Inbox,
   Paperclip,
@@ -61,6 +56,7 @@ import {
 import { api } from './api'
 import { SenderAvatar } from './SenderAvatar'
 import { useResolvedTheme, token } from './theme'
+import { attachmentIcon } from './attachment-icon'
 import { formatBytes, longDate, messageDate } from './mail-date'
 import { AccountMark } from './AccountMark'
 import { HintIconButton } from './HintIconButton'
@@ -774,16 +770,6 @@ function UnsubscribeButton({ state, onClick }: { state: UnsubscribeState; onClic
     </Tooltip.Root>
   )
 }
-const attachmentIcon = (type: string, name: string) =>
-  type.startsWith('image/')
-    ? FileImage
-    : /zip|compressed|tar|gzip|x-7z|rar/.test(type) || /\.(zip|tar|gz|7z|rar)$/i.test(name)
-      ? FileArchive
-      : /spreadsheet|excel|csv/.test(type) || /\.(xlsx?|csv|ods)$/i.test(name)
-        ? FileSpreadsheet
-        : type === 'application/pdf' || /^text\//.test(type) || /word|document/.test(type)
-          ? FileText
-          : File
 const extension = (name: string) => {
   const match = /\.([a-z0-9]{1,5})$/i.exec(name)
   return match ? match[1].toUpperCase() : 'File'

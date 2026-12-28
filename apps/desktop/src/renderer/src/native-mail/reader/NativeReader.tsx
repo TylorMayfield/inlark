@@ -13,9 +13,9 @@ import type {
 import { muted } from '../controls'
 import { addresses, messageText } from '../formatting'
 import type { CachedRemoteResult } from '../queries'
-import { MessageFiles, MessageInvites } from './Invites'
+import { MessageFiles, MessageInvites, MessagePictures } from './Invites'
 import { ReaderToolbar, type ReaderToolbarAction } from './ReaderToolbar'
-import { ConversationMessage, LoadThreadMessages, ThreadMessage } from './Thread'
+import { ConversationMessage, EarlierMessages, LoadThreadMessages, ThreadMessage } from './Thread'
 import { UnsubscribeButton } from './UnsubscribeButton'
 import './reader.css'
 
@@ -29,6 +29,7 @@ export function NativeReader({
   conversation,
   conversationEnabled,
   thread,
+  earlier = thread.before,
   sent,
   loadThreadMessages,
   onRespond,
@@ -53,6 +54,8 @@ export function NativeReader({
   conversation: CachedRemoteResult<NativeConversation>
   conversationEnabled: boolean
   thread: ReturnType<typeof visibleConversation>
+  /** Every earlier message, including those not shown yet. */
+  earlier?: NativeMessage[]
   sent: boolean
   loadThreadMessages: (side: 'before' | 'after') => void
   onRespond?: (mode: ResponseMode, source?: NativeBody) => void
@@ -128,24 +131,26 @@ export function NativeReader({
               </p>
             )}
             <div role="group" className="min-w-0" aria-label="Conversation messages">
-              {thread.hiddenBefore > 0 && (
-                <LoadThreadMessages
-                  direction="earlier"
-                  count={thread.hiddenBefore}
-                  onClick={() => loadThreadMessages('before')}
-                />
-              )}
-              {thread.before.map((item) => (
-                <ConversationMessage
-                  key={item.id}
-                  item={item}
-                  foldable
-                  accountId={accountId}
-                  onRespond={onRespond}
-                  viewDay={viewDay}
-                  reply={replyTo(item.id)}
-                />
-              ))}
+              <EarlierMessages
+                key={'earlier:' + selected}
+                earlier={earlier}
+                shown={thread.before}
+                hidden={thread.hiddenBefore}
+                loadMore={() => loadThreadMessages('before')}
+                replyingTo={replyingTo}
+              >
+                {(item) => (
+                  <ConversationMessage
+                    key={item.id}
+                    item={item}
+                    foldable
+                    accountId={accountId}
+                    onRespond={onRespond}
+                    viewDay={viewDay}
+                    reply={replyTo(item.id)}
+                  />
+                )}
+              </EarlierMessages>
               <ThreadMessage
                 key={selected}
                 message={message.value}
@@ -178,8 +183,7 @@ export function NativeReader({
                         <MessageFiles
                           accountId={accountId}
                           emailId={selected}
-                          attachments={message.value.attachments}
-                          title="Attachments"
+                          body={message.value}
                         />
                       </>
                     ) : (
@@ -195,6 +199,14 @@ export function NativeReader({
                     html={message.value.htmlBody}
                     text={() => messageText(body!)}
                   />
+                  {provider === 'gmail' && (
+                    <MessagePictures
+                      key={selected + ':pictures'}
+                      accountId={accountId}
+                      emailId={selected}
+                      body={message.value}
+                    />
+                  )}
                 </div>
               </ThreadMessage>
               {thread.after.map((item) => (

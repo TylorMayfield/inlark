@@ -2407,6 +2407,7 @@ export function MailWorkspace({
                     conversation={conversation}
                     conversationEnabled={conversationEnabled}
                     thread={thread}
+                    earlier={timeline.before}
                     sent={timeline.anchorSent}
                     loadThreadMessages={loadThreadMessages}
                     onRespond={provider === 'gmail' && canCompose ? respond : undefined}

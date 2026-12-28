@@ -1,13 +1,14 @@
 import { ContextMenuTarget, Notice } from '@inlark/ui'
-import { Download, Paperclip } from '@inlark/ui/icons'
+import { Download, LoaderCircle } from '@inlark/ui/icons'
 import { useEffect, useRef, useState } from 'react'
+import { attachmentIcon } from '../../attachment-icon'
 import { copyContextText } from '../../ContextMenus'
 import { safeAttachmentName } from '../../mail-actions'
 import { attachmentData } from '../attachment-data'
 import type { NativeAttachment } from '../contracts'
-import { button } from '../controls'
 import { useNativeMailServices } from '../runtime'
 
+/** A file on one compact button: the first press fetches it, the next saves it. */
 export function FileDownload({
   accountId,
   emailId,
@@ -51,6 +52,7 @@ export function FileDownload({
     }
   }
   const label = safeAttachmentName(file.filename)
+  const Icon = attachmentIcon(file.contentType.toLowerCase(), label)
   return (
     <ContextMenuTarget
       label="Attachment actions"
@@ -64,28 +66,36 @@ export function FileDownload({
         { label: 'Copy filename', onSelect: () => copyContextText(label) },
       ]}
     >
-      <li className="flex flex-wrap items-center gap-2 rounded-md border border-border-strong px-2.5 py-2 text-xs">
-        <Paperclip size={15} className="shrink-0 text-muted" aria-hidden />
-        <span className="min-w-0 flex-1 break-all">{label}</span>
+      <li className="message-file-item">
         {download ? (
           <a
-            className={button + ' text-xs'}
+            className="message-file message-file-ready"
             href={download.url}
             ref={saveLink}
             download={download.filename}
+            title={`Save ${label}`}
             aria-label={`Save ${label}`}
           >
-            <Download size={13} className="mr-1 inline-block" aria-hidden /> Save file
+            <Icon size={15} className="shrink-0" aria-hidden />
+            <span className="truncate">{label}</span>
+            <span className="message-file-save">Save</span>
           </a>
         ) : (
           <button
             type="button"
-            className={button + ' text-xs'}
+            className="message-file"
             onClick={() => void prepare()}
-            disabled={status === 'loading'}
+            aria-busy={status === 'loading'}
+            title={`Download ${label}`}
             aria-label={`Prepare download for ${label}`}
           >
-            {status === 'loading' ? 'Preparing…' : 'Download'}
+            <Icon size={15} className="shrink-0 text-muted" aria-hidden />
+            <span className="truncate">{label}</span>
+            {status === 'loading' ? (
+              <LoaderCircle size={13} className="shrink-0 animate-spin text-muted" aria-hidden />
+            ) : (
+              <Download size={13} className="message-file-action" aria-hidden />
+            )}
           </button>
         )}
         {status === 'error' && (
