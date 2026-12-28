@@ -194,8 +194,7 @@ export function MailboxPane({
         canArchive={!!listRowActions?.canArchive}
         canTrash={!!listRowActions?.canTrash}
         commands={commands}
-        reason={reason?.label}
-        urgent={reason?.urgent}
+        reason={reason}
         words={words}
         own={own}
         accountId={accountId}

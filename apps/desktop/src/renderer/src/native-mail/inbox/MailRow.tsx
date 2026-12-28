@@ -6,6 +6,7 @@ import {
 } from '../../NativeMessageRow'
 import type { NativeMessage } from '../contracts'
 import { Marked, MatchLine } from '../search/MatchLine'
+import type { ImportanceReason } from './importance'
 import { ImportanceLine } from './ImportantInbox'
 
 /** The list's current commands. Rows call through this, so a row that did not redraw stays right. */
@@ -32,7 +33,6 @@ export const MailRow = memo(function MailRow({
   canTrash,
   commands,
   reason,
-  urgent,
   words,
   own,
   accountId,
@@ -48,8 +48,7 @@ export const MailRow = memo(function MailRow({
   canTrash: boolean
   commands: RefObject<MailRowCommands>
   /** Why the row comes first, as plain text so an unchanged row is not drawn again. */
-  reason?: string
-  urgent?: boolean
+  reason?: ImportanceReason
   /** The searched words, joined by line breaks, in a list of results. */
   words?: string
   /** The account's own address, so mail the user sent names who it went to. */
@@ -88,7 +87,7 @@ export const MailRow = memo(function MailRow({
       }}
       detail={
         reason ? (
-          <ImportanceLine accountId={accountId} message={item} reason={{ label: reason, urgent }} />
+          <ImportanceLine accountId={accountId} message={item} reason={reason} />
         ) : words === undefined ? undefined : (
           <MatchLine accountId={accountId} message={item} words={wordList} />
         )

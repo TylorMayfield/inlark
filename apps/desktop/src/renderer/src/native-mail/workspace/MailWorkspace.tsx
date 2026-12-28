@@ -1133,7 +1133,7 @@ export function MailWorkspace({
               item,
               rules.get(smartSender(item))?.category ?? item.smartCategory ?? 'people',
               followUpNow,
-            )?.label,
+            ),
           openRow: (topic, row) => void openTracked(topic, row),
           rowMenu: (topic, row) => [
             {
