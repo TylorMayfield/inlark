@@ -15,6 +15,8 @@ export type ImportanceContext = {
   threads: ReadonlyMap<string, string | null>
   now: number
 }
+/** Shown as Gmail's own marker rather than in words. */
+export const gmailImportant = 'Important in Gmail'
 /** Why a message is shown first. `urgent` ones ask for something to be done. */
 export type ImportanceReason = { label: string; urgent?: boolean }
 export type ImportantMessage = { message: NativeMessage; reason: ImportanceReason }
@@ -103,7 +105,7 @@ export function placeMessage(
   if (action) return { reason: action }
   if (category === 'people' && context.addresses.has(sender))
     return { reason: { label: 'You’ve emailed before' } }
-  if (markedImportant(message)) return { reason: { label: 'Important in Gmail' } }
+  if (markedImportant(message)) return { reason: { label: gmailImportant } }
   return { category }
 }
 

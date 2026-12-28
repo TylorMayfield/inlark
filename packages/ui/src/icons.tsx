@@ -46,6 +46,7 @@ import {
   Italic as ItalicGlyph,
   Keyboard as KeyboardGlyph,
   Key01Icon as KeyGlyph,
+  LabelImportantIcon as LabelImportantGlyph,
   LaptopIcon as LaptopGlyph,
   LaptopPhoneSyncIcon as DeviceSyncGlyph,
   Link2 as Link2Glyph,
@@ -149,6 +150,7 @@ export const Info = icon(InfoGlyph)
 export const Italic = icon(ItalicGlyph)
 export const Keyboard = icon(KeyboardGlyph)
 export const Key = icon(KeyGlyph)
+export const LabelImportant = icon(LabelImportantGlyph)
 export const Laptop = icon(LaptopGlyph)
 export const DeviceSync = icon(DeviceSyncGlyph)
 export const Link2 = icon(Link2Glyph)

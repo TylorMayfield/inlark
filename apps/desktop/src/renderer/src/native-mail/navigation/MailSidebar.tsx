@@ -7,6 +7,7 @@ import {
   FileText,
   Folder,
   Inbox,
+  LabelImportant,
   MailMinus,
   Plus,
   RefreshCw,
@@ -39,7 +40,7 @@ const roleIcons = new Map<string, IconComponent>([
   ['trash', Trash2],
   ['flagged', Star],
   ['starred', Star],
-  ['important', Star],
+  ['important', LabelImportant],
 ])
 
 export function MailSidebar({
