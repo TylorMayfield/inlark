@@ -46,6 +46,7 @@ import {
   Italic as ItalicGlyph,
   Keyboard as KeyboardGlyph,
   Key01Icon as KeyGlyph,
+  LabelImportantIcon as LabelImportantGlyph,
   LaptopIcon as LaptopGlyph,
   LaptopPhoneSyncIcon as DeviceSyncGlyph,
   Link2 as Link2Glyph,
@@ -93,6 +94,7 @@ import {
   TerminalIcon as TerminalGlyph,
   Trash2 as Trash2Glyph,
   Undo2 as Undo2Glyph,
+  UserCheck01Icon as UserCheckGlyph,
   UserRound as UserRoundGlyph,
   WifiOff as WifiOffGlyph,
   WindowsNewIcon as WindowsGlyph,
@@ -149,6 +151,7 @@ export const Info = icon(InfoGlyph)
 export const Italic = icon(ItalicGlyph)
 export const Keyboard = icon(KeyboardGlyph)
 export const Key = icon(KeyGlyph)
+export const LabelImportant = icon(LabelImportantGlyph)
 export const Laptop = icon(LaptopGlyph)
 export const DeviceSync = icon(DeviceSyncGlyph)
 export const Link2 = icon(Link2Glyph)
@@ -198,6 +201,7 @@ export const Sun = icon(SunGlyph)
 export const Terminal = icon(TerminalGlyph)
 export const Trash2 = icon(Trash2Glyph)
 export const Undo2 = icon(Undo2Glyph)
+export const UserCheck = icon(UserCheckGlyph)
 export const UserRound = icon(UserRoundGlyph)
 export const WifiOff = icon(WifiOffGlyph)
 export const Windows = icon(WindowsGlyph)
