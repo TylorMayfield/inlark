@@ -1,35 +1,75 @@
 import { useLayoutEffect, useRef, type RefObject } from 'react'
 
-type RowSnapshot = { key: string; top: number; height: number; clone?: HTMLElement }
+type RowSnapshot = {
+  key: string
+  element: HTMLElement
+  top: number
+  left: number
+  width: number
+  height: number
+  hovered: boolean
+}
 type Snapshot = {
   container: HTMLElement
   scope: string
   capturedAt: number
+  scrollTop: number
   rows: RowSnapshot[]
 }
+type Exit = { keys: Set<string>; stop: () => void }
 
-/** Animate the optimistic removal without holding up the mail mutation or keyboard focus. */
+// One curve for everything that moves, so the closing edge and the rows behind it stay together.
+const closing = { duration: 200, easing: 'cubic-bezier(0.2, 0, 0, 1)' }
+const fading = { duration: 120, easing: 'ease-out', fill: 'forwards' as const }
+
+const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches
+
+/** A copy to fade out. It must never duplicate focus targets or DOM identities. */
+function copyOf({ element, hovered }: RowSnapshot) {
+  const copy = element.cloneNode(true) as HTMLElement
+  for (const node of [copy, ...copy.querySelectorAll<HTMLElement>('*')]) {
+    node.removeAttribute('id')
+    node.removeAttribute('data-mail-motion')
+    node.removeAttribute('data-mail-row')
+    node.removeAttribute('data-mail-bundle')
+  }
+  copy.dataset.mailExit = hovered ? 'hovered' : ''
+  return copy
+}
+
+/**
+ * Mail leaving a list fades and drifts aside while the rows below close the gap. The list itself
+ * has already changed: this only draws over it, so it never holds up the change, the keyboard or
+ * the next removal, which carries on from wherever the rows are.
+ */
 export function useMailRemovalMotion(list: RefObject<HTMLDivElement | null>, scope: string) {
   const snapshot = useRef<Snapshot | undefined>(undefined)
-  const running = useRef<{ keys: Set<string>; stop: () => void } | undefined>(undefined)
+  const exits = useRef(new Set<Exit>())
+  const slides = useRef<Animation[]>([])
 
+  function stopSlides() {
+    slides.current.forEach((animation) => animation.cancel())
+    slides.current = []
+  }
   function stop() {
     snapshot.current = undefined
-    running.current?.stop()
-    running.current = undefined
+    stopSlides()
+    for (const exit of [...exits.current]) exit.stop()
   }
 
   useLayoutEffect(() => () => stop(), [scope])
   useLayoutEffect(() => {
     const before = snapshot.current
+    if (!before && !exits.current.size) return
     const container = list.current
     const rows = Array.from(container?.querySelectorAll<HTMLElement>('[data-mail-motion]') ?? [])
     const current = new Map(rows.map((row) => [row.dataset.mailMotion!, row]))
     // A fast failure can restore a message before its exit finishes.
-    if (running.current && [...running.current.keys].some((key) => current.has(key))) {
-      running.current.stop()
-      running.current = undefined
-    }
+    for (const exit of [...exits.current])
+      if ([...exit.keys].some((key) => current.has(key))) {
+        exit.stop()
+        stopSlides()
+      }
     if (!before) return
     if (
       before.container !== container ||
@@ -40,133 +80,155 @@ export function useMailRemovalMotion(list: RefObject<HTMLDivElement | null>, sco
       stop()
       return
     }
-    const leaving = before.rows.filter((row) => row.clone && !current.has(row.key))
+    const leaving = before.rows.filter((row) => !current.has(row.key))
     if (!leaving.length) return
     snapshot.current = undefined
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    // Rows still moving were captured where they appeared; measure where they belong now.
+    stopSlides()
+    if (reducedMotion()) return
 
+    // Read every position before writing any style.
     const bounds = container.getBoundingClientRect()
+    const visible = (top: number, height: number) =>
+      top + height > bounds.top && top < bounds.bottom
+    const now = new Map<string, { top: number; height: number }>()
+    for (const [key, element] of current) {
+      const { top, height } = element.getBoundingClientRect()
+      now.set(key, { top, height })
+    }
+
+    // Neighbours that leave together close as one gap.
+    const gaps: { rows: RowSnapshot[]; shift: number; close?: number }[] = []
+    let shift = before.scrollTop - container.scrollTop
+    let gap: (typeof gaps)[number] | undefined
+    for (const row of before.rows) {
+      const place = now.get(row.key)
+      if (!place) {
+        if (!gap) gaps.push((gap = { rows: [], shift }))
+        gap.rows.push(row)
+        continue
+      }
+      // How far the row below travels past the gap's own movement is how much of it closes.
+      shift = place.top - row.top
+      if (gap) gap.close = gap.shift - shift
+      gap = undefined
+    }
+
     const layer = document.createElement('div')
     layer.setAttribute('aria-hidden', 'true')
     layer.inert = true
     Object.assign(layer.style, {
       position: 'absolute',
-      inset: '0 0 auto',
+      top: '0',
+      left: '0',
+      width: '100%',
       height: '0',
       pointerEvents: 'none',
-      zIndex: '9',
     })
-    const animations: Animation[] = []
-    for (const row of leaving) {
-      const clone = row.clone!
-      clone.dataset.mailExit = ''
-      Object.assign(clone.style, {
+    // Beside the rows, so the copies keep the column's widths.
+    const host = container.firstElementChild ?? container
+    host.append(layer)
+    const origin = layer.getBoundingClientRect()
+    const running: Animation[] = []
+    for (const { rows: gone, shift: offset, close } of gaps) {
+      const shown = gone.filter((row) => visible(row.top, row.height))
+      if (!shown.length) continue
+      const top = gone[0].top
+      const last = gone[gone.length - 1]
+      const height = last.top + last.height - top
+      const block = document.createElement('div')
+      Object.assign(block.style, {
         position: 'absolute',
-        top: `${row.top - bounds.top + container.scrollTop - container.clientTop}px`,
+        top: `${top - origin.top}px`,
         left: '0',
         width: '100%',
-        height: `${row.height}px`,
-        minHeight: '0',
-        margin: '0',
-        overflow: 'hidden',
-        backgroundColor: 'var(--bg)',
-        transformOrigin: '50% 0%',
-        pointerEvents: 'none',
+        height: `${height}px`,
       })
-      layer.append(clone)
-      animations.push(
-        clone.animate(
+      for (const row of shown) {
+        const copy = copyOf(row)
+        Object.assign(copy.style, {
+          position: 'absolute',
+          top: `${row.top - top}px`,
+          left: `${row.left - origin.left}px`,
+          width: `${row.width}px`,
+          height: `${row.height}px`,
+          margin: '0',
+        })
+        block.append(copy)
+        running.push(
+          copy.animate(
+            [
+              { opacity: 1, translate: '0 0' },
+              { opacity: 0, translate: '-20px 0' },
+            ],
+            fading,
+          ),
+        )
+      }
+      layer.append(block)
+      const cut = Math.max(0, Math.min(height, close ?? 0))
+      running.push(
+        block.animate(
           [
-            { transform: 'scale(1, 1)', opacity: 1, offset: 0 },
-            { transform: 'scale(1.012, 0.72)', opacity: 0.8, offset: 0.32 },
-            { transform: 'scale(0.96, 0.08)', opacity: 0, offset: 1 },
+            { translate: '0 0', clipPath: 'inset(0 -24px 0 -24px)' },
+            { translate: `0 ${offset}px`, clipPath: `inset(0 -24px ${cut}px -24px)` },
           ],
-          { duration: 180, easing: 'cubic-bezier(0.4, 0, 0.6, 1)', fill: 'forwards' },
+          { ...closing, fill: 'forwards' },
         ),
       )
     }
-    container.append(layer)
-    let previousDelta = 0
-    const previousRows = new Map(before.rows.map((row) => [row.key, row]))
+
+    const previous = new Map(before.rows.map((row) => [row.key, row]))
+    let carried = 0
     for (const [key, element] of current) {
-      const row = previousRows.get(key)
-      const delta = row ? row.top - element.getBoundingClientRect().top : previousDelta
-      previousDelta = delta
+      const place = now.get(key)!
+      const row = previous.get(key)
+      // A row that wasn't here before arrives with the one above it.
+      const delta = row ? row.top - place.top : carried
+      carried = delta
       if (Math.abs(delta) < 1) continue
-      // Individual translate leaves the virtual list's positioning transform intact.
-      animations.push(
-        element.animate([{ translate: `0 ${delta}px` }, { translate: '0 0' }], {
-          duration: 220,
-          delay: 30,
-          fill: 'backwards',
-          easing: 'cubic-bezier(0.4, 0, 0.2, 1)',
-        }),
+      if (!visible(place.top, place.height) && !visible(place.top + delta, place.height)) continue
+      const from = Math.max(-bounds.height, Math.min(bounds.height, delta))
+      slides.current.push(
+        element.animate([{ translate: `0 ${from}px` }, { translate: '0 0' }], closing),
       )
     }
-    const motionPreference = matchMedia('(prefers-reduced-motion: reduce)')
-    const scrollTop = container.scrollTop
-    const scrollLeft = container.scrollLeft
-    // Removing rows can clamp the viewport to its new scroll limit. Its queued scroll
-    // event belongs to this layout, so only a subsequent movement interrupts the exit.
-    const scrolled = () => {
-      if (container.scrollTop !== scrollTop || container.scrollLeft !== scrollLeft) cancel()
-    }
-    const playback = {
+
+    const exit: Exit = {
       keys: new Set(leaving.map((row) => row.key)),
       stop: () => {
-        animations.forEach((animation) => animation.cancel())
+        running.forEach((animation) => animation.cancel())
         layer.remove()
-        container.removeEventListener('scroll', scrolled)
-        window.removeEventListener('resize', cancel)
-        motionPreference.removeEventListener('change', cancel)
+        window.removeEventListener('resize', stop)
+        exits.current.delete(exit)
       },
     }
-    const cancel = () => {
-      playback.stop()
-      if (running.current === playback) running.current = undefined
-    }
-    running.current = playback
-    container.addEventListener('scroll', scrolled, { passive: true })
-    window.addEventListener('resize', cancel)
-    motionPreference.addEventListener('change', cancel)
-    void Promise.all(animations.map((animation) => animation.finished)).then(cancel, cancel)
+    exits.current.add(exit)
+    window.addEventListener('resize', stop)
+    void Promise.all(running.map((animation) => animation.finished)).then(exit.stop, exit.stop)
   })
 
+  /** Call just before mail leaves the list, to remember where everything was. */
   return function prepareRemoval(keys: Iterable<string>) {
-    stop()
     const container = list.current
-    if (
-      !container ||
-      typeof container.animate !== 'function' ||
-      matchMedia('(prefers-reduced-motion: reduce)').matches
-    )
+    if (!container || typeof container.animate !== 'function' || reducedMotion()) {
+      stop()
       return
-    const targets = new Set(keys)
-    const bounds = container.getBoundingClientRect()
+    }
+    if (![...keys].length) return
     const rows: RowSnapshot[] = []
     for (const element of container.querySelectorAll<HTMLElement>('[data-mail-motion]')) {
-      const rect = element.getBoundingClientRect()
-      if (!rect.height) continue
-      const key = element.dataset.mailMotion!
-      let clone: HTMLElement | undefined
-      if (targets.has(key) && rect.bottom > bounds.top && rect.top < bounds.bottom) {
-        clone = element.cloneNode(true) as HTMLElement
-        clone.classList.remove('selected', 'focused')
-        // The visual copy must never duplicate focus targets or DOM identities.
-        for (const node of [clone, ...clone.querySelectorAll<HTMLElement>('*')]) {
-          node.removeAttribute('id')
-          node.removeAttribute('data-mail-motion')
-          node.removeAttribute('data-mail-row')
-        }
-      }
-      rows.push({ key, top: rect.top, height: rect.height, clone })
+      const { top, left, width, height } = element.getBoundingClientRect()
+      if (!height) continue
+      const hovered = element.matches(':hover')
+      rows.push({ key: element.dataset.mailMotion!, element, top, left, width, height, hovered })
     }
-    if (rows.some((row) => row.clone))
-      snapshot.current = {
-        container,
-        scope,
-        capturedAt: performance.now(),
-        rows,
-      }
+    snapshot.current = {
+      container,
+      scope,
+      capturedAt: performance.now(),
+      scrollTop: container.scrollTop,
+      rows,
+    }
   }
 }

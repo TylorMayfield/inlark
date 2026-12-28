@@ -97,7 +97,10 @@ function SectionHeading({
   action?: ReactNode
 }) {
   return (
-    <div className="flex min-h-8 items-center gap-2.5 px-5 pt-7 pb-1.5">
+    <div
+      data-mail-motion={`heading-${title}`}
+      className="flex min-h-8 items-center gap-2.5 px-5 pt-7 pb-1.5"
+    >
       <h3 className="shrink-0 text-[14px] font-semibold text-strong">{title}</h3>
       {detail && <span className="min-w-0 flex-1 truncate text-[12px] text-muted">{detail}</span>}
       {action}
@@ -105,10 +108,19 @@ function SectionHeading({
   )
 }
 
-function ShowMore({ children, onClick }: { children: ReactNode; onClick: () => void }) {
+function ShowMore({
+  part,
+  children,
+  onClick,
+}: {
+  part: string
+  children: ReactNode
+  onClick: () => void
+}) {
   return (
     <button
       type="button"
+      data-mail-motion={`more-${part}`}
       className="mx-3 my-1 rounded-md px-2 py-1.5 text-xs text-muted hover:bg-hover hover:text-foreground focus-visible:outline-2"
       onClick={onClick}
     >
@@ -227,7 +239,7 @@ export function ImportantInbox({
           <p className="px-5 pt-6 pb-2 text-[13px] text-muted">Nothing needs you right now.</p>
         )}
         {importantHidden > 0 && (
-          <ShowMore onClick={() => toggle('all:important')}>
+          <ShowMore part="important" onClick={() => toggle('all:important')}>
             Show {importantHidden} more important
           </ShowMore>
         )}
@@ -280,7 +292,7 @@ export function ImportantInbox({
               })}
             </ul>
             {hidden > 0 && (
-              <ShowMore onClick={() => toggle(`all:${section}`)}>
+              <ShowMore part={section} onClick={() => toggle(`all:${section}`)}>
                 Show {count(hidden, `more ${noun}`)}
               </ShowMore>
             )}
@@ -288,7 +300,7 @@ export function ImportantInbox({
         )
       })}
       {beyond > 0 && (
-        <p className="px-5 py-5 text-xs text-muted">
+        <p data-mail-motion="older" className="px-5 py-5 text-xs text-muted">
           This view covers your latest conversations.{' '}
           <button
             type="button"

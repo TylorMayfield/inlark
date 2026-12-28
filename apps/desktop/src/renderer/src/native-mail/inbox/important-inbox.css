@@ -188,3 +188,12 @@
 .calm-mail [aria-label='Conversation selection'] {
   border-bottom: 0;
 }
+
+/* A row on its way out keeps the look it had under the pointer. */
+.calm-mail [data-mail-exit='hovered']:is(.native-mail-row, .mail-bundle) {
+  background: var(--hover);
+}
+
+.calm-mail [data-mail-exit='hovered'] :is(.native-mail-meta, .mail-bundle-date) {
+  visibility: hidden;
+}
