@@ -49,8 +49,6 @@ export function useMailSearch({
     query,
     focus: () => focusSearchField(field),
     focusList,
-    /** Drops the search without leaving the open message. */
-    reset: () => show(noSearch),
     clear: () => apply(noSearch),
     /** Runs a search, or says why it can't. */
     submit: (text: string, filters: GmailSearchFilters): string | void => {

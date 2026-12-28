@@ -6,7 +6,6 @@ import {
   ChevronDown,
   FileText,
   Folder,
-  Home as HomeIcon,
   Inbox,
   MailMinus,
   Plus,
@@ -64,7 +63,6 @@ export function MailSidebar({
   view: {
     accountId: string
     folderId: string
-    homeActive: boolean
     panel: MailPanel | null
     calendarOpen?: boolean
   }
@@ -72,7 +70,7 @@ export function MailSidebar({
   actions: {
     mail: () => void
     compose: () => void
-    folder: (id: string, home?: boolean) => void
+    folder: (id: string) => void
     panel: (panel: MailPanel) => void
     account: (id: string) => void
     calendar: () => void
@@ -94,7 +92,6 @@ export function MailSidebar({
 }) {
   const { accountId, folderId, panel, calendarOpen = false } = view
   const module = activeWorkspaceModule(panel, calendarOpen)
-  const homeActive = module === 'mail' && view.homeActive
   function selectModule(next: WorkspaceModule) {
     if (next === module) {
       close()
@@ -115,7 +112,6 @@ export function MailSidebar({
   } = actions
   const account = session.accounts.find((item) => item.id === accountId)
   const folders = folderResult.value ?? []
-  const inboxFolder = folders.find((item) => item.role === 'inbox')
   const activeFolder = folders.find((item) => item.id === folderId)
   const showOutbox = !calendarOpen && panel === 'scheduled',
     showFollowUps = !calendarOpen && panel === 'follow-ups',
@@ -242,16 +238,6 @@ export function MailSidebar({
           ) : (
             <>
               <nav className="grid gap-0.5" aria-label="Folders">
-                <SidebarItem
-                  type="button"
-                  aria-current={homeActive ? 'page' : undefined}
-                  disabled={disabled}
-                  onClick={() => {
-                    switchFolder(inboxFolder?.id ?? '', true)
-                  }}
-                >
-                  <HomeIcon size={16} strokeWidth={1.65} aria-hidden /> Home
-                </SidebarItem>
                 {folderSections.map(([heading, items]) => {
                   if (!items.length && !(heading === 'Mailboxes' && draftShortcut)) return null
                   const expanded = heading !== 'Labels' || labelsExpanded
@@ -287,7 +273,6 @@ export function MailSidebar({
                             const Icon = roleIcons.get(item.role ?? '') ?? Folder
                             const active =
                               !calendarOpen &&
-                              !homeActive &&
                               !showContacts &&
                               !showDrafts &&
                               !showProjects &&

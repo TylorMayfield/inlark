@@ -53,11 +53,6 @@
   --notch-left: 20px;
 }
 
-.home-toolbar {
-  --notch-top: 0px;
-  --notch-left: 28px;
-}
-
 /* Calendar: the title leaves the middle of its toolbar for the corner, ahead of Back. */
 .inlark-calendar.inbox-notched {
   --notch-top: 12px;

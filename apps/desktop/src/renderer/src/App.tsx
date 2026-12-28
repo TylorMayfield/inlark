@@ -95,7 +95,6 @@ import {
 } from './cache'
 import { CommandPalette, type Command } from './CommandPalette'
 import { conversationContextTargets } from './context-menu-actions'
-import { conversationMenu } from './conversation-menu'
 import { ConversationList, type ConversationListHandle } from './ConversationList'
 import { useMailRemovalMotion } from './use-mail-removal-motion'
 import { deletable, DraftRows, DraftSelectionBar, type DraftItem } from './DraftList'
@@ -106,7 +105,6 @@ import { noteFirstKey, restartFirstKeys, startFirstKeys, updateFirstKeys } from 
 import { expectsAccounts } from './first-run'
 import { useHeldSends } from './held-sends'
 import { HintIconButton } from './HintIconButton'
-import { Home } from './Home'
 import { IndexingMeter } from './IndexingMeter'
 import { conversationCommands } from './legacy-mail/conversation-commands'
 import { navigationCommands } from './legacy-mail/navigation-commands'
@@ -225,7 +223,6 @@ export function App() {
   const view = (
     views.some((v) => v.id === route.view) || route.view === 'all' ? route.view : 'inbox'
   ) as View
-  const homeActive = !route.q && !route.folder && (route.view === 'home' || !route.view)
   const [collapsed, setCollapsed] = useState(localStorage.getItem('sidebar-collapsed') === 'true')
   const [density, setDensity] = useState<'compact' | 'comfortable'>(() =>
     localStorage.getItem('mail-density') === 'comfortable' ? 'comfortable' : 'compact',
@@ -530,7 +527,6 @@ export function App() {
       setDraftSelected(new Set())
       setAllMatching(false)
       setFilters({})
-      if (next.view === 'home') setFocused('')
     }
     void navigate({ to: '/', search: reset ? next : { ...route, ...next } })
   }
@@ -898,12 +894,10 @@ export function App() {
         ? thread.data.at(-1)!.subject + ' · '
         : route.q
           ? 'Search · '
-          : homeActive
-            ? 'Home · '
-            : '') +
+          : '') +
       (unread ? 'Inbox (' + unread.toLocaleString() + ') · ' : '') +
       'inlark'
-  }, [route.thread, route.q, thread.data, mailboxCounts.unread, homeActive])
+  }, [route.thread, route.q, thread.data, mailboxCounts.unread])
   useEffect(() => {
     // Reopen where you left off: the same view, account and folder (not a stale conversation).
     try {
@@ -1095,7 +1089,7 @@ export function App() {
         ? 'unstar'
         : 'star',
     )
-  const hasTarget = !!route.thread || (!homeActive && (!!selected.size || !!focused))
+  const hasTarget = !!route.thread || !!selected.size || !!focused
   /** Opens a conversation the user picked, as opposed to one the reader moved on to by itself. */
   const openChosen = (c: Conversation) => {
     noteFirstKey('open')
@@ -1109,7 +1103,7 @@ export function App() {
   const trashKey = () => (view === 'drafts' ? discardDrafts(draftSelected) : void act('trash'))
   const canTrash = !blocked && (view === 'drafts' ? !!draftSelected.size : hasTarget)
   const canAct = !blocked && hasTarget
-  const inList = !blocked && !route.thread && !homeActive
+  const inList = !blocked && !route.thread
   const inThread = !blocked && !!route.thread && !!latest
   const inMailList = inList && view !== 'drafts'
   const toggleUnread = () =>
@@ -1315,13 +1309,11 @@ export function App() {
     }
     id = toasts.show(question)
   }
-  const title = homeActive
-    ? 'Home'
-    : currentFolder?.name || views.find((v) => v.id === view)?.title || 'All mail'
+  const title = currentFolder?.name || views.find((v) => v.id === view)?.title || 'All mail'
   const location: MailLocation = { view, account: route.account, folder: route.folder }
   // Named in the search field and when nothing matches, so the scope is never a surprise.
   const narrowed = !!route.folder || view !== 'all'
-  const searchName = homeActive ? 'mail' : narrowed ? title : 'all mail'
+  const searchName = narrowed ? title : 'all mail'
   const wider = widerLocation(location, accounts.length)
   const searchWider = () => {
     if (!wider) return
@@ -1331,7 +1323,7 @@ export function App() {
   const searchBar = (
     <SearchBar
       // Moving somewhere else, or a new search, starts the field over.
-      key={JSON.stringify([homeActive, view, route.account, route.folder, route.q])}
+      key={JSON.stringify([view, route.account, route.folder, route.q])}
       field={searchField}
       value={route.q || ''}
       placeholder={'Search ' + searchName}
@@ -1340,7 +1332,6 @@ export function App() {
         searchField.current?.blur()
         go(
           {
-            ...(homeActive ? { view: 'all' } : {}),
             q: text.trim() || undefined,
             thread: undefined,
             threadAccount: undefined,
@@ -1358,8 +1349,7 @@ export function App() {
     boxesByAccount: mailboxCounts.boxesByAccount,
     currentLabel: title,
   })
-  const commandTarget =
-    view !== 'drafts' && (route.thread || (!homeActive && (selected.size || focused)))
+  const commandTarget = view !== 'drafts' && (route.thread || selected.size || focused)
   const commands: Command[] = [
     ...heldSends.held.map((send) => ({
       id: 'send-now:' + send.draftId,
@@ -1440,7 +1430,7 @@ export function App() {
       keywords: 'refresh sync reload',
       run: () => void refresh(),
     },
-    ...(view !== 'drafts' && !route.thread && !homeActive
+    ...(view !== 'drafts' && !route.thread
       ? [
           {
             id: 'filter',
@@ -1719,8 +1709,6 @@ export function App() {
         boxesByAccount={mailboxCounts.boxesByAccount}
         route={route}
         view={view}
-        homeActive={homeActive}
-        onHome={() => go({ view: 'home' })}
         draftCount={drafts.data?.filter((d) => !discarding.has('local:' + d.id)).length || 0}
         hasServerDrafts={mailboxCounts.drafts > 0}
         sendingIssues={pendingSends.length}
@@ -1816,69 +1804,6 @@ export function App() {
               <MessageLoading />
             </div>
           )
-        ) : homeActive ? (
-          <Home
-            scope={account?.name || 'All accounts'}
-            messageMenu={(message) => {
-              const conversation = conversations.find((item) => item.key === message.id)
-              if (!conversation) return []
-              const chosen = [{ accountId: conversation.accountId, threadId: conversation.id }]
-              return conversationMenu({
-                account: accounts.find((item) => item.id === conversation.accountId),
-                view: 'inbox',
-                unread: conversation.unread,
-                starred: conversation.starred,
-                busy,
-                subject: conversation.subject,
-                sender: conversation.from[0]?.email,
-                onOpen: () => openChosen(conversation),
-                onAction: (action) => void act(action, chosen),
-                onMove: () => openMove(chosen),
-              })
-            }}
-            messages={conversations.map((conversation) => ({
-              id: conversation.key,
-              threadId: conversation.id,
-              subject: conversation.subject,
-              from: conversation.from,
-              preview: conversation.messages.some((message) => message.security?.encrypted)
-                ? 'Encrypted message'
-                : conversation.preview,
-              receivedAt: conversation.receivedAt,
-              hasAttachment: conversation.hasAttachment,
-              keywords: { $seen: !conversation.unread, $flagged: conversation.starred },
-              accountName: accounts.find((item) => item.id === conversation.accountId)?.name,
-            }))}
-            unreadCount={
-              account
-                ? mailboxCounts.readyByAccount[account.id]
-                  ? mailboxCounts.byAccount[account.id]
-                  : undefined
-                : accounts.every((item) => mailboxCounts.readyByAccount[item.id])
-                  ? mailboxCounts.unread
-                  : undefined
-            }
-            loading={mail.isLoading}
-            refreshing={mail.isFetching}
-            error={
-              mail.isError
-                ? friendlyError(mail.error)
-                : mail.data?.pages.some((page) => page.failedAccounts.length)
-                  ? 'Some accounts are unavailable. Showing mail from connected accounts.'
-                  : mailboxCounts.failed
-                    ? 'Inbox totals could not be refreshed. Showing your available recent mail.'
-                    : undefined
-            }
-            onOpen={(id) => {
-              const conversation = conversations.find((item) => item.key === id)
-              if (conversation) openChosen(conversation)
-            }}
-            onInbox={() => go({ view: 'inbox', account: route.account })}
-            onRefresh={() => void refresh()}
-            onSearch={focusSearch}
-            searchBar={searchBar}
-            onCompose={() => void compose()}
-          />
         ) : (
           <>
             <div

@@ -1,7 +1,6 @@
 import { useEffect, useReducer } from 'react'
 import type { NativeSession } from '../contracts'
 import {
-  homeIsActive,
   mailNavigation,
   type MailNavigationAction,
   type MailNavigationState,
@@ -9,10 +8,8 @@ import {
 } from './navigation-state'
 
 function initialNavigation(session: NativeSession): MailNavigationState {
-  let landing: 'home' | 'mail' = 'home'
   let savedAccount = ''
   try {
-    if (localStorage.getItem('native-mail-view') === 'mail') landing = 'mail'
     savedAccount = localStorage.getItem('native-mail-account') || ''
   } catch {
     // The workspace also works without browser preferences.
@@ -26,7 +23,6 @@ function initialNavigation(session: NativeSession): MailNavigationState {
     folder: '',
     page: 0,
     selected: '',
-    landing,
     panel: null,
   }
 }
@@ -35,24 +31,21 @@ export function useMailNavigation(session: NativeSession) {
   const [state, dispatch] = useReducer(mailNavigation, session, initialNavigation)
   useEffect(() => {
     try {
-      localStorage.setItem('native-mail-view', state.landing)
       localStorage.setItem('native-mail-account', state.accountId)
     } catch {
       /* Preferences are optional. */
     }
-  }, [state.landing, state.accountId])
+  }, [state.accountId])
   useEffect(() => {
     if (!session.accounts.some((account) => account.id === state.accountId))
       dispatch({ type: 'account', id: session.primaryAccountId })
   }, [session, state.accountId])
   return {
     state,
-    homeActive: homeIsActive(state),
-    openFolder: (id: string, home = false) => dispatch({ type: 'folder', id, home }),
+    openFolder: (id: string) => dispatch({ type: 'folder', id }),
     openPanel: (panel: MailPanel) => dispatch({ type: 'panel', panel }),
     closePanel: () => dispatch({ type: 'close-panel' }),
     switchAccount: (id: string) => dispatch({ type: 'account', id }),
-    messageFolder: (id: string) => dispatch({ type: 'message-folder', id }),
     setPage: (value: Extract<MailNavigationAction, { type: 'page' }>['value']) =>
       dispatch({ type: 'page', value }),
     selectMessage: (value: Extract<MailNavigationAction, { type: 'message' }>['value']) =>

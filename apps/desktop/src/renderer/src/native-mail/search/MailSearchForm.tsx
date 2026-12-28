@@ -9,7 +9,7 @@ import type { MailSearch } from './useMailSearch'
 
 const shortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘F' : 'Ctrl F'
 
-/** The search bar above the message list and Home, with Gmail's filters. */
+/** The search bar above the message list, with Gmail's filters. */
 export function MailSearchForm({
   search,
   provider,

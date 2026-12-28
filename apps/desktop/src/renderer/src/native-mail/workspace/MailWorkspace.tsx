@@ -39,7 +39,6 @@ import {
 } from 'react'
 import { lazyScreen, preloadScreens } from '../../lazy-screen'
 import { GmailDraftsPanel } from '../../GmailDraftsPanel'
-import { Home } from '../../Home'
 import { MailActivityStatus, MailProblem } from '../../MailActivityStatus'
 import { nativeMessageMenu, type MessageRowActions } from '../../NativeMessageRow'
 import { ProjectLinkDialog, ProjectsPanel, projectCommands } from '../../Projects'
@@ -106,7 +105,6 @@ import { useMailSearch } from '../search/useMailSearch'
 import { MailSearchForm } from '../search/MailSearchForm'
 
 import {
-  markedImportant,
   smartModes,
   smartSender,
   unreadGroups,
@@ -250,8 +248,7 @@ export function MailWorkspace({
     list: messageList,
     readerOpen: compose || !!selected,
     onApply: () => {
-      if (homeActive || panel)
-        navigation.openFolder(homeActive ? (inboxFolder?.id ?? '') : folderId)
+      if (panel) navigation.openFolder(folderId)
       setPage(0)
       setSearchScope('people')
       setSearchDepth(importantWindow)
@@ -259,7 +256,7 @@ export function MailWorkspace({
       if (!split) closeMessage()
     },
   })
-  const { query: search, reset: resetSearch, clear: clearSearch } = mailSearch
+  const { query: search, clear: clearSearch } = mailSearch
   const pendingChanges = useSyncExternalStore(
     mailCache.changes.subscribe,
     mailCache.changes.getSnapshot,
@@ -324,7 +321,6 @@ export function MailWorkspace({
   )
   const folders = folderResult.value ?? []
   const inboxFolder = folders.find((item) => item.role === 'inbox')
-  const homeActive = navigation.homeActive
   const readerOpen = compose || !!selected
   /** The list and the open email share the screen. Other screens, and small windows, take it all. */
   const split =
@@ -334,8 +330,7 @@ export function MailWorkspace({
     !showFollowUps &&
     !showOutbox &&
     !catchUpOpen &&
-    !(showDrafts && !compose) &&
-    (!homeActive || readerOpen)
+    !(showDrafts && !compose)
   const preloadCount = useMailPreloadCount()
   const recentListLimit = Math.max(pageSize, preloadCount)
   // Grouping needs more of the inbox than one page of rows.
@@ -360,7 +355,7 @@ export function MailWorkspace({
       .sort((a, b) => b.state.dataUpdatedAt - a.state.dataUpdatedAt)[0]
     return saved?.state.data as NativeList | undefined
   }
-  const fetchedHomeList = useCachedRemote<NativeList>(
+  const fetchedInbox = useCachedRemote<NativeList>(
     nativeMailKeys.list(provider, accountId, inboxFolder?.id ?? '', 0, inboxWindow, ''),
     () =>
       requested(() => queryRecentNativeMessages(client, accountId, inboxFolder!.id, inboxWindow)),
@@ -368,15 +363,15 @@ export function MailWorkspace({
     true,
     savedListPage(inboxFolder?.id ?? '', 0, inboxWindow, ''),
   )
-  const fetchedHome = fetchedHomeList.value
-  const visibleHome = useMemo(
+  const inboxPage = fetchedInbox.value
+  const visibleInbox = useMemo(
     () =>
-      fetchedHome && fetchedHome.emails.length > recentListLimit
-        ? { ...fetchedHome, emails: fetchedHome.emails.slice(0, recentListLimit) }
-        : fetchedHome,
-    [fetchedHome, recentListLimit],
+      inboxPage && inboxPage.emails.length > recentListLimit
+        ? { ...inboxPage, emails: inboxPage.emails.slice(0, recentListLimit) }
+        : inboxPage,
+    [inboxPage, recentListLimit],
   )
-  const homeList = { ...fetchedHomeList, value: visibleHome }
+  const inboxList = { ...fetchedInbox, value: visibleInbox }
   const folderId = chooseFolder(folders, folder)
   const gmailScope = gmailSearchFolder(folders, folderId)
   const gmailSearching = provider === 'gmail' && !!search
@@ -387,7 +382,7 @@ export function MailWorkspace({
   /** The search as Gmail runs it. */
   const listSearch = peopleSearch ? peopleSearchQuery(search) : search
   const queryFolder = gmailSearching ? gmailScope.id : folderId
-  // The first Inbox page is the shared Inbox window, so Home and the mailbox make one request.
+  // The first Inbox page is the shared Inbox window, so it is requested once.
   const listWindow = (listPage: number) =>
     peopleSearch
       ? searchDepth
@@ -541,8 +536,8 @@ export function MailWorkspace({
     inboxWindow,
   ])
   const refreshingMail = useDelayedPending(
-    homeActive ? homeList.fetching : list.fetching,
-    JSON.stringify([provider, accountId, queryFolder, page, listSearch, homeActive]),
+    list.fetching,
+    JSON.stringify([provider, accountId, queryFolder, page, listSearch]),
   )
   const mailListPending =
     !list.value && !list.error && !folderResult.error && (!folderResult.value || !!queryFolder)
@@ -723,7 +718,7 @@ export function MailWorkspace({
   const inboxGroups = smartMode === 'classic' ? messageGroups(regularEntries) : []
   // Read mail keeps its place until the list is opened again or refreshed.
   const heldUnread = useHeldUnread(
-    JSON.stringify([accountId, queryFolder, smartMode, homeActive, panel, refresh]),
+    JSON.stringify([accountId, queryFolder, smartMode, panel, refresh]),
     canUseSmart ? entries : noMessages,
   )
   const smart = smartMode === 'unread' ? unreadGroups(regularEntries, rules, heldUnread) : []
@@ -735,7 +730,7 @@ export function MailWorkspace({
     accountId,
     allMailId,
     inbox: canUseSmart && fetchedPage && page === 0 ? fetchedPage.emails : undefined,
-    searching: importantFirst && !homeActive && !disconnecting,
+    searching: importantFirst && !disconnecting,
   })
   const tracked = new Set(
     tracking.topics.flatMap(({ rows }) => rows.map(({ message }) => message.threadId)),
@@ -791,7 +786,7 @@ export function MailWorkspace({
     now: Math.max(followUpNow, list.updatedAt),
   })
   useEffect(() => {
-    if (disconnecting || !homeList.value || preloadCount === 0) return
+    if (disconnecting || !inboxList.value || preloadCount === 0) return
     const controller = new AbortController()
     void precacheNativeMessages({
       cache: mailCache,
@@ -801,7 +796,7 @@ export function MailWorkspace({
       // What the list shows first is what gets opened first.
       messages: [
         ...(important.inbox?.important.map(({ message }) => message) ?? []),
-        ...homeList.value.emails,
+        ...inboxList.value.emails,
       ],
       signal: controller.signal,
       limit: preloadCount,
@@ -812,8 +807,8 @@ export function MailWorkspace({
     client,
     provider,
     accountId,
-    homeList.value,
-    homeList.updatedAt,
+    inboxList.value,
+    inboxList.updatedAt,
     important.inbox,
     disconnecting,
     preloadCount,
@@ -834,7 +829,6 @@ export function MailWorkspace({
     page,
     listSearch,
     smartMode,
-    homeActive,
     showProjects,
     showContacts,
     showDrafts,
@@ -1402,7 +1396,7 @@ export function MailWorkspace({
           }
         : undefined,
     catchUp:
-      important.inbox?.newsletters.length && !homeActive && !selected && !disconnecting
+      important.inbox?.newsletters.length && !selected && !disconnecting
         ? () => openPanel('catch-up')
         : undefined,
     codex: !compose && !disconnecting ? codexControls?.open : undefined,
@@ -1500,11 +1494,11 @@ export function MailWorkspace({
     navigation.closePanel()
     requestAnimationFrame(() => mailSearch.focus())
   }
-  function switchFolder(id: string, home = false) {
+  function switchFolder(id: string) {
     onNavigateMail?.()
     setSettingsSection(null)
     clearSearch()
-    navigation.openFolder(id, home)
+    navigation.openFolder(id)
   }
   function switchAccount(id: string) {
     onNavigateMail?.()
@@ -1907,11 +1901,7 @@ export function MailWorkspace({
       search={mailSearch}
       provider={provider}
       placeholder={
-        provider === 'gmail' && gmailScope.all
-          ? 'Search all mail'
-          : homeActive
-            ? 'Search inbox'
-            : 'Search this folder'
+        provider === 'gmail' && gmailScope.all ? 'Search all mail' : 'Search this folder'
       }
       disabled={!folderId}
       wide={split}
@@ -1926,12 +1916,7 @@ export function MailWorkspace({
       run(...args)
     }
   const mailboxOpen =
-    !calendarOpen &&
-    !showProjects &&
-    !showContacts &&
-    !(showDrafts && !compose) &&
-    !catchUpOpen &&
-    (!homeActive || readerOpen)
+    !calendarOpen && !showProjects && !showContacts && !(showDrafts && !compose) && !catchUpOpen
   const refreshButton = (
     <IconButton
       label={refreshingMail ? 'Refreshing messages…' : 'Refresh'}
@@ -2144,7 +2129,7 @@ export function MailWorkspace({
             pinned={sidebar.pinned}
             togglePinned={sidebar.togglePinned}
             close={sidebar.close}
-            view={{ accountId, folderId, homeActive, panel, calendarOpen }}
+            view={{ accountId, folderId, panel, calendarOpen }}
             folderResult={folderResult}
             actions={{
               mail: thenClose(returnToMail),
@@ -2207,73 +2192,7 @@ export function MailWorkspace({
             style={calendarOpen ? { display: 'none' } : undefined}
             className={`mail-card grid min-h-0 min-w-0 flex-1 grid-rows-[minmax(0,1fr)] overflow-hidden bg-background ${sidebar.pinned ? 'rounded-lg border border-border-strong' : ''} ${notched ? 'inbox-notched' : ''} ${split ? 'mail-beside grid-cols-[clamp(340px,38%,440px)_minmax(0,1fr)] [&>*]:col-start-2 [&>*]:row-start-1 [&>.calm-mail]:col-start-1' : readerOpen && showProjects ? 'grid-cols-[minmax(245px,0.88fr)_minmax(0,1fr)]' : 'grid-cols-[minmax(0,1fr)] [&>*]:col-start-1 [&>*]:row-start-1'}`}
           >
-            {homeActive && !readerOpen ? (
-              <Home
-                scope={account?.name || 'Account'}
-                messageMenu={(item) =>
-                  nativeMessageMenu(
-                    item,
-                    provider === 'gmail' && account?.isReadOnly === false
-                      ? {
-                          busy: disconnecting,
-                          isBusy: (message) => mailCache.changes.isBusy(accountId, message),
-                          canArchive: !!inboxFolder,
-                          canTrash: true,
-                          run: (action, message) =>
-                            void changeMessage(action, message, inboxFolder?.id),
-                        }
-                      : undefined,
-                    () => {
-                      navigation.messageFolder(inboxFolder?.id ?? '')
-                      setPage(0)
-                      resetSearch()
-                      chooseMessage(item.id)
-                    },
-                  )
-                }
-                messages={(homeList.value?.emails ?? []).map((message) => {
-                  const rule = rules.get(smartSender(message))
-                  return {
-                    ...message,
-                    isImportant: rule?.priority ?? markedImportant(message),
-                    smartCategory: rule?.category ?? message.smartCategory,
-                  }
-                })}
-                unreadCount={inboxFolder?.unreadEmails}
-                loading={
-                  !homeList.value &&
-                  !homeList.error &&
-                  !folderResult.error &&
-                  (!folderResult.value || !!inboxFolder)
-                }
-                refreshing={homeList.fetching}
-                error={
-                  folderResult.error
-                    ? 'Could not load your folders. Refresh to try again.'
-                    : homeList.error
-                      ? homeList.errorMessage || 'Could not load your inbox. Refresh to try again.'
-                      : folderResult.value && !inboxFolder
-                        ? 'This account has no Inbox folder.'
-                        : undefined
-                }
-                reminders={due}
-                onOpen={(id) => {
-                  navigation.messageFolder(inboxFolder?.id ?? '')
-                  setPage(0)
-                  resetSearch()
-                  chooseMessage(id)
-                }}
-                onInbox={() => switchFolder(inboxFolder?.id ?? '')}
-                onRefresh={() => setRefresh((value) => value + 1)}
-                onSearch={focusSearch}
-                searchBar={searchBar}
-                onCompose={canCompose ? () => openComposer() : undefined}
-                onReminder={(id) => {
-                  const entry = due.find((item) => item.id === id)
-                  if (entry) void chooseFollowUp(entry)
-                }}
-              />
-            ) : showDrafts && !compose ? (
+            {showDrafts && !compose ? (
               <GmailDraftsPanel
                 support={draftSupport.value}
                 failed={!!(draftSupport.error || draftResult.error)}
@@ -2501,7 +2420,7 @@ export function MailWorkspace({
                           : 'Close message'
                     }
                     closeMessage={showProjects ? closeMessage : returnToList}
-                    back={showProjects || split ? undefined : homeActive ? 'Home' : title}
+                    back={showProjects || split ? undefined : title}
                     full={!showProjects}
                     step={showProjects || (position < 0 && !split) ? undefined : messageStep}
                     replyingTo={replying ? answered : undefined}
@@ -2570,7 +2489,7 @@ export function MailWorkspace({
                 hidden={!compose}
                 inline={replying}
                 slot={replySlot}
-                back={selected ? 'Email' : split ? 'Close' : homeActive ? 'Home' : title}
+                back={selected ? 'Email' : split ? 'Close' : title}
                 people={people}
                 leave={leaveComposer}
                 scheduleMessage={
@@ -2608,27 +2527,26 @@ export function MailWorkspace({
           accountId={accountId}
           notice={notice}
           dismissNotice={() => setNotice('')}
-          failed={!!(folderResult.error || (homeActive ? homeList.error : list.error))}
+          failed={!!(folderResult.error || list.error)}
           fallback={
-            folderResult.error || (homeActive ? homeList.error : list.error)
-              ? (homeActive ? homeList.value : list.value)
+            folderResult.error || list.error
+              ? list.value
                 ? 'Couldn’t refresh your mail. Showing saved messages.'
                 : 'Your mail couldn’t be loaded.'
               : refreshingMail
-                ? (homeActive ? homeList.value : list.value)
+                ? list.value
                   ? 'Refreshing mail…'
                   : 'Loading mail…'
                 : ''
           }
           refresh={() => setRefresh((value) => value + 1)}
-          refreshing={homeActive ? homeList.fetching : list.fetching}
+          refreshing={list.fetching}
         />
         {!settingsOpen &&
           !calendarOpen &&
           folderId &&
           !importantFirst &&
           !peopleSearch &&
-          !homeActive &&
           (!readerOpen || split) &&
           !showProjects &&
           !showContacts &&

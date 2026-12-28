@@ -41,7 +41,6 @@ import {
   ImageRemove01Icon as ImageRemoveGlyph,
   ImageUpload01Icon as ImageUploadGlyph,
   ImageOff as ImageOffGlyph,
-  Home01Icon as HomeGlyph,
   Inbox as InboxGlyph,
   Info as InfoGlyph,
   Italic as ItalicGlyph,
@@ -146,7 +145,6 @@ export const ImageRemove = icon(ImageRemoveGlyph)
 export const ImageUpload = icon(ImageUploadGlyph)
 export const ImageOff = icon(ImageOffGlyph)
 export const Inbox = icon(InboxGlyph)
-export const Home = icon(HomeGlyph)
 export const Info = icon(InfoGlyph)
 export const Italic = icon(ItalicGlyph)
 export const Keyboard = icon(KeyboardGlyph)
