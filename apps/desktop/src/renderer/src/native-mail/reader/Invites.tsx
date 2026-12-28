@@ -22,8 +22,10 @@ import { useLocalCalendar } from '../../use-local-calendar'
 import { attachmentData } from '../attachment-data'
 import type { NativeAttachment, NativeBody } from '../contracts'
 import { button, primary } from '../controls'
+import { previewKind } from '../attachment-preview'
 import { sortFiles } from '../message-files'
 import { useNativeMailCache, useNativeMailServices } from '../runtime'
+import { AttachmentPreview } from './AttachmentPreview'
 import { FileDownload } from './FileDownload'
 import { inviteAnswers } from './invite-answers'
 import './invites.css'
@@ -494,16 +496,40 @@ function FileList({
   emailId: string
   attachments: NativeAttachment[]
 }) {
+  const [previewing, setPreviewing] = useState<string | null>(null)
+  const opener = useRef<HTMLElement | null>(null)
+  const previewable = attachments.filter(previewKind)
   return (
-    <ul className="message-files" aria-label={label}>
-      {attachments.map((file) => (
-        <FileDownload
-          key={emailId + ':' + file.id}
+    <>
+      <ul className="message-files" aria-label={label}>
+        {attachments.map((file) => (
+          <FileDownload
+            key={emailId + ':' + file.id}
+            accountId={accountId}
+            emailId={emailId}
+            file={file}
+            preview={
+              previewKind(file)
+                ? (from) => {
+                    opener.current = from
+                    setPreviewing(file.id)
+                  }
+                : undefined
+            }
+          />
+        ))}
+      </ul>
+      {previewing !== null && (
+        <AttachmentPreview
           accountId={accountId}
           emailId={emailId}
-          file={file}
+          files={previewable}
+          selected={previewing}
+          select={setPreviewing}
+          close={() => setPreviewing(null)}
+          opener={opener}
         />
-      ))}
-    </ul>
+      )}
+    </>
   )
 }

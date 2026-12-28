@@ -35,6 +35,9 @@ export const nativeMailKeys = {
   /** Outside the account's scope: an email's invites never change, whatever happens to the email. */
   invites: (accountId: string, emailId?: string) =>
     ['native-mail-invites', 'gmail', accountId, ...(emailId ? [emailId] : [])] as const,
+  /** Outside the account's scope too: a file never changes. Kept in memory, never saved. */
+  attachment: (accountId: string, emailId?: string, partId?: string) =>
+    ['native-mail-attachment', 'gmail', accountId, ...(emailId ? [emailId, partId] : [])] as const,
   /** Outside the account's scope too: archiving mail must not look every sender up again. */
   senderHistory: (accountId: string, sender?: string) =>
     ['native-mail-sender-history', 'gmail', accountId, ...(sender ? [sender] : [])] as const,
@@ -281,6 +284,7 @@ export class NativeMailCache {
           nativeMailKeys.correspondents(accountId),
           nativeMailKeys.senderHistory(accountId),
           nativeMailKeys.invites(accountId),
+          nativeMailKeys.attachment(accountId),
         ]) {
           await this.client.cancelQueries({ queryKey })
           this.client.removeQueries({ queryKey })

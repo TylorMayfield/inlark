@@ -44,6 +44,8 @@
     "html-to-text": "^10.0.1",
     "ical.js": "2.2.1",
     "idb": "^8.0.0",
+    "mammoth": "^1.13.1",
+    "pdfjs-dist": "^6.5.438",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "sonner": "^2.0.8",

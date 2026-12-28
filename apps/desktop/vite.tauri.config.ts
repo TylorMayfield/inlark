@@ -2,6 +2,7 @@ import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
+import { pdfAssets } from './vite.pdf-assets'
 
 /** Deliberately does not import the web demo's network-backed avatar middleware. */
 export default defineConfig({
@@ -11,6 +12,7 @@ export default defineConfig({
   plugins: [
     react(),
     tailwindcss(),
+    pdfAssets(),
     {
       name: 'tauri-native-csp',
       // The Electron meta tag does not allow the native IPC origin. A separate policy

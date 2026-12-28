@@ -1,29 +1,33 @@
 import { ContextMenuTarget, Notice } from '@inlark/ui'
-import { Download, LoaderCircle } from '@inlark/ui/icons'
+import { Download, Eye, LoaderCircle } from '@inlark/ui/icons'
 import { useEffect, useRef, useState } from 'react'
 import { attachmentIcon } from '../../attachment-icon'
 import { copyContextText } from '../../ContextMenus'
 import { safeAttachmentName } from '../../mail-actions'
 import { attachmentData } from '../attachment-data'
 import type { NativeAttachment } from '../contracts'
-import { useNativeMailServices } from '../runtime'
+import { useAttachmentFetch } from './useAttachment'
 
-/** A file on one compact button: the first press fetches it, the next saves it. */
+/** A file on one compact chip. Its name opens a preview where there is one; the arrow fetches and then saves it. */
 export function FileDownload({
   accountId,
   emailId,
   file,
+  preview,
 }: {
   accountId: string
   emailId: string
   file: NativeAttachment
+  /** Left out for files the app cannot show. */
+  preview?: (opener: HTMLElement | null) => void
 }) {
-  const { gmail } = useNativeMailServices()
+  const fetchFile = useAttachmentFetch(accountId, emailId)
   const [download, setDownload] = useState<{ url: string; filename: string } | null>(null)
   const [status, setStatus] = useState<'idle' | 'loading' | 'error'>('idle')
   const inFlight = useRef(false)
   const active = useRef(true)
   const currentUrl = useRef<string | undefined>(undefined)
+  const nameButton = useRef<HTMLButtonElement>(null)
   const saveLink = useRef<HTMLAnchorElement>(null)
   useEffect(() => {
     active.current = true
@@ -37,7 +41,7 @@ export function FileDownload({
     inFlight.current = true
     setStatus('loading')
     try {
-      const data = await gmail.attachment(accountId, emailId, file.id)
+      const data = await fetchFile(file.id)
       if (!active.current) return
       const bytes = attachmentData(data)
       if (currentUrl.current) URL.revokeObjectURL(currentUrl.current)
@@ -57,6 +61,15 @@ export function FileDownload({
     <ContextMenuTarget
       label="Attachment actions"
       items={[
+        ...(preview
+          ? [
+              {
+                label: 'Preview',
+                icon: <Eye size={14} />,
+                onSelect: () => preview(nameButton.current),
+              },
+            ]
+          : []),
         {
           label: download ? 'Save file' : 'Prepare download',
           icon: <Download size={14} />,
@@ -67,37 +80,48 @@ export function FileDownload({
       ]}
     >
       <li className="message-file-item">
-        {download ? (
-          <a
-            className="message-file message-file-ready"
-            href={download.url}
-            ref={saveLink}
-            download={download.filename}
-            title={`Save ${label}`}
-            aria-label={`Save ${label}`}
-          >
-            <Icon size={15} className="shrink-0" aria-hidden />
-            <span className="truncate">{label}</span>
-            <span className="message-file-save">Save</span>
-          </a>
-        ) : (
+        <div className={'message-file' + (download ? ' message-file-ready' : '')}>
           <button
             type="button"
-            className="message-file"
-            onClick={() => void prepare()}
-            aria-busy={status === 'loading'}
-            title={`Download ${label}`}
-            aria-label={`Prepare download for ${label}`}
+            ref={nameButton}
+            className="message-file-name"
+            onClick={() => {
+              if (preview) preview(nameButton.current)
+              else if (download) saveLink.current?.click()
+              else void prepare()
+            }}
+            title={`${preview ? 'Preview' : download ? 'Save' : 'Download'} ${label}`}
           >
             <Icon size={15} className="shrink-0 text-muted" aria-hidden />
             <span className="truncate">{label}</span>
-            {status === 'loading' ? (
-              <LoaderCircle size={13} className="shrink-0 animate-spin text-muted" aria-hidden />
-            ) : (
-              <Download size={13} className="message-file-action" aria-hidden />
-            )}
           </button>
-        )}
+          {download ? (
+            <a
+              className="message-file-save"
+              href={download.url}
+              ref={saveLink}
+              download={download.filename}
+              aria-label={`Save ${label}`}
+            >
+              Save
+            </a>
+          ) : (
+            <button
+              type="button"
+              className="message-file-action"
+              onClick={() => void prepare()}
+              aria-busy={status === 'loading'}
+              title={`Download ${label}`}
+              aria-label={`Prepare download for ${label}`}
+            >
+              {status === 'loading' ? (
+                <LoaderCircle size={13} className="animate-spin" aria-hidden />
+              ) : (
+                <Download size={13} aria-hidden />
+              )}
+            </button>
+          )}
+        </div>
         {status === 'error' && (
           <Notice>{'Could not prepare this attachment. It may be over the 8 MB limit.'}</Notice>
         )}
