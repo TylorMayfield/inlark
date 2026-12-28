@@ -189,22 +189,20 @@ export const bundleLimit = 5
 export type OpenParts = ReadonlySet<string>
 export const bundlePart = (section: string, key: string) => `${section}:${key}`
 
-/** The messages with a row on screen, so selecting everything never reaches hidden mail. */
+/** The messages with a row on screen, so selecting everything never reaches hidden mail.
+ * Newsletters have a page of their own. */
 export function visibleMessages(inbox: ImportantInbox, open: OpenParts): NativeMessage[] {
-  const shown = (section: 'updates' | 'newsletters') =>
-    inbox[section]
-      .slice(0, open.has(`all:${section}`) ? undefined : bundleLimit)
-      .flatMap((bundle) =>
-        bundle.messages.length === 1 || open.has(bundlePart(section, bundle.key))
-          ? bundle.messages
-          : [],
-      )
   return [
     ...inbox.important
       .slice(0, open.has('all:important') ? undefined : importantLimit)
       .map(({ message }) => message),
     ...inbox.other,
-    ...shown('updates'),
-    ...shown('newsletters'),
+    ...inbox.updates
+      .slice(0, open.has('all:updates') ? undefined : bundleLimit)
+      .flatMap((bundle) =>
+        bundle.messages.length === 1 || open.has(bundlePart('updates', bundle.key))
+          ? bundle.messages
+          : [],
+      ),
   ]
 }

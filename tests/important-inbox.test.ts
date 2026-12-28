@@ -131,9 +131,9 @@ describe('the important-first inbox', () => {
     ])
   })
 
-  it('counts only rows on screen as visible', () => {
+  it('counts only rows on screen as visible, and leaves newsletters to their own page', () => {
     const ids = (open: string[]) => visibleMessages(inbox, new Set(open)).map(({ id }) => id)
-    expect(ids([])).toEqual(['unread', 'read', 'hello', 'weekly'])
-    expect(ids(['updates:github.com'])).toEqual(['unread', 'read', 'hello', 'pr2', 'pr1', 'weekly'])
+    expect(ids([])).toEqual(['unread', 'read', 'hello'])
+    expect(ids(['updates:github.com'])).toEqual(['unread', 'read', 'hello', 'pr2', 'pr1'])
   })
 })

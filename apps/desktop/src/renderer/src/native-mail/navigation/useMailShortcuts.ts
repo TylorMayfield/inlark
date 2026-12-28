@@ -25,6 +25,8 @@ export function useMailShortcuts(options: {
   reply?: (mode: 'reply' | 'replyAll', focusedId?: string) => void
   /** Tracks the focused row, the selection or the open message. */
   track?: (focusedId?: string) => void
+  /** Opens the newsletters waiting to be read, from the list that offers them. */
+  catchUp?: () => void
   codex?: () => void
   undo?: () => void
   /** Moves to the next or previous message while an open one covers the list. */
@@ -118,7 +120,9 @@ export function useMailShortcuts(options: {
               ? state.reply?.bind(null, replyKeys[key])
               : key === 't'
                 ? state.track
-                : undefined
+                : key === 'c'
+                  ? state.catchUp
+                  : undefined
       if (act) {
         if (event.repeat) return
         const focusedRow = document.activeElement?.closest('.native-mail-row')

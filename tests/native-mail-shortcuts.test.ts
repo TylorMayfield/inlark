@@ -78,6 +78,21 @@ describe('native mail delete shortcut', () => {
     expect(trash).toHaveBeenCalledExactlyOnceWith(undefined)
   })
 
+  it('opens the newsletters with C, and only from the list that offers them', () => {
+    const catchUp = vi.fn()
+    mount({ catchUp })
+    expect(press('c').preventDefault).toHaveBeenCalledOnce()
+    expect(catchUp).toHaveBeenCalledOnce()
+    press('c', { target: new ElementStub('input') })
+    press('c', { metaKey: true })
+    expect(catchUp).toHaveBeenCalledOnce()
+  })
+
+  it('leaves C alone when there is nothing to catch up on', () => {
+    mount()
+    expect(press('c').preventDefault).not.toHaveBeenCalled()
+  })
+
   it('closes the open email with Escape, including from a focused field', () => {
     const closeReader = vi.fn()
     mount({ closeReader })

@@ -32,6 +32,9 @@ export const nativeMailKeys = {
   /** Outside the account's scope: changing a message says nothing about who the user writes to. */
   correspondents: (accountId: string) =>
     ['native-mail-correspondents', 'gmail', accountId] as const,
+  /** Outside the account's scope too: archiving mail must not look every sender up again. */
+  senderHistory: (accountId: string, sender?: string) =>
+    ['native-mail-sender-history', 'gmail', accountId, ...(sender ? [sender] : [])] as const,
 }
 
 /** Conversations one mailbox page shows. */
@@ -270,10 +273,14 @@ export class NativeMailCache {
       this.generations.set(accountId, (this.generations.get(accountId) ?? 0) + 1)
       await this.client.cancelQueries({ queryKey: nativeMailScope(provider, accountId) })
       this.client.removeQueries({ queryKey: nativeMailScope(provider, accountId) })
-      if (provider === 'gmail') {
-        await this.client.cancelQueries({ queryKey: nativeMailKeys.correspondents(accountId) })
-        this.client.removeQueries({ queryKey: nativeMailKeys.correspondents(accountId) })
-      }
+      if (provider === 'gmail')
+        for (const queryKey of [
+          nativeMailKeys.correspondents(accountId),
+          nativeMailKeys.senderHistory(accountId),
+        ]) {
+          await this.client.cancelQueries({ queryKey })
+          this.client.removeQueries({ queryKey })
+        }
       const timer = this.pending.get(accountId)
       if (timer) clearTimeout(timer)
       this.pending.delete(accountId)

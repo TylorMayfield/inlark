@@ -2,6 +2,7 @@ import { Archive, ChevronDown, ChevronRight } from '@inlark/ui/icons'
 import { IconButton } from '@inlark/ui'
 import { useCallback, useSyncExternalStore, type ReactNode } from 'react'
 import { nativeMailKeys } from '../../native-mail-cache'
+import { CatchUpEntry } from '../catch-up/CatchUpEntry'
 import type { NativeBody, NativeMessage } from '../contracts'
 import { messageSnippet } from '../formatting'
 import { useNativeMailCache } from '../runtime'
@@ -200,7 +201,7 @@ function BundleRow({
   )
 }
 
-/** Mail that needs the user first, and everything automated grouped by who sent it. */
+/** Mail that needs the user first, then updates by who sent them, then newsletters to catch up on. */
 export function ImportantInbox({
   tracking,
   inbox,
@@ -208,6 +209,7 @@ export function ImportantInbox({
   toggle,
   row,
   archive,
+  catchUp,
   beyond,
   showAll,
 }: {
@@ -219,6 +221,8 @@ export function ImportantInbox({
   row: (message: NativeMessage, reason?: ImportanceReason) => ReactNode
   /** Absent when this account or folder can't archive. */
   archive?: (messages: NativeMessage[]) => void
+  /** Opens the page for reading newsletters. */
+  catchUp: () => void
   /** How many older conversations this view doesn't cover. */
   beyond: number
   showAll: () => void
@@ -227,10 +231,9 @@ export function ImportantInbox({
     ? inbox.important
     : inbox.important.slice(0, importantLimit)
   const importantHidden = inbox.important.length - importantShown.length
-  const automated = [
-    ['updates', 'Updates', 'service'],
-    ['newsletters', 'Newsletters', 'sender'],
-  ] as const
+  const updates = conversations(inbox.updates)
+  const updatesShown = open.has('all:updates') ? inbox.updates : inbox.updates.slice(0, bundleLimit)
+  const updatesHidden = inbox.updates.length - updatesShown.length
   return (
     <div className="important-inbox">
       {tracking}
@@ -257,55 +260,51 @@ export function ImportantInbox({
           <ul>{inbox.other.map((message) => row(message))}</ul>
         </section>
       )}
-      {automated.map(([section, title, noun]) => {
-        const bundles = inbox[section]
-        if (!bundles.length) return null
-        const messages = conversations(bundles)
-        const shown = open.has(`all:${section}`) ? bundles : bundles.slice(0, bundleLimit)
-        const hidden = bundles.length - shown.length
-        return (
-          <section key={section} aria-label={title}>
-            <SectionHeading
-              title={title}
-              detail={`${messages.length.toLocaleString()} from ${count(bundles.length, noun)}`}
-              action={
-                archive && (
-                  <button
-                    type="button"
-                    className="shrink-0 rounded-md px-2 py-1 text-xs text-muted hover:bg-hover hover:text-foreground focus-visible:outline-2"
-                    title={`Archive ${count(messages.length, 'conversation')} in ${title}`}
-                    onClick={() => archive(messages)}
-                  >
-                    Archive all {messages.length}
-                  </button>
-                )
-              }
-            />
-            <ul>
-              {shown.map((bundle) => {
-                if (bundle.messages.length === 1) return row(bundle.messages[0])
-                const part = bundlePart(section, bundle.key)
-                return (
-                  <BundleRow
-                    key={bundle.key}
-                    bundle={bundle}
-                    open={open.has(part)}
-                    toggle={() => toggle(part)}
-                    archive={archive && (() => archive(bundle.messages))}
-                  >
-                    {bundle.messages.map((message) => row(message))}
-                  </BundleRow>
-                )
-              })}
-            </ul>
-            {hidden > 0 && (
-              <ShowMore part={section} onClick={() => toggle(`all:${section}`)}>
-                Show {count(hidden, `more ${noun}`)}
-              </ShowMore>
-            )}
-          </section>
-        )
-      })}
+      {updates.length > 0 && (
+        <section aria-label="Updates">
+          <SectionHeading
+            title="Updates"
+            detail={`${updates.length.toLocaleString()} from ${count(inbox.updates.length, 'service')}`}
+            action={
+              archive && (
+                <button
+                  type="button"
+                  className="shrink-0 rounded-md px-2 py-1 text-xs text-muted hover:bg-hover hover:text-foreground focus-visible:outline-2"
+                  title={`Archive ${count(updates.length, 'conversation')} in Updates`}
+                  onClick={() => archive(updates)}
+                >
+                  Archive all {updates.length}
+                </button>
+              )
+            }
+          />
+          <ul>
+            {updatesShown.map((bundle) => {
+              if (bundle.messages.length === 1) return row(bundle.messages[0])
+              const part = bundlePart('updates', bundle.key)
+              return (
+                <BundleRow
+                  key={bundle.key}
+                  bundle={bundle}
+                  open={open.has(part)}
+                  toggle={() => toggle(part)}
+                  archive={archive && (() => archive(bundle.messages))}
+                >
+                  {bundle.messages.map((message) => row(message))}
+                </BundleRow>
+              )
+            })}
+          </ul>
+          {updatesHidden > 0 && (
+            <ShowMore part="updates" onClick={() => toggle('all:updates')}>
+              Show {count(updatesHidden, 'more service')}
+            </ShowMore>
+          )}
+        </section>
+      )}
+      {inbox.newsletters.length > 0 && (
+        <CatchUpEntry newsletters={inbox.newsletters} open={catchUp} />
+      )}
       {beyond > 0 && (
         <p data-mail-motion="older" className="px-5 py-5 text-xs text-muted">
           This view covers your latest conversations.{' '}

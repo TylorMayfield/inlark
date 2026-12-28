@@ -70,6 +70,7 @@ export function MailboxPane({
       open: OpenParts
       toggle: (part: string) => void
       archive?: (messages: NativeMessage[]) => void
+      catchUp: () => void
       beyond: number
       tracking?: TrackingView
     }

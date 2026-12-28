@@ -72,6 +72,7 @@ import {
   type NativeMessage,
   type NativeSession,
 } from '../contracts'
+import { CatchUp, catchUpPreference } from '../catch-up/CatchUp'
 import { AddAccountForm } from '../accounts/AddAccountForm'
 import { mergeMailSession, removeMailAccount } from '../accounts/sessions'
 import { useFollowUps } from '../follow-ups/useFollowUps'
@@ -214,6 +215,7 @@ export function MailWorkspace({
   const showProjects = panel === 'projects'
   const showContacts = panel === 'contacts'
   const showDrafts = panel === 'drafts'
+  const catchUpOpen = panel === 'catch-up'
   const messageList = useRef<HTMLDivElement>(null)
   const [inboxMode, setInboxMode] = useSavedPreference<SmartMode>(
     'workspace',
@@ -738,6 +740,7 @@ export function MailWorkspace({
     showDrafts,
     showOutbox,
     showFollowUps,
+    catchUpOpen,
     compose,
     calendarOpen,
   ])
@@ -1202,7 +1205,11 @@ export function MailWorkspace({
   useMailShortcuts({
     calendarOpen,
     settingsOpen,
-    canSearch: !!folderId && (!panel || showFollowUps || showOutbox) && !compose && !disconnecting,
+    canSearch:
+      !!folderId &&
+      (!panel || showFollowUps || showOutbox || catchUpOpen) &&
+      !compose &&
+      !disconnecting,
     canCompose,
     canNavigateList: !compose && !panel && !settingsOpen,
     list: messageList,
@@ -1254,10 +1261,22 @@ export function MailWorkspace({
             else if (focused) editTracking(focused)
           }
         : undefined,
+    catchUp:
+      important.inbox?.newsletters.length && !homeActive && !selected && !disconnecting
+        ? () => openPanel('catch-up')
+        : undefined,
     codex: !compose && !disconnecting ? codexControls?.open : undefined,
     undo: !compose && !disconnecting ? () => mailCache.activity.undoLatest(accountId) : undefined,
   })
 
+  /** Goes back to the inbox, onto the line the newsletters opened from while it is there. */
+  function closeCatchUp() {
+    navigation.closePanel()
+    requestAnimationFrame(() => {
+      const entry = messageList.current?.querySelector<HTMLElement>('[data-mail-bundle="catch-up"]')
+      ;(entry ?? messageList.current)?.focus({ preventScroll: true })
+    })
+  }
   /** Opens the topic an email is in, or offers to put it in one. */
   function editTracking(message: NativeMessage) {
     const topic = tracking.find(message)
@@ -1530,6 +1549,7 @@ export function MailWorkspace({
       await mailCache.remove(provider, [accountId])
       forgetSavedPreference(accountId, senderRulesPreference)
       forgetSavedPreference(accountId, trackingPreference)
+      forgetSavedPreference(accountId, catchUpPreference)
       const remaining = removeMailAccount(session, accountId)
       if (updateSession) updateSession(remaining)
       else leave()
@@ -1767,6 +1787,7 @@ export function MailWorkspace({
     !showProjects &&
     !showContacts &&
     !(showDrafts && !compose) &&
+    !catchUpOpen &&
     (!homeActive || readerOpen)
   const workspaceContext = useContextMenuTrigger(
     [
@@ -2089,7 +2110,7 @@ export function MailWorkspace({
                   folderId={folderId}
                   activeFolder={activeFolder}
                   showProjects={showProjects}
-                  readerOpen={readerOpen}
+                  readerOpen={readerOpen || catchUpOpen}
                   list={list}
                   loading={mailListPending}
                   refreshingMail={refreshingMail}
@@ -2124,6 +2145,7 @@ export function MailWorkspace({
                         rowActions && canArchive && !disconnecting
                           ? (messages) => void changeSelection('archive', messages)
                           : undefined,
+                      catchUp: () => openPanel('catch-up'),
                       beyond: Math.max(0, (fetchedPage?.total ?? 0) - entries.length),
                     },
                   }}
@@ -2182,6 +2204,30 @@ export function MailWorkspace({
                     ) : undefined
                   }
                 />
+                {catchUpOpen && important.inbox && (
+                  <CatchUp
+                    key={accountId}
+                    accountId={accountId}
+                    client={client}
+                    allMailId={allMailId}
+                    newsletters={important.inbox.newsletters}
+                    mail={entries}
+                    active={!settingsOpen && !calendarOpen && !sidebar.open && !disconnecting}
+                    close={closeCatchUp}
+                    keep={
+                      rowActions && !disconnecting
+                        ? (item) => void changeMessage('star', item)
+                        : undefined
+                    }
+                    archive={
+                      rowActions && canArchive && !disconnecting
+                        ? (messages) => void changeSelection('archive', messages)
+                        : undefined
+                    }
+                    opened={markOpened}
+                    undo={() => mailCache.activity.undoLatest(accountId)}
+                  />
+                )}
                 {compose && !replying ? (
                   composer ? null : (
                     <section className="p-5">
