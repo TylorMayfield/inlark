@@ -6,6 +6,7 @@ import {
   Calendar,
   ChevronLeft,
   ChevronRight,
+  Eye,
   FolderInput,
   Link2,
   MailForward,
@@ -16,9 +17,11 @@ import {
   Reply,
   ReplyAll,
   Search,
+  SlidersHorizontal,
   SquarePen,
   Terminal,
   Trash2,
+  X,
 } from '@inlark/ui/icons'
 import {
   useCallback,
@@ -38,7 +41,7 @@ import { GmailDraftsPanel } from '../../GmailDraftsPanel'
 import { Home } from '../../Home'
 import { MailActivityStatus, MailProblem } from '../../MailActivityStatus'
 import { nativeMessageMenu, type MessageRowActions } from '../../NativeMessageRow'
-import { ProjectLinkDialog, ProjectsPanel } from '../../Projects'
+import { ProjectLinkDialog, ProjectsPanel, projectCommands } from '../../Projects'
 import { forgetSavedPreference, useSavedPreference } from '../../saved-preference'
 import { SenderCleanupDialog, SenderCleanupPanel, useSenderCleanup } from '../../SenderCleanup'
 import { CodexEmailBridge, makeCodexEmailContext } from '../../codex-email'
@@ -115,7 +118,7 @@ import { button, muted } from '../controls'
 import { addresses, messageText, when } from '../formatting'
 import { RowUnsubscribeButton } from '../inbox/RowUnsubscribeButton'
 import { SortingLine } from '../inbox/ImportantInbox'
-import { importantWindow, placeMessage } from '../inbox/importance'
+import { actionReason, importantWindow, placeMessage } from '../inbox/importance'
 import {
   senderRulesPreference,
   useImportantInbox,
@@ -127,6 +130,15 @@ import { useNativeMailCache, useNativeMailServices } from '../runtime'
 import { ScheduledOutbox } from '../scheduled/ScheduledOutbox'
 import type { SettingsSection } from '../settings/SettingsScreen'
 import { useInboxStyle } from '../settings/inbox-style'
+import { EditTopicDialog, TrackDialog } from '../tracking/TrackDialog'
+import { TrackedLine, type TrackingView } from '../tracking/TrackingSection'
+import {
+  threadKeyOf,
+  visibleTopicRows,
+  type TrackedRow,
+  type TrackedTopic,
+} from '../tracking/tracking'
+import { trackingPreference, useTracking } from '../tracking/useTracking'
 import { useUnsubscribe } from '../use-unsubscribe'
 import { useCodexMailbox } from '../use-codex-mailbox'
 import type { CalendarRequest } from '../../calendar'
@@ -252,6 +264,10 @@ export function MailWorkspace({
     emailId: string
     kind: 'project' | 'cleanup'
   }>()
+  /** Emails about to be tracked, or the topic being edited. */
+  const [trackDialog, setTrackDialog] = useState<
+    { accountId: string } & ({ messages: NativeMessage[] } | { topicId: string })
+  >()
   const optionsTrigger = useRef<HTMLButtonElement>(null)
   const followUpTrigger = useRef<HTMLButtonElement>(null)
   const followUpEditor = useRef<HTMLDivElement>(null)
@@ -643,18 +659,37 @@ export function MailWorkspace({
   const regularEntries = followUpMessageFilter(entries, dueInInbox)
   const inboxGroups = smartMode === 'classic' ? messageGroups(regularEntries) : []
   const smart = smartMode === 'unread' ? unreadGroups(regularEntries, rules) : []
+  const allMailId = gmailScope.all ? gmailScope.id : undefined
+  const tracking = useTracking({
+    enabled: provider === 'gmail' && !disconnecting,
+    store: projectCommands,
+    client,
+    accountId,
+    allMailId,
+    inbox: canUseSmart && fetchedPage && page === 0 ? fetchedPage.emails : undefined,
+    searching: importantFirst && !homeActive && !disconnecting,
+  })
+  const tracked = new Set(
+    tracking.topics.flatMap(({ rows }) => rows.map(({ message }) => message.threadId)),
+  )
   const important = useImportantInbox({
     enabled: importantFirst,
     client,
     accountId,
     ownAddress: account?.name,
     sentFolderId: folders.find((item) => item.role === 'sent')?.id,
-    messages: regularEntries,
+    messages: tracked.size
+      ? regularEntries.filter((item) => !tracked.has(item.threadId))
+      : regularEntries,
     rules,
     now: Math.max(followUpNow, list.updatedAt),
   })
+  const topicRows = importantFirst ? visibleTopicRows(tracking.topics, important.open) : []
   const selectableEntries = importantFirst
-    ? important.visible
+    ? [
+        ...topicRows.filter(({ place }) => place === 'inbox').map(({ message }) => message),
+        ...important.visible,
+      ]
     : smartMode === 'classic'
       ? regularEntries
       : smart.flatMap(([, items]) => items)
@@ -674,6 +709,11 @@ export function MailWorkspace({
     compose,
     calendarOpen,
   ])
+  // Projects can be renamed or removed on their own screen.
+  const reloadTracking = tracking.reload
+  useEffect(() => {
+    if (!showProjects) reloadTracking()
+  }, [showProjects, reloadTracking])
   const prepareRemoval = useMailRemovalMotion(messageList, selectionScope)
   const selection = useMailSelection({
     scope: selectionScope,
@@ -693,7 +733,7 @@ export function MailWorkspace({
   } = selection
   const mailActionBusy = bulkBusy || pendingChanges.length > 0
   const messageFocus = useMessageFocus(messageList, accountId, queryFolder, pendingChanges)
-  const { changeSelection, changeMessage, markOpened } = useMailActions({
+  const mailActions = useMailActions({
     accountId,
     provider,
     writable: account?.isReadOnly === false,
@@ -711,13 +751,42 @@ export function MailWorkspace({
     canArchive,
     prepareRemoval,
   })
+  const { markOpened } = mailActions
+  const selectedItem = entries.find((item) => item.id === selected)
+  const selectedElsewhere = tracking.topics
+    .flatMap(({ rows }) => rows)
+    .find(({ message, place }) => place === 'elsewhere' && message.id === selected)?.message
+  /** The open message under Gmail's own conversation id, which its text alone doesn't have. */
+  const opened: NativeMessage | undefined =
+    selectedItem ??
+    selectedElsewhere ??
+    (message.value && {
+      ...message.value,
+      threadId: conversation.value?.messages[0]?.threadId ?? message.value.threadId,
+    })
+  // Tracked mail stays in its topic after archiving, but not after it is thrown away.
+  const changeMessage: typeof mailActions.changeMessage = (action, row, originFolder) => {
+    const target = row ?? opened
+    const done = mailActions.changeMessage(action, row, originFolder)
+    if (action === 'trash' && target) tracking.trashed([target])
+    return done
+  }
+  const changeSelection: typeof mailActions.changeSelection = (action, items) => {
+    const targets = items ?? checkedEntries
+    const done = mailActions.changeSelection(action, items)
+    if (action === 'trash') tracking.trashed(targets)
+    return done
+  }
   // Once for each time a message is opened, so marking it unread again while reading sticks.
   const markedOpen = useRef('')
   useEffect(() => {
     if (!selected) markedOpen.current = ''
     if (!selected || message.value?.id !== selected || markedOpen.current === threadKey) return
     markedOpen.current = threadKey
-    markOpened(message.value)
+    markOpened(
+      message.value,
+      selectedElsewhere && allMailId ? { row: selectedElsewhere, folderId: allMailId } : undefined,
+    )
   })
   useEffect(() => {
     if (held.current) return
@@ -739,8 +808,12 @@ export function MailWorkspace({
     contextMenu: (item) => {
       const open = () => chooseMessage(item.id)
       if (!checkedIds.has(item.id) || !checkedEntries.length)
-        return [...nativeMessageMenu(item, rowActions, open), ...senderMenu(item)]
-      return nativeMessageMenu(
+        return [
+          ...nativeMessageMenu(item, rowActions, open),
+          ...trackMenu(item),
+          ...senderMenu(item),
+        ]
+      const selectionMenu = nativeMessageMenu(
         {
           ...item,
           keywords: {
@@ -761,10 +834,21 @@ export function MailWorkspace({
         },
         open,
       )
+      return checkedEntries.length > 1
+        ? [
+            ...selectionMenu,
+            { separator: true },
+            {
+              label: `Track ${checkedEntries.length} conversations…`,
+              icon: <Eye size={14} />,
+              shortcut: 'T',
+              onSelect: () => startTracking(checkedEntries),
+            },
+          ]
+        : [...selectionMenu, ...trackMenu(item)]
     },
   }
   const reminder = followUps.find((item) => item.id === activeFollowUp || item.emailId === selected)
-  const selectedItem = entries.find((item) => item.id === selected)
   const sidebar = useSidebarDrawer(settingsOpen)
   const readerOpen = compose || !!selected
   // The notch is cut from the card's corner, and there is only a card beside an open sidebar.
@@ -842,6 +926,108 @@ export function MailWorkspace({
         : []),
     ]
   }
+  function startTracking(messages: NativeMessage[]) {
+    if (messages.length && tracking.ready) setTrackDialog({ accountId, messages })
+    else if (messages.length) setProblem('Your tracked emails couldn’t be loaded. Try again.')
+  }
+  async function stopTracking(message: NativeMessage, name: string) {
+    try {
+      await tracking.remove(message)
+      setNotice(`Removed from ${name}.`)
+    } catch {
+      setProblem(`Could not remove that email from ${name}. Try again.`)
+    }
+  }
+  function trackMenu(message: NativeMessage): ContextMenuEntry[] {
+    if (provider !== 'gmail' || !threadKeyOf(message.threadId)) return []
+    const topic = tracking.find(message)
+    return [
+      { separator: true },
+      topic
+        ? {
+            label: `Remove from ${topic.name}`,
+            icon: <X size={14} />,
+            onSelect: () => stopTracking(message, topic.name),
+          }
+        : {
+            label: 'Track…',
+            icon: <Eye size={14} />,
+            shortcut: 'T',
+            onSelect: () => startTracking([message]),
+          },
+    ]
+  }
+  function stopTopic(topic: Pick<TrackedTopic, 'id' | 'name'>) {
+    tracking.stop(topic.id)
+    setNotice(`Stopped tracking ${topic.name}. You can find it in Projects.`)
+  }
+  async function openTracked(topic: TrackedTopic, { message, place }: TrackedRow) {
+    if (place !== 'linked') return chooseMessage(message.id)
+    const from = accountId
+    try {
+      const id = await projectCommands.open(from, topic.id, threadKeyOf(message.threadId) ?? '')
+      if (readerIdentity.current.accountId === from && !readerIdentity.current.selected)
+        chooseMessage(id)
+    } catch {
+      setProblem('Could not find that conversation. It may have been deleted.')
+    }
+  }
+  const trackingView: TrackingView | undefined =
+    importantFirst && (tracking.topics.length > 0 || tracking.problem)
+      ? {
+          topics: tracking.topics,
+          problem: tracking.problem,
+          retry: tracking.reload,
+          selected,
+          attention: (item) =>
+            actionReason(
+              item,
+              rules.get(smartSender(item))?.category ?? item.smartCategory ?? 'people',
+              followUpNow,
+            )?.label,
+          openRow: (topic, row) => void openTracked(topic, row),
+          rowMenu: (topic, row) => [
+            {
+              label: 'Open message',
+              icon: <MailOpen size={14} />,
+              onSelect: () => openTracked(topic, row),
+            },
+            { separator: true },
+            {
+              label: `Remove from ${topic.name}`,
+              icon: <X size={14} />,
+              onSelect: () => stopTracking(row.message, topic.name),
+            },
+          ],
+          topicMenu: (topic) => {
+            const unread = topic.rows
+              .filter(({ message, place }) => place === 'inbox' && !message.keywords?.$seen)
+              .map(({ message }) => message)
+            return [
+              ...(rowActions && unread.length
+                ? [
+                    {
+                      label: 'Mark all as read',
+                      icon: <MailOpen size={14} />,
+                      onSelect: () => changeSelection('read', unread),
+                    },
+                  ]
+                : []),
+              {
+                label: 'Edit topic…',
+                icon: <SlidersHorizontal size={14} />,
+                onSelect: () => setTrackDialog({ accountId, topicId: topic.id }),
+              },
+              {
+                label: 'Stop tracking',
+                icon: <X size={14} />,
+                onSelect: () => stopTopic(topic),
+              },
+            ]
+          },
+        }
+      : undefined
+  const openedTopic = opened && provider === 'gmail' ? tracking.find(opened) : undefined
   const canCompose = account?.isReadOnly === false && !compose && !disconnecting && !settingsOpen
   const codexEmail = useContext(CodexEmailBridge)
   const codexControls = useCodexControls()
@@ -894,7 +1080,9 @@ export function MailWorkspace({
   // Reading a message can move it to another group. Next and previous keep to the order the
   // list had when the first one was opened.
   const readingOrder = useRef<string[]>([])
-  const listed = selectableEntries.map((item) => item.id)
+  const listed = importantFirst
+    ? [...topicRows.map(({ message }) => message.id), ...important.visible.map(({ id }) => id)]
+    : selectableEntries.map((item) => item.id)
   const order = selected && readingOrder.current.includes(selected) ? readingOrder.current : listed
   const position = order.indexOf(selected)
   const neighbourId = (direction: 1 | -1) => {
@@ -981,10 +1169,30 @@ export function MailWorkspace({
       provider === 'gmail' && canCompose
         ? (mode, focusedId) => void respondTo(mode, focusedId)
         : undefined,
+    track:
+      provider === 'gmail' && !disconnecting
+        ? (focusedId) => {
+            const focused = focusedId ? entries.find((entry) => entry.id === focusedId) : opened
+            if (checkedEntries.length) startTracking(checkedEntries)
+            else if (focused) editTracking(focused)
+          }
+        : undefined,
     codex: !compose && !disconnecting ? codexControls?.open : undefined,
     undo: !compose && !disconnecting ? () => mailCache.activity.undoLatest(accountId) : undefined,
   })
 
+  /** Opens the topic an email is in, or offers to put it in one. */
+  function editTracking(message: NativeMessage) {
+    const topic = tracking.find(message)
+    if (topic) setTrackDialog({ accountId, topicId: topic.id })
+    else if (threadKeyOf(message.threadId)) startTracking([message])
+  }
+  function closeTrackDialog() {
+    const ids = trackDialog && 'messages' in trackDialog ? trackDialog.messages : []
+    setTrackDialog(undefined)
+    if (selected) requestAnimationFrame(() => optionsTrigger.current?.focus())
+    else if (ids.length) focusRow(...ids.map(({ id }) => id))
+  }
   function chooseMessage(id: string) {
     setMessageDialog(undefined)
     if (id) clearSelection()
@@ -1234,6 +1442,7 @@ export function MailWorkspace({
       await client.disconnect(accountId)
       await mailCache.remove(provider, [accountId])
       forgetSavedPreference(accountId, senderRulesPreference)
+      forgetSavedPreference(accountId, trackingPreference)
       const remaining = removeMailAccount(session, accountId)
       if (updateSession) updateSession(remaining)
       else leave()
@@ -1314,6 +1523,7 @@ export function MailWorkspace({
           message.value,
           rowActions ? { ...rowActions, run: (action) => void changeMessage(action) } : undefined,
         ),
+        ...(opened ? trackMenu(opened) : []),
         ...(selectedItem ? senderMenu(selectedItem) : []),
         ...(unsubscribeTarget
           ? [
@@ -1416,6 +1626,17 @@ export function MailWorkspace({
             disabled: readerActionDisabled,
             onSelect: () => void changeMessage('read'),
           },
+          ...(opened && threadKeyOf(opened.threadId)
+            ? [
+                {
+                  id: 'track',
+                  label: openedTopic ? `Tracked in ${openedTopic.name} (T)` : 'Track (T)',
+                  icon: <Eye size={16} aria-hidden />,
+                  disabled: disconnecting,
+                  onSelect: () => editTracking(opened),
+                },
+              ]
+            : []),
           ...(draftSupport.value === true
             ? [
                 {
@@ -1823,6 +2044,7 @@ export function MailWorkspace({
                       inbox: important.inbox,
                       open: important.open,
                       toggle: important.toggle,
+                      tracking: trackingView,
                       archive:
                         rowActions && canArchive && !disconnecting
                           ? (messages) => void changeSelection('archive', messages)
@@ -1935,7 +2157,15 @@ export function MailWorkspace({
                   >
                     {message.value && (
                       <>
-                        {importantFirst && selectedItem && (
+                        {openedTopic && (
+                          <TrackedLine
+                            name={openedTopic.name}
+                            remove={() => {
+                              if (opened) void stopTracking(opened, openedTopic.name)
+                            }}
+                          />
+                        )}
+                        {importantFirst && selectedItem && !openedTopic && (
                           <SortingLine
                             place={placeMessage(selectedItem, important.context)}
                             setImportant={(priority) =>
@@ -2086,6 +2316,35 @@ export function MailWorkspace({
             </nav>
           )}
       </footer>
+      {trackDialog?.accountId === accountId &&
+        ('messages' in trackDialog ? (
+          <TrackDialog
+            tracking={tracking}
+            messages={trackDialog.messages}
+            inbox={canUseSmart ? regularEntries : []}
+            ownAddress={account?.name}
+            close={closeTrackDialog}
+            onTracked={(name) => {
+              clearSelection()
+              setNotice(`Tracking in ${name}.`)
+            }}
+          />
+        ) : (
+          tracking.topics
+            .filter(({ id }) => id === trackDialog.topicId)
+            .map((topic) => (
+              <EditTopicDialog
+                key={topic.id}
+                tracking={tracking}
+                topic={topic}
+                close={closeTrackDialog}
+                onStop={() => {
+                  closeTrackDialog()
+                  stopTopic(topic)
+                }}
+              />
+            ))
+        ))}
       {messageDialog?.accountId === accountId &&
         messageDialog.emailId === selected &&
         message.value &&
@@ -2100,6 +2359,7 @@ export function MailWorkspace({
             onLinked={(name) => {
               setNotice('Conversation linked to ' + name + '.')
               setProjectRevision((value) => value + 1)
+              tracking.reload()
             }}
           />
         ) : cleanupEnabled ? (

@@ -202,6 +202,7 @@ function BundleRow({
 
 /** Mail that needs the user first, and everything automated grouped by who sent it. */
 export function ImportantInbox({
+  tracking,
   inbox,
   open,
   toggle,
@@ -210,6 +211,8 @@ export function ImportantInbox({
   beyond,
   showAll,
 }: {
+  /** The tracked topics, above everything else while there are any. */
+  tracking?: ReactNode
   inbox: Inbox
   open: OpenParts
   toggle: (part: string) => void
@@ -230,13 +233,17 @@ export function ImportantInbox({
   ] as const
   return (
     <div className="important-inbox">
+      {tracking}
       <section aria-label="Important">
+        {tracking && <SectionHeading title="Important" />}
         {importantShown.length ? (
-          <ul className="pt-2">
+          <ul className={tracking ? undefined : 'pt-2'}>
             {importantShown.map((entry) => row(entry.message, entry.reason))}
           </ul>
         ) : (
-          <p className="px-5 pt-6 pb-2 text-[13px] text-muted">Nothing needs you right now.</p>
+          <p className={`px-5 pb-2 text-[13px] text-muted ${tracking ? 'pt-1' : 'pt-6'}`}>
+            {tracking ? 'Nothing else needs you right now.' : 'Nothing needs you right now.'}
+          </p>
         )}
         {importantHidden > 0 && (
           <ShowMore part="important" onClick={() => toggle('all:important')}>

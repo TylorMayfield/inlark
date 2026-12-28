@@ -101,6 +101,7 @@ export function NativeMessageRow({
   selection,
   unsubscribe,
   detail,
+  menu,
 }: {
   item: NativeMessage
   picked: boolean
@@ -110,6 +111,8 @@ export function NativeMessageRow({
   unsubscribe?: ReactNode
   /** A second line in place of the preview, such as why the message is important. */
   detail?: ReactNode
+  /** The whole menu, for a row whose usual actions don't apply. */
+  menu?: () => ContextMenuEntry[]
 }) {
   const unread = item.keywords !== undefined && !item.keywords.$seen
   const starred = item.keywords?.$flagged === true
@@ -118,7 +121,7 @@ export function NativeMessageRow({
   const sender = address?.name || address?.email || 'Unknown sender'
   const subject = item.subject || '(No subject)'
   const contextMenu = useContextMenuTrigger(
-    () => actions?.contextMenu?.(item) ?? nativeMessageMenu(item, actions, choose),
+    () => menu?.() ?? actions?.contextMenu?.(item) ?? nativeMessageMenu(item, actions, choose),
     selection?.checked ? 'Selected conversation actions' : 'Message actions',
   )
   const initials = (address?.name || address?.email.split('@')[0] || '')

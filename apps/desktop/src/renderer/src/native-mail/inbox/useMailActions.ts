@@ -69,12 +69,17 @@ export function useMailActions({
   }
 
   /** Marks a message as read because it was opened. Failing only leaves it unread. */
-  function markOpened(source: NativeBody) {
+  function markOpened(
+    source: NativeBody,
+    /** The row it was opened from, when that is not in the folder on screen. */
+    origin?: { row: NativeMessage; folderId: string },
+  ) {
     if (provider !== 'gmail' || !writable || disconnectingNow.current) return
-    const row = entries.find((item) => item.id === source.id)
+    const row = entries.find((item) => item.id === source.id) ?? origin?.row
     const unread = [source, row].some((item) => item?.keywords && !item.keywords.$seen)
     if (!unread) return
-    const target = nativeMessageTarget(source, queryFolder, row)
+    const folderId = row && row === origin?.row ? origin.folderId : queryFolder
+    const target = nativeMessageTarget(source, folderId, row)
     const pendingId = mailCache.changes.begin({
       accountId,
       ...target,

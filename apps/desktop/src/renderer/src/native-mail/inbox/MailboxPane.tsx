@@ -14,6 +14,7 @@ import { ImportantInbox } from './ImportantInbox'
 import type { ImportanceReason, ImportantInbox as Inbox, OpenParts } from './importance'
 import { SmartSection } from './SmartSection'
 import type { MailSelection } from './useMailSelection'
+import { TrackingSection, type TrackingView } from '../tracking/TrackingSection'
 import './important-inbox.css'
 
 export function MailboxPane({
@@ -70,6 +71,7 @@ export function MailboxPane({
       toggle: (part: string) => void
       archive?: (messages: NativeMessage[]) => void
       beyond: number
+      tracking?: TrackingView
     }
     auxiliary?: {
       active: 'follow-ups' | 'scheduled' | null
@@ -110,6 +112,9 @@ export function MailboxPane({
   } = selection
   const entries = list.value?.emails ?? []
   const auxiliary = inbox.auxiliary
+  const tracking = inbox.important?.tracking
+  // Tracked mail can live outside the inbox, so an empty inbox still shows it.
+  const showImportant = !!list.value && (entries.length > 0 || !!tracking)
   const views: MailboxView[] = [
     {
       id: 'important',
@@ -238,10 +243,20 @@ export function MailboxPane({
                 </p>
               )}
               {reminders}
-              {inbox.important && !!list.value?.emails.length && (
+              {showImportant && inbox.important && (
                 <ImportantInbox
                   key={scope}
                   {...inbox.important}
+                  tracking={
+                    tracking && (
+                      <TrackingSection
+                        view={tracking}
+                        open={inbox.important.open}
+                        toggle={inbox.important.toggle}
+                        row={row}
+                      />
+                    )
+                  }
                   row={row}
                   showAll={() => setInboxMode('classic')}
                 />
@@ -305,7 +320,7 @@ export function MailboxPane({
                   {list.errorMessage ?? 'Check your connection, then try again.'}
                 </Notice>
               )}
-              {folderId && !list.value?.emails.length && list.value && !list.error && (
+              {folderId && !list.value?.emails.length && list.value && !list.error && !tracking && (
                 <p role={search ? 'status' : undefined} className={muted + ' p-3'}>
                   {search ? 'No matching messages.' : 'No messages on this page.'}
                 </p>
