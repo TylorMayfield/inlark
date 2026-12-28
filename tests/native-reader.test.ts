@@ -5,6 +5,7 @@ import type {
   NativeBody,
   NativeMessage,
 } from '../apps/desktop/src/renderer/src/native-mail/contracts'
+import { NativeMailCache, nativeMailKeys } from '../apps/desktop/src/renderer/src/native-mail-cache'
 import { sortFiles } from '../apps/desktop/src/renderer/src/native-mail/message-files'
 import { messageSnippet } from '../apps/desktop/src/renderer/src/native-mail/formatting'
 
@@ -97,6 +98,10 @@ describe('native message reader loading feedback', async () => {
     await import('../apps/desktop/src/renderer/src/native-mail/reader/Thread')
   const { NativeReader } =
     await import('../apps/desktop/src/renderer/src/native-mail/reader/NativeReader')
+  const { AfterInvites } =
+    await import('../apps/desktop/src/renderer/src/native-mail/reader/Invites')
+  const { NativeMailProvider } =
+    await import('../apps/desktop/src/renderer/src/native-mail/runtime')
   vi.unstubAllGlobals()
 
   function render(overrides: Partial<ComponentProps<typeof NativeReader>> = {}) {
@@ -176,6 +181,34 @@ describe('native message reader loading feedback', async () => {
     expect(markup).not.toContain('message-body-loading')
   })
 
+  it('holds the text back while an invite above it is read', () => {
+    const invite = { id: '2', filename: 'invite.ics', contentType: 'text/calendar', size: 900 }
+    const wait = (saved: boolean) => {
+      const cache = new NativeMailCache({
+        read: async () => undefined,
+        write: async () => {},
+        remove: async () => {},
+      })
+      if (saved) cache.client.setQueryData(nativeMailKeys.invites('account', body.id), [])
+      return renderToStaticMarkup(
+        createElement(NativeMailProvider, {
+          services: { gmail: {} } as never,
+          cache,
+          children: createElement(AfterInvites, {
+            accountId: 'account',
+            emailId: body.id,
+            attachments: [invite],
+            children: body.textBody,
+          }),
+        }),
+      )
+    }
+    expect(wait(true)).toBe(body.textBody)
+    const markup = wait(false)
+    expect(markup).toContain('message-body-loading')
+    expect(markup).not.toContain(body.textBody)
+  })
+
   describe('earlier messages', () => {
     const past = (count: number, unread: number[] = []): NativeMessage[] =>
       Array.from({ length: count }, (_, n) => ({
@@ -199,17 +232,22 @@ describe('native message reader loading feedback', async () => {
       )
     const listed = (markup: string) => [...markup.matchAll(/<i>(.*?)<\/i>/g)].map((m) => m[1])
 
-    it('lists every message of a short thread', () => {
-      const markup = earlier(past(2))
-      expect(listed(markup)).toEqual(['past-0', 'past-1'])
-      expect(markup).not.toContain('earlier messages')
+    it('keeps the line’s space before the conversation is known', () => {
+      const markup = earlier([])
+      expect(markup).toBe('<div class="thread-earlier"></div>')
     })
 
-    it('puts all but the previous message of a long thread on one line', () => {
+    it('puts even one earlier message on the line', () => {
+      const markup = earlier(past(1))
+      expect(listed(markup)).toEqual([])
+      expect(markup).toContain('1 earlier message<')
+    })
+
+    it('puts every earlier message on one line', () => {
       const markup = earlier(past(8, [1, 2, 7]), 3)
-      expect(listed(markup)).toEqual(['past-7'])
-      expect(markup).toContain('7 earlier messages')
-      expect(markup).toContain('2 unread')
+      expect(listed(markup)).toEqual([])
+      expect(markup).toContain('8 earlier messages')
+      expect(markup).toContain('3 unread')
       expect(markup).toContain('Theo, Maya')
       expect(markup).toContain('aria-expanded="false"')
     })

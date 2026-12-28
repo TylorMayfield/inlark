@@ -9,7 +9,7 @@ import type { NativeSession } from '../contracts'
 import { senderRulesPreference } from '../inbox/useImportantInbox'
 import { validTrackingRules, type TrackingRule, type TrackingRules } from '../tracking/tracking'
 import { trackingPreference } from '../tracking/useTracking'
-import { combinedAccountId, gmailAccounts, splitId, withAccount } from './combined-ids'
+import { combinedAccountId, gmailAccounts, splitId, withAccount } from '../combined-ids'
 
 const membersPreference = 'combined-accounts'
 export const composeFromPreference = 'compose-from'

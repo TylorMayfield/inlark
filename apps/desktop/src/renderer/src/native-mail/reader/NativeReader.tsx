@@ -1,7 +1,7 @@
 import { useContextMenuTrigger, type ContextMenuEntry, Notice } from '@inlark/ui'
 import { useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react'
 import type { visibleConversation } from '../../gmail-conversation'
-import { MessageLoading } from '../../LoadingStates'
+import { MessageBodyLoading, MessageLoading } from '../../LoadingStates'
 import type { ResponseMode } from '../../mail-actions'
 import { NativeMailBody } from '../../NativeMailBody'
 import type {
@@ -13,7 +13,7 @@ import type {
 import { muted } from '../controls'
 import { addresses, messageText } from '../formatting'
 import type { CachedRemoteResult } from '../queries'
-import { MessageFiles, MessageInvites, MessagePictures } from './Invites'
+import { AfterInvites, MessageFiles, MessageInvites, MessagePictures } from './Invites'
 import { ReaderToolbar, type ReaderToolbarAction } from './ReaderToolbar'
 import { ConversationMessage, EarlierMessages, LoadThreadMessages, ThreadMessage } from './Thread'
 import { UnsubscribeButton } from './UnsubscribeButton'
@@ -110,26 +110,6 @@ export function NativeReader({
         {message.value ? (
           <>
             <h2 className="reader-subject">{message.value.subject || '(No subject)'}</h2>
-            {conversationEnabled && !conversation.value && conversation.error && (
-              <Notice
-                tone="warning"
-                className="mb-3"
-                action={
-                  conversation.retry && {
-                    label: 'Try again',
-                    run: conversation.retry,
-                    disabled: conversation.fetching,
-                  }
-                }
-              >
-                {'The rest of this conversation couldn’t be loaded. This message is still open.'}
-              </Notice>
-            )}
-            {conversation.value?.truncated && (
-              <p className="mb-3 text-xs text-muted">
-                Showing the latest 100 messages and the selected message.
-              </p>
-            )}
             <div role="group" className="min-w-0" aria-label="Conversation messages">
               <EarlierMessages
                 key={'earlier:' + selected}
@@ -138,6 +118,12 @@ export function NativeReader({
                 hidden={thread.hiddenBefore}
                 loadMore={() => loadThreadMessages('before')}
                 replyingTo={replyingTo}
+                truncated={conversation.value?.truncated}
+                problem={
+                  conversationEnabled && !conversation.value && conversation.error
+                    ? { retry: conversation.retry, retrying: conversation.fetching }
+                    : undefined
+                }
               >
                 {(item) => (
                   <ConversationMessage
@@ -194,19 +180,26 @@ export function NativeReader({
                       )
                     )}
                   </header>
-                  <NativeMailBody
-                    key={selected}
-                    html={message.value.htmlBody}
-                    text={() => messageText(body!)}
-                  />
-                  {provider === 'gmail' && (
-                    <MessagePictures
-                      key={selected + ':pictures'}
-                      accountId={accountId}
-                      emailId={selected}
-                      body={message.value}
+                  <AfterInvites
+                    key={selected + ':text'}
+                    accountId={accountId}
+                    emailId={selected}
+                    attachments={provider === 'gmail' ? message.value.attachments : undefined}
+                  >
+                    <NativeMailBody
+                      key={selected}
+                      html={message.value.htmlBody}
+                      text={() => messageText(body!)}
                     />
-                  )}
+                    {provider === 'gmail' && (
+                      <MessagePictures
+                        key={selected + ':pictures'}
+                        accountId={accountId}
+                        emailId={selected}
+                        body={message.value}
+                      />
+                    )}
+                  </AfterInvites>
                 </div>
               </ThreadMessage>
               {thread.after.map((item) => (
@@ -242,11 +235,22 @@ export function NativeReader({
           >
             {message.errorMessage}
           </Notice>
+        ) : selectedItem ? (
+          // The same shape as the finished email, so its text appears without moving the rest.
+          <>
+            <h2 className="reader-subject">{selectedItem.subject || '(No subject)'}</h2>
+            <div className="thread-earlier" />
+            <ThreadMessage message={selectedItem}>
+              <div className="mt-2">
+                {!!selectedItem.to?.length && (
+                  <p className={muted + ' mb-3 break-words'}>To: {addresses(selectedItem.to)}</p>
+                )}
+                <MessageBodyLoading />
+              </div>
+            </ThreadMessage>
+          </>
         ) : selected ? (
-          <MessageLoading
-            subject={selectedItem?.subject}
-            sender={selectedItem ? addresses(selectedItem.from) : undefined}
-          />
+          <MessageLoading />
         ) : (
           <p className={muted}>Choose a message to read.</p>
         )}

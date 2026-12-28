@@ -74,7 +74,7 @@
 }
 
 .reader-subject {
-  margin: 0 0 24px;
+  margin: 0;
   overflow-wrap: anywhere;
   font-size: 22px;
   font-weight: 600;
@@ -82,10 +82,43 @@
   letter-spacing: -0.025em;
 }
 
-.reader-conversation-status {
-  margin-top: -12px;
-  margin-bottom: 12px;
-  min-height: 16px;
+.thread-earlier {
+  display: flex;
+  align-items: center;
+  height: 32px;
+  margin: 6px 0;
+}
+
+.thread-earlier .thread-message-folded {
+  flex: 1;
+  animation: thread-earlier-appear 160ms ease-out;
+}
+
+@keyframes thread-earlier-appear {
+  from {
+    opacity: 0;
+  }
+}
+
+.thread-earlier-problem {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.thread-earlier-problem button {
+  flex-shrink: 0;
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .thread-earlier .thread-message-folded {
+    animation: none;
+  }
 }
 
 .thread-message-header {
@@ -329,7 +362,6 @@
   }
 
   .reader-alone .reader-subject {
-    margin-bottom: 18px;
     font-size: 22px;
   }
 }

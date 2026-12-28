@@ -19,7 +19,7 @@ import { addresses, messageSnippet, messageText, when } from '../formatting'
 import { useCachedRemote } from '../queries'
 import { useNativeMailServices } from '../runtime'
 import { sortFiles } from '../message-files'
-import { MessageFiles, MessageInvites, MessagePictures } from './Invites'
+import { AfterInvites, MessageFiles, MessageInvites, MessagePictures } from './Invites'
 
 function threadDate(message: NativeMessage): string {
   const date = message.receivedAt ? new Date(message.receivedAt) : null
@@ -252,12 +252,18 @@ export function ConversationMessage({
               />
             )}
             <MessageFiles accountId={accountId} emailId={item.id} body={loadedBody} />
-            <NativeMailBody
-              key={item.id}
-              html={loadedBody.htmlBody}
-              text={() => messageText(loadedBody)}
-            />
-            <MessagePictures accountId={accountId} emailId={item.id} body={loadedBody} />
+            <AfterInvites
+              accountId={accountId}
+              emailId={item.id}
+              attachments={loadedBody.attachments}
+            >
+              <NativeMailBody
+                key={item.id}
+                html={loadedBody.htmlBody}
+                text={() => messageText(loadedBody)}
+              />
+              <MessagePictures accountId={accountId} emailId={item.id} body={loadedBody} />
+            </AfterInvites>
           </>
         ) : body.error ? (
           <Notice
@@ -286,8 +292,8 @@ const dayLabel = (message?: NativeMessage) => {
 }
 
 /**
- * A long thread keeps everything before the previous message on one line, so the open message
- * starts near the top. Short threads list each message as before.
+ * Everything before the open message, on one line under the subject. The line's space is there
+ * from the start, so a conversation that arrives after its message never moves it.
  */
 export function EarlierMessages({
   earlier,
@@ -295,6 +301,8 @@ export function EarlierMessages({
   hidden,
   loadMore,
   replyingTo,
+  problem,
+  truncated = false,
   children,
 }: {
   /** Every earlier message, oldest first. */
@@ -304,34 +312,42 @@ export function EarlierMessages({
   hidden: number
   loadMore: () => void
   replyingTo?: string
+  /** Set when the conversation could not be loaded. */
+  problem?: { retry?: () => void; retrying: boolean }
+  /** Gmail's oldest messages were left out. */
+  truncated?: boolean
   children: (message: NativeMessage) => ReactNode
 }) {
   const [opened, setOpened] = useState(false)
-  const stacked = earlier.slice(0, -1)
-  const more = hidden > 0 && (
-    <LoadThreadMessages direction="earlier" count={hidden} onClick={loadMore} />
-  )
-  if (stacked.length < 2)
+  if (!earlier.length)
     return (
-      <>
-        {more}
-        {shown.map(children)}
-      </>
+      <div className="thread-earlier">
+        {problem && (
+          <p className="thread-earlier-problem" role="status">
+            <span className="truncate">The rest of this conversation couldn’t be loaded.</span>
+            {problem.retry && (
+              <button type="button" disabled={problem.retrying} onClick={problem.retry}>
+                Try again
+              </button>
+            )}
+          </p>
+        )}
+      </div>
     )
   // A reply being written to one of these messages must stay in view.
-  const open = opened || stacked.some((message) => message.id === replyingTo)
-  const unread = stacked.filter((message) => message.keywords && !message.keywords.$seen).length
+  const open = opened || earlier.some((message) => message.id === replyingTo)
+  const unread = earlier.filter((message) => message.keywords && !message.keywords.$seen).length
   const people = [
     ...new Set(
-      stacked.map((message) =>
+      earlier.map((message) =>
         message.sent ? 'You' : message.from?.[0]?.name || message.from?.[0]?.email || '',
       ),
     ),
   ].filter(Boolean)
-  const days = [...new Set([dayLabel(stacked[0]), dayLabel(stacked.at(-1))])].filter(Boolean)
+  const days = [...new Set([dayLabel(earlier[0]), dayLabel(earlier.at(-1))])].filter(Boolean)
   return (
     <>
-      <div className="border-t border-border py-1">
+      <div className="thread-earlier">
         <button
           type="button"
           className="thread-message-folded"
@@ -346,7 +362,9 @@ export function EarlierMessages({
             className={'shrink-0 text-muted' + (open ? ' rotate-90' : '')}
             aria-hidden
           />
-          <span className="shrink-0 font-medium">{stacked.length} earlier messages</span>
+          <span className="shrink-0 font-medium">
+            {earlier.length} earlier {earlier.length === 1 ? 'message' : 'messages'}
+          </span>
           {unread > 0 && (
             <span className="flex shrink-0 items-center gap-1.5 text-primary">
               <span className="size-1.5 rounded-full bg-primary" aria-hidden />
@@ -360,8 +378,19 @@ export function EarlierMessages({
           <span className="shrink-0 text-[11px] text-muted">{days.join(' – ')}</span>
         </button>
       </div>
-      {open && more}
-      {(open ? shown : shown.slice(-1)).map(children)}
+      {open && (
+        <>
+          {truncated && (
+            <p className="border-t border-border py-2 text-xs text-muted">
+              Showing the latest 100 messages and the selected message.
+            </p>
+          )}
+          {hidden > 0 && (
+            <LoadThreadMessages direction="earlier" count={hidden} onClick={loadMore} />
+          )}
+          {shown.map(children)}
+        </>
+      )}
     </>
   )
 }

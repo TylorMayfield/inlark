@@ -12,7 +12,7 @@ import type {
   NativeSession,
 } from './native-mail/contracts'
 import { combineMailAccounts } from './native-mail/accounts/combined-accounts'
-import { combinedAccountId, gmailAccounts } from './native-mail/accounts/combined-ids'
+import { combinedAccountId, gmailAccounts } from './native-mail/combined-ids'
 import { carryPreferences } from './native-mail/accounts/combined-preferences'
 import { mergeMailSession } from './native-mail/accounts/sessions'
 import { NativeMailProvider } from './native-mail/runtime'

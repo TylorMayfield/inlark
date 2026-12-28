@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
 import type { NativeAddress } from '../contracts'
 import { useNativeMailServices } from '../runtime'
-import { accountLetters, accountOf } from './combined-ids'
+import { accountLetters, accountOf } from '../combined-ids'
 
 const colors = [
   'bg-violet-500/20 text-violet-300 light:text-violet-700',

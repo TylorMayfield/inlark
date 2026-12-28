@@ -75,12 +75,7 @@ import {
 import { CatchUp, catchUpPreference } from '../catch-up/CatchUp'
 import { AccountLine } from '../accounts/AccountBadge'
 import { AddAccountForm } from '../accounts/AddAccountForm'
-import {
-  accountOf,
-  combinedAccountId,
-  gmailAccounts,
-  mailboxSession,
-} from '../accounts/combined-ids'
+import { accountOf, combinedAccountId, gmailAccounts, mailboxSession } from '../combined-ids'
 import { composeFromPreference } from '../accounts/combined-preferences'
 import { mergeMailSession, removeMailAccount } from '../accounts/sessions'
 import { useFollowUps } from '../follow-ups/useFollowUps'
@@ -815,12 +810,23 @@ export function MailWorkspace({
       client,
       provider,
       accountId,
+      gmail,
       messages: entries,
       signal: controller.signal,
       limit: Math.min(searchPreload, preloadCount),
     })
     return () => controller.abort()
-  }, [mailCache, client, provider, accountId, entries, preloadResults, disconnecting, preloadCount])
+  }, [
+    mailCache,
+    client,
+    gmail,
+    provider,
+    accountId,
+    entries,
+    preloadResults,
+    disconnecting,
+    preloadCount,
+  ])
   const people = useMemo(
     () =>
       recipientSuggestions({
@@ -860,11 +866,13 @@ export function MailWorkspace({
       ],
       signal: controller.signal,
       limit: preloadCount,
+      gmail,
     })
     return () => controller.abort()
   }, [
     mailCache,
     client,
+    gmail,
     provider,
     accountId,
     inboxList.value,

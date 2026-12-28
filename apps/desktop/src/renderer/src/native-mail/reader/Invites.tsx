@@ -2,13 +2,20 @@ import { friendlyError } from '@inlark/core'
 import { Notice } from '@inlark/ui'
 import { Check, ChevronDown, FileImage } from '@inlark/ui/icons'
 import { useQuery } from '@tanstack/react-query'
-import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from 'react'
 import { isSubscribedEvent } from '../../CalendarSubscriptions'
 import { dateKey, localDate, type CalendarEvent } from '../../calendar'
 import {
   addInvite,
   inviteState,
-  mergeInvites,
   nextDate,
   removableFromInvite,
   removeInvite,
@@ -16,14 +23,13 @@ import {
   type CalendarInvite,
   type InviteAnswer,
 } from '../../calendar-invite'
-import { readCalendarInvites } from '../../calendar-parser'
-import { nativeMailKeys } from '../../native-mail-cache'
+import { MessageBodyLoading } from '../../LoadingStates'
 import { useLocalCalendar } from '../../use-local-calendar'
-import { accountOf } from '../accounts/combined-ids'
-import { attachmentData } from '../attachment-data'
+import { accountOf } from '../combined-ids'
 import type { NativeAttachment, NativeBody } from '../contracts'
 import { button, primary } from '../controls'
 import { previewKind } from '../attachment-preview'
+import { inviteFiles, inviteQuery, isCalendarFile } from '../invite-query'
 import { sortFiles } from '../message-files'
 import { useNativeMailCache, useNativeMailServices } from '../runtime'
 import { AttachmentPreview } from './AttachmentPreview'
@@ -31,44 +37,63 @@ import { FileDownload } from './FileDownload'
 import { inviteAnswers } from './invite-answers'
 import './invites.css'
 
-const maxInviteBytes = 1024 * 1024
-const isCalendarFile = (file: NativeAttachment) =>
-  ['text/calendar', 'application/ics'].includes(file.contentType.toLowerCase()) ||
-  /\.ics$/i.test(file.filename)
+/** How long an email's text waits for its invite before showing without it. */
+const inviteWait = 1500
 
 /** Reads the calendar files of an open email. Every part of the reader shares one result. */
 function useInvites(accountId: string, emailId: string, attachments: NativeAttachment[]) {
   const { gmail } = useNativeMailServices()
-  const files = attachments
-    .filter((file) => isCalendarFile(file) && (file.size ?? 0) <= maxInviteBytes)
-    .slice(0, 4)
+  const hasFiles = inviteFiles(attachments).length > 0
   const query = useQuery({
-    queryKey: nativeMailKeys.invites(accountId, emailId),
-    enabled: files.length > 0,
-    staleTime: Infinity,
-    queryFn: async () => {
-      const found: CalendarInvite[] = []
-      let failure: unknown
-      let read = false
-      // Without the address the event can still be added, only not answered.
-      const account = await gmail.identities(accountOf(emailId) ?? accountId).then(
-        (identities) => identities[0]?.email ?? '',
-        () => '',
-      )
-      for (const file of files)
-        try {
-          const data = attachmentData(await gmail.attachment(accountId, emailId, file.id))
-          found.push(...(await readCalendarInvites(new TextDecoder().decode(data), account)))
-          read = true
-        } catch (cause) {
-          failure = cause
-        }
-      // The same invite usually comes twice, so one readable copy is enough.
-      if (!read) throw failure
-      return mergeInvites(found)
-    },
+    ...inviteQuery(gmail, accountId, emailId, attachments),
+    enabled: hasFiles,
   })
-  return { ...query, hasFiles: files.length > 0 }
+  return { ...query, hasFiles }
+}
+
+/**
+ * The text of an email, which waits a moment for an invite above it. Showing the text first
+ * would push it down as soon as the invite arrived.
+ */
+export function AfterInvites({
+  accountId,
+  emailId,
+  attachments = [],
+  children,
+}: {
+  accountId: string
+  emailId: string
+  attachments?: NativeAttachment[]
+  children: ReactNode
+}) {
+  if (!inviteFiles(attachments).length) return children
+  return (
+    <InviteWait accountId={accountId} emailId={emailId} attachments={attachments}>
+      {children}
+    </InviteWait>
+  )
+}
+
+function InviteWait({
+  accountId,
+  emailId,
+  attachments,
+  children,
+}: {
+  accountId: string
+  emailId: string
+  attachments: NativeAttachment[]
+  children: ReactNode
+}) {
+  const { isPending } = useInvites(accountId, emailId, attachments)
+  const [waited, setWaited] = useState(false)
+  const waiting = isPending && !waited
+  useEffect(() => {
+    if (!waiting) return
+    const timer = setTimeout(() => setWaited(true), inviteWait)
+    return () => clearTimeout(timer)
+  }, [waiting])
+  return waiting ? <MessageBodyLoading /> : children
 }
 
 const weekday = new Intl.DateTimeFormat(undefined, { weekday: 'short' })
@@ -442,8 +467,11 @@ export function MessageFiles({
   emailId: string
   body: NativeBody
 }) {
-  const { data } = useInvites(accountId, emailId, body.attachments ?? [])
-  const shown = !!data?.length && data.every((invite) => invite.cancelled || invite.events.length)
+  const { data, hasFiles, isPending } = useInvites(accountId, emailId, body.attachments ?? [])
+  // An unnamed calendar file is left out from the start, and listed only if its invite can't be shown.
+  const shown =
+    (hasFiles && isPending) ||
+    (!!data?.length && data.every((invite) => invite.cancelled || invite.events.length))
   const files = sortFiles(body).files.filter(
     (file) => !(shown && isCalendarFile(file) && file.filename === `attachment-${file.id}`),
   )
