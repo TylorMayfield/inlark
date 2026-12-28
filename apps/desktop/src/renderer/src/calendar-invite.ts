@@ -4,6 +4,10 @@ import type { LocalCalendarStore } from './calendar-store'
 /** Which revision of an emailed event was saved, so an older email can't undo a newer one. */
 export type InviteVersion = { sequence: number; stamp: string }
 
+/** What answering needs. The files are complete except for the time of the answer. */
+export type InviteReply = { to: string; from: string; accepted: string; declined: string }
+export type InviteAnswer = 'accepted' | 'declined'
+
 /** One event from an emailed .ics file. A repeating event is one invite with many dates. */
 export type CalendarInvite = {
   /** Starts the ID of every date saved from this event. */
@@ -13,6 +17,8 @@ export type CalendarInvite = {
   cancelled: boolean
   /** The organizer expects an answer, which adding the event does not send. */
   asksForReply: boolean
+  /** Present only when the invite names the account that received it. */
+  reply?: InviteReply
   /** How often it repeats, such as "weekly", or empty for a single event. */
   repeats: string
   /** Set when the email is about particular dates of a repeating event, not all of it. */
@@ -55,6 +61,22 @@ export function feedEventId(uid: string, date: string, time: string): string {
 
 export function compareVersions(a: InviteVersion, b: InviteVersion): number {
   return a.sequence - b.sequence || a.stamp.localeCompare(b.stamp)
+}
+
+/** Never a real answer's time, so it is safe to swap for one. Short enough to stay on one line. */
+export const unansweredStamp = 'DTSTAMP:19700101T000000Z'
+export const answerFile = (reply: InviteReply, answer: InviteAnswer, now = new Date()) =>
+  reply[answer].replace(unansweredStamp, 'DTSTAMP:' + now.toISOString().replace(/[-:]|\.\d+/g, ''))
+
+/** Gmail ignores dots and anything after a plus, so invites reach people under several spellings. */
+export function sameMailbox(a: string, b: string): boolean {
+  const plain = (address: string) => {
+    const [name = '', domain = ''] = address.trim().toLowerCase().split('@')
+    return /^(gmail|googlemail)\.com$/.test(domain)
+      ? name.replace(/\+.*/, '').replaceAll('.', '') + '@gmail.com'
+      : name + '@' + domain
+  }
+  return plain(a) === plain(b)
 }
 
 const oldest: InviteVersion = { sequence: -1, stamp: '' }

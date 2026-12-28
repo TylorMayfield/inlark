@@ -103,6 +103,8 @@ export function nativeGmail(invoke: Invoke): NativeGmailClient {
       invoke<NativeConversation>('gmail_conversation_get', { accountId, emailId }),
     attachment: (accountId: string, emailId: string, partId: string) =>
       invoke<NativeAttachmentBytes>('gmail_attachment_get', { accountId, emailId, partId }),
+    answerInvite: (accountId, to, subject, textBody, calendar) =>
+      invoke<NativeSend>('gmail_invite_answer', { accountId, to, subject, textBody, calendar }),
     setRead: (accountId: string, emailId: string, read: boolean, conversation = false) =>
       invoke<void>('gmail_set_read', {
         accountId,

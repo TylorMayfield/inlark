@@ -141,6 +141,8 @@ pub(super) fn reference_ids(raw: &str) -> Vec<String> {
 pub struct SubmissionOptions {
     pub threading: Option<Threading>,
     pub attachments: Vec<OutboundAttachment>,
+    /// An iCalendar answer, sent as an alternative to the text so calendars act on it.
+    pub calendar_reply: Option<String>,
 }
 
 pub(super) fn message(
@@ -184,7 +186,17 @@ pub(super) fn message(
     for address in recipients.bcc {
         builder = builder.bcc(mailbox(address)?);
     }
-    if options.attachments.is_empty() {
+    if let Some(calendar) = options.calendar_reply {
+        use lettre::message::{MultiPart, SinglePart};
+        validate_calendar_reply(&calendar)?;
+        let kind = header::ContentType::parse("text/calendar; charset=utf-8; method=REPLY")
+            .map_err(|_| "Could not compose the answer.")?;
+        builder.multipart(
+            MultiPart::alternative()
+                .singlepart(SinglePart::plain(body))
+                .singlepart(SinglePart::builder().header(kind).body(calendar)),
+        )
+    } else if options.attachments.is_empty() {
         builder.header(header::ContentType::TEXT_PLAIN).body(body)
     } else {
         use lettre::message::{MultiPart, SinglePart};
@@ -207,6 +219,49 @@ pub fn send(
 ) -> Result<SendOutcome> {
     send_options(
         state, account, identity, recipients, subject, body, None, options,
+    )
+}
+
+fn validate_calendar_reply(calendar: &str) -> Result<()> {
+    let has = |line: &str| calendar.lines().filter(|value| *value == line).count() == 1;
+    if calendar.len() > 64_000
+        || !calendar.starts_with("BEGIN:VCALENDAR\r\n")
+        || !has("METHOD:REPLY")
+        || !has("BEGIN:VEVENT")
+    {
+        return Err("This answer to the invite is not valid.");
+    }
+    Ok(())
+}
+
+/// One organizer, one attempt. The caller reports an unconfirmed send instead of repeating it.
+pub fn answer_invite(
+    state: &GmailState,
+    account: &str,
+    to: String,
+    subject: String,
+    body: String,
+    calendar: String,
+) -> Result<SendOutcome> {
+    let recipients = Recipients {
+        to: vec![Address {
+            name: None,
+            email: to,
+        }],
+        ..Default::default()
+    };
+    send_options(
+        state,
+        account,
+        USER_IDENTITY,
+        recipients,
+        subject,
+        body,
+        None,
+        SubmissionOptions {
+            calendar_reply: Some(calendar),
+            ..Default::default()
+        },
     )
 }
 

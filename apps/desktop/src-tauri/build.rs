@@ -72,6 +72,7 @@ fn main() {
             "gmail_attachment_get",
             "gmail_identities",
             "gmail_send",
+            "gmail_invite_answer",
             "gmail_schedule_list",
             "gmail_schedule_add",
             "gmail_schedule_cancel",

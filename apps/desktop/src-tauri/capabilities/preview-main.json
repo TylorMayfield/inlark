@@ -75,6 +75,7 @@
     "allow-gmail-attachment-get",
     "allow-gmail-identities",
     "allow-gmail-send",
+    "allow-gmail-invite-answer",
     "allow-gmail-schedule-list",
     "allow-gmail-schedule-add",
     "allow-gmail-schedule-cancel",
