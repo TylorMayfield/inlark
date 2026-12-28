@@ -9,3 +9,10 @@ node_modules
 result
 pnpm-lock.yaml
 flake.lock
+# Third-party design skills and agents, kept as published
+.agents
+.claude/agents
+.claude/skills
+.claude/worktrees
+.github/agents
+.github/skills
