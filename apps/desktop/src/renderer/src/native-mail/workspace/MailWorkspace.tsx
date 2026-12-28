@@ -2425,6 +2425,9 @@ export function MailWorkspace({
                     step={showProjects || (position < 0 && !split) ? undefined : messageStep}
                     replyingTo={replying ? answered : undefined}
                     replySlot={setReplySlot}
+                    viewDay={
+                      compose ? undefined : (date) => openCalendar({ date, sequence: Date.now() })
+                    }
                   >
                     {message.value && (
                       <>

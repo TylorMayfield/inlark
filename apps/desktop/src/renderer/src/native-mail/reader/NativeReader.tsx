@@ -13,7 +13,7 @@ import type {
 import { muted } from '../controls'
 import { addresses, messageText } from '../formatting'
 import type { CachedRemoteResult } from '../queries'
-import { FileDownload } from './FileDownload'
+import { MessageFiles, MessageInvites } from './Invites'
 import { ReaderToolbar, type ReaderToolbarAction } from './ReaderToolbar'
 import { ConversationMessage, LoadThreadMessages, ThreadMessage } from './Thread'
 import { UnsubscribeButton } from './UnsubscribeButton'
@@ -42,6 +42,7 @@ export function NativeReader({
   step,
   replyingTo,
   replySlot,
+  viewDay,
   children,
 }: {
   accountId: string
@@ -68,6 +69,8 @@ export function NativeReader({
   /** The message being answered, which leaves room for the reply under it. */
   replyingTo?: string
   replySlot?: (slot: HTMLElement | null) => void
+  /** Opens the calendar on a day. */
+  viewDay?: (date: string) => void
   children?: ReactNode
 }) {
   const body = message.value
@@ -139,6 +142,7 @@ export function NativeReader({
                   foldable
                   accountId={accountId}
                   onRespond={onRespond}
+                  viewDay={viewDay}
                   reply={replyTo(item.id)}
                 />
               ))}
@@ -163,19 +167,21 @@ export function NativeReader({
                       />
                     )}
                     {provider === 'gmail' && !!message.value.attachments?.length ? (
-                      <div className="mt-3">
-                        <h3 className="mb-1 text-xs font-medium">Attachments</h3>
-                        <ul className="grid gap-1.5">
-                          {message.value.attachments.map((file) => (
-                            <FileDownload
-                              key={selected + ':' + file.id}
-                              accountId={accountId}
-                              emailId={selected}
-                              file={file}
-                            />
-                          ))}
-                        </ul>
-                      </div>
+                      <>
+                        <MessageInvites
+                          key={selected}
+                          accountId={accountId}
+                          emailId={selected}
+                          attachments={message.value.attachments}
+                          viewDay={viewDay}
+                        />
+                        <MessageFiles
+                          accountId={accountId}
+                          emailId={selected}
+                          attachments={message.value.attachments}
+                          title="Attachments"
+                        />
+                      </>
                     ) : (
                       message.value.hasAttachment && (
                         <p className={muted}>
@@ -197,6 +203,7 @@ export function NativeReader({
                   item={item}
                   accountId={accountId}
                   onRespond={onRespond}
+                  viewDay={viewDay}
                   reply={replyTo(item.id)}
                 />
               ))}

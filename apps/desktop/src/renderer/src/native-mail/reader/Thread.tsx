@@ -10,7 +10,7 @@ import type { NativeBody, NativeMessage } from '../contracts'
 import { addresses, messageSnippet, messageText, when } from '../formatting'
 import { useCachedRemote } from '../queries'
 import { useNativeMailServices } from '../runtime'
-import { FileDownload } from './FileDownload'
+import { MessageFiles, MessageInvites } from './Invites'
 
 function threadDate(message: NativeMessage): string {
   const date = message.receivedAt ? new Date(message.receivedAt) : null
@@ -164,6 +164,7 @@ export function ConversationMessage({
   onRespond,
   foldable = false,
   reply,
+  viewDay,
 }: {
   item: NativeMessage
   accountId: string
@@ -171,6 +172,7 @@ export function ConversationMessage({
   /** Starts as a single line that opens on request. */
   foldable?: boolean
   reply?: ReactNode
+  viewDay?: (date: string) => void
 }) {
   const [folded, setFolded] = useState(foldable)
   // Folding swaps one button for another, so keyboard focus follows to the new one.
@@ -232,17 +234,25 @@ export function ConversationMessage({
         ) : null}
         {loadedBody ? (
           <>
+            {!!loadedBody.attachments?.length && (
+              <MessageInvites
+                accountId={accountId}
+                emailId={item.id}
+                attachments={loadedBody.attachments}
+                viewDay={viewDay}
+              />
+            )}
             <NativeMailBody
               key={item.id}
               html={loadedBody.htmlBody}
               text={() => messageText(loadedBody)}
             />
             {!!loadedBody.attachments?.length && (
-              <ul className="grid gap-1.5" aria-label="Attachments">
-                {loadedBody.attachments.map((file) => (
-                  <FileDownload key={file.id} accountId={accountId} emailId={item.id} file={file} />
-                ))}
-              </ul>
+              <MessageFiles
+                accountId={accountId}
+                emailId={item.id}
+                attachments={loadedBody.attachments}
+              />
             )}
           </>
         ) : body.error ? (

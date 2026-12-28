@@ -3,6 +3,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { decodeCalendar, type CalendarEvent } from './calendar'
 import type { ParsedFeed } from './calendar-feed-parser'
+import { readCalendarFeed } from './calendar-parser'
 import { googleCalendarSettingsUrl } from './calendar-connection'
 
 type Feed = { id: string; name: string; provider: string }
@@ -30,22 +31,9 @@ function readCache(): Cache {
   return cache
 }
 
-function parseInWorker(data: string): Promise<ParsedFeed> {
-  return new Promise((resolve, reject) => {
-    const worker = new Worker(new URL('./calendar-parser.worker.ts', import.meta.url), {
-      type: 'module',
-    })
-    const stop = (value: ParsedFeed | null) => {
-      window.clearTimeout(timer)
-      worker.terminate()
-      if (value) resolve(value)
-      else reject(new Error('This calendar feed could not be read.'))
-    }
-    const timer = window.setTimeout(() => stop(null), 4000)
-    worker.onmessage = (event: MessageEvent<ParsedFeed | null>) => stop(event.data)
-    worker.onerror = () => stop(null)
-    worker.postMessage(data)
-  })
+/** Whether a subscribed calendar, such as Google Calendar, already shows an event. */
+export function isSubscribedEvent(id: string): boolean {
+  return Object.values(readCache()).some(({ events }) => events.some((event) => event.id === id))
 }
 
 export function useCalendarSubscriptions() {
@@ -81,7 +69,7 @@ export function useCalendarSubscriptions() {
   async function refreshOne(feed: Feed) {
     try {
       const raw = await invoke<string>('calendar_feeds_refresh', { id: feed.id })
-      const result = await parseInWorker(raw)
+      const result = await readCalendarFeed(raw)
       if (!live.current) return
       updateCache({ ...cacheRef.current, [feed.id]: { ...result, time: Date.now() } })
       setErrors((old) => ({ ...old, [feed.id]: '' }))

@@ -32,6 +32,9 @@ export const nativeMailKeys = {
   /** Outside the account's scope: changing a message says nothing about who the user writes to. */
   correspondents: (accountId: string) =>
     ['native-mail-correspondents', 'gmail', accountId] as const,
+  /** Outside the account's scope: an email's invites never change, whatever happens to the email. */
+  invites: (accountId: string, emailId?: string) =>
+    ['native-mail-invites', 'gmail', accountId, ...(emailId ? [emailId] : [])] as const,
   /** Outside the account's scope too: archiving mail must not look every sender up again. */
   senderHistory: (accountId: string, sender?: string) =>
     ['native-mail-sender-history', 'gmail', accountId, ...(sender ? [sender] : [])] as const,
@@ -277,6 +280,7 @@ export class NativeMailCache {
         for (const queryKey of [
           nativeMailKeys.correspondents(accountId),
           nativeMailKeys.senderHistory(accountId),
+          nativeMailKeys.invites(accountId),
         ]) {
           await this.client.cancelQueries({ queryKey })
           this.client.removeQueries({ queryKey })

@@ -130,6 +130,14 @@ local desktop profile and does not show or log them. This is not account sign-in
 two-way sync. Subscribed events display from the past year through the next two years,
 up to 1,000 occurrences per calendar.
 
+## Add events from emails
+
+When an email carries an `.ics` invite or booking, the event appears above the message with
+**Add to calendar**. It is saved to inlark's own calendar on this device, like other local events,
+and is not added to Google Calendar. Adding an event does not reply to the organizer. Emails that
+move or cancel an event offer to update or remove what was saved. Repeating events are added as
+separate dates, up to a year ahead and 100 dates.
+
 ## Build from source
 
 Install Rust, Node 24, the pinned pnpm version, and the

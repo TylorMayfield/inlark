@@ -13,6 +13,8 @@ export type CalendarEvent = {
   notes: string
   /** Left by the removed Tasks workspace. Kept so saved calendars still load. */
   taskId?: string
+  /** Which revision of an emailed event this is, and whether an email named just this date. */
+  invite?: { sequence: number; stamp: string; occurrence?: true }
 }
 export type CalendarRequest = { date: string; sequence: number }
 
@@ -59,6 +61,12 @@ export function periodDays(key: string, mode: 'month' | 'week') {
   return Array.from({ length: count }, (_, index) => addDays(start, index))
 }
 
+const validInvite = (invite: CalendarEvent['invite']) =>
+  !!invite &&
+  Number.isSafeInteger(invite.sequence) &&
+  typeof invite.stamp === 'string' &&
+  invite.stamp.length <= 40
+
 const validDate = (key: string) =>
   /^\d{4}-\d{2}-\d{2}$/.test(key) && key.slice(0, 4) !== '0000' && dateKey(localDate(key)) === key
 const validTime = (time: string) => /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time)
@@ -95,6 +103,7 @@ export function decodeCalendar(raw: string | null): CalendarEvent[] {
       event.id.length > 64 ||
       (event.taskId !== undefined &&
         (typeof event.taskId !== 'string' || !event.taskId || event.taskId.length > 64)) ||
+      (event.invite !== undefined && !validInvite(event.invite)) ||
       ids.has(event.id) ||
       validateEvent(event)
     )
