@@ -5,7 +5,6 @@ import {
   Archive,
   ChevronDown,
   Folder,
-  Home,
   Inbox,
   MoreHorizontal,
   PanelLeftClose,
@@ -68,15 +67,11 @@ export function Sidebar({
   onSettings,
   onShortcuts,
   onFolderAction,
-  homeActive = false,
-  onHome,
 }: {
   accounts: Account[]
   boxesByAccount: Record<string, Mailbox[]>
   route: { account?: string; folder?: string }
   view: View
-  homeActive?: boolean
-  onHome?: () => void
   draftCount: number
   hasServerDrafts: boolean
   /** Sends that still need a decision, shown in Drafts. */
@@ -187,18 +182,6 @@ export function Sidebar({
       </div>
       <div className="sidebar-scroll flex-1 min-h-0 overflow-y-hidden [scrollbar-gutter:stable] -mr-2.25 pt-0 pb-4 pr-[3px] pl-0 hover:overflow-y-auto focus-within:overflow-y-auto">
         <nav className="main-nav" aria-label="Mail views">
-          {onHome && (
-            <SidebarItem
-              type="button"
-              title="Home"
-              aria-current={homeActive ? 'page' : undefined}
-              className="nav-item [.sidebar-collapsed_&]:justify-center [.sidebar-collapsed_&]:p-1.75 [&>span]:min-w-0 [&>span]:flex-1 [&>span]:truncate [&_small]:text-[11px] [&_small]:tabular-nums"
-              onClick={onHome}
-            >
-              <Home size={16} strokeWidth={1.65} aria-hidden />
-              {!collapsed && <span>Home</span>}
-            </SidebarItem>
-          )}
           {views
             .filter(
               (v) =>
@@ -229,9 +212,7 @@ export function Sidebar({
                     (v.shortcut && keys(v.shortcut) ? ' · ' + keys(v.shortcut) : '')
                   }
                   aria-current={
-                    !homeActive && view === v.id && !route.account && !route.folder
-                      ? 'page'
-                      : undefined
+                    view === v.id && !route.account && !route.folder ? 'page' : undefined
                   }
                   className="nav-item [.sidebar-collapsed_&]:justify-center [.sidebar-collapsed_&]:p-1.75 [&>span]:min-w-0 [&>span]:flex-1 [&>span]:truncate [&_small]:text-[11px] [&_small]:tabular-nums"
                   onClick={() => go({ view: v.id })}
@@ -391,10 +372,7 @@ export function Sidebar({
                               key={v.id}
                               className="nav-item [.sidebar-collapsed_&]:justify-center [.sidebar-collapsed_&]:p-1.75 [&>span]:min-w-0 [&>span]:flex-1 [&>span]:truncate [&_small]:text-[11px] [&_small]:tabular-nums"
                               aria-current={
-                                !homeActive &&
-                                route.account === a.id &&
-                                !route.folder &&
-                                view === v.id
+                                route.account === a.id && !route.folder && view === v.id
                                   ? 'page'
                                   : undefined
                               }

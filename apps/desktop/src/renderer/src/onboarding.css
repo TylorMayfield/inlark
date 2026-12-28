@@ -571,8 +571,7 @@
   margin-right: 4px;
   vertical-align: -2px;
 }
-.onboarding-notice,
-.onboarding-error {
+.onboarding-notice {
   padding: 11px 13px;
   margin-bottom: 20px;
   border: 1px solid var(--border-strong);
@@ -581,13 +580,6 @@
   color: var(--secondary);
   font-size: 11px;
   line-height: 1.7;
-}
-.onboarding-error {
-  margin-top: 16px;
-  margin-bottom: 0;
-  color: var(--red);
-  background: transparent;
-  border-color: var(--red);
 }
 .onboarding-setup-footer {
   display: flex;

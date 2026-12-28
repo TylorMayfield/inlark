@@ -1,32 +1,43 @@
 import { describe, expect, it } from 'vitest'
-import { assistantHealth } from '../apps/desktop/src/renderer/src/assistant-status'
+import {
+  assistantSetup,
+  assistantSummary,
+  type AssistantStatus,
+} from '../apps/desktop/src/renderer/src/assistant-status'
 
-const status = (
-  auth: 'signedIn' | 'signedOut' | 'unknown' | 'unchecked' | 'noKey',
-  installed = true,
-) => ({ installed, auth, version: null })
+const status = (auth: AssistantStatus['auth'], installed = true): AssistantStatus => ({
+  installed,
+  auth,
+  version: 'codex-cli 0.172.0',
+})
 
-describe('assistant status', () => {
+describe('assistant setup', () => {
   it('reports a missing or signed-out Codex CLI', () => {
-    expect(assistantHealth('codex', status('unchecked', false), false)).toMatchObject({
-      label: 'Codex CLI not found',
-      tone: 'problem',
-    })
-    expect(assistantHealth('codex', status('signedOut'), false).help).toContain('codex login')
+    const [cli, signIn] = assistantSetup('codex', status('unchecked', false))
+    expect(cli).toMatchObject({ value: 'Not found', tone: 'problem' })
+    expect(signIn.tone).toBe('neutral')
+    const [, signedOut] = assistantSetup('codex', status('signedOut'))
+    expect(signedOut.help).toContain('codex login')
   })
 
-  it('describes Claude by its API key, not a CLI', () => {
-    expect(assistantHealth('claude', status('noKey'), false).label).toBe('No API key')
-    expect(assistantHealth('claude', status('signedOut'), false).label).toBe('API key rejected')
+  it('shows the Codex version without its prefix', () => {
+    expect(assistantSetup('codex', status('signedIn'))[0].value).toBe('0.172.0')
   })
 
-  it('only reports ready after a successful check', () => {
-    for (const result of [
-      assistantHealth('codex', undefined, false),
-      assistantHealth('codex', status('signedIn'), true),
-      assistantHealth('claude', status('unknown'), false),
-    ])
-      expect(result.tone).toBe('neutral')
-    expect(assistantHealth('claude', status('signedIn'), false).tone).toBe('ready')
+  it('checks Claude by its API key alone', () => {
+    const items = assistantSetup('claude', status('noKey'))
+    expect(items).toHaveLength(1)
+    expect(items[0]).toMatchObject({ value: 'Not added', tone: 'problem' })
+    expect(assistantSetup('claude', status('signedOut'))[0].value).toBe('Rejected')
+  })
+
+  it('is only ready after every piece checks out', () => {
+    const ready = assistantSetup('claude', status('signedIn'))
+    expect(assistantSummary(true, ready, false)).toEqual({ label: 'Ready', tone: 'ready' })
+    expect(assistantSummary(false, ready, false).label).toBe('Off')
+    expect(assistantSummary(true, assistantSetup('codex', undefined), false).tone).toBe('neutral')
+    expect(assistantSummary(true, assistantSetup('claude', status('unknown')), false).label).toBe(
+      'Not verified',
+    )
   })
 })

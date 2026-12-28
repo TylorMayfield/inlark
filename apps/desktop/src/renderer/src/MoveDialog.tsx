@@ -1,4 +1,4 @@
-import { cn } from '@inlark/ui'
+import { cn, Notice } from '@inlark/ui'
 import { useEffect, useId, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { ChevronRight, Folder, Search } from '@inlark/ui/icons'
@@ -158,14 +158,7 @@ export function MoveDialog({
                 Loading folders…
               </div>
             )}
-            {boxes.isError && (
-              <div
-                className="folder-picker-note flex items-center gap-2 py-3.5 px-3 text-[12px] text-muted"
-                role="alert"
-              >
-                {friendlyError(boxes.error)}
-              </div>
-            )}
+            {boxes.isError && <Notice>{friendlyError(boxes.error)}</Notice>}
             {boxes.data && !folders.length && (
               <div className="folder-picker-note flex items-center gap-2 py-3.5 px-3 text-[12px] text-muted">
                 {text.trim() ? 'No folders match “' + text.trim() + '”' : 'No folders to move to'}

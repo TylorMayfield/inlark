@@ -13,7 +13,7 @@ import {
   Star,
 } from '@inlark/ui/icons'
 import { Wordmark } from '@inlark/ui/components/wordmark'
-import { Select } from '@inlark/ui'
+import { Select, Notice } from '@inlark/ui'
 import appIcon from '../../../resources/icon-mark.svg?no-inline'
 import {
   normalizeGmailPassword,
@@ -301,12 +301,12 @@ export function AccountOnboarding({
                 Connect your email to get settled in.
               </p>
               {restoreError && (
-                <div className="onboarding-notice" role="alert">
-                  <p>{restoreError}</p>
-                  <button className="onboarding-text-button" onClick={retryRestore}>
-                    Try again <ChevronRight size={14} />
-                  </button>
-                </div>
+                <Notice
+                  className="mb-5"
+                  action={retryRestore && { label: 'Try again', run: retryRestore }}
+                >
+                  {restoreError}
+                </Notice>
               )}
               <div className="onboarding-providers">
                 {!setProvider && !gmail ? null : (
@@ -485,11 +485,7 @@ export function AccountOnboarding({
                     </a>
                   </details>
                 )}
-                {error && (
-                  <p className="onboarding-error" role="alert">
-                    {error}
-                  </p>
-                )}
+                {error && <Notice className="mt-4">{error}</Notice>}
                 {gmail && (
                   <label className="onboarding-remember">
                     <input

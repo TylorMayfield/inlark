@@ -1,9 +1,10 @@
+import { friendlyError } from '@inlark/core'
 import { ActiveSubscriptions } from './ActiveSubscriptions'
 import type { useSenderCleanup } from './SenderCleanup'
 import { invoke } from '@tauri-apps/api/core'
 import { Download, Mail, Search, Trash2, UserRound, X } from '@inlark/ui/icons'
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { ContextMenuTarget, useContextMenuTrigger } from '@inlark/ui'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { ContextMenuTarget, useContextMenuTrigger, Notice } from '@inlark/ui'
 import { copyContextText } from './ContextMenus'
 import { ScreenHeader } from './ScreenHeader'
 import { contactsCSV, contactsVCard, importContacts, type ImportContacts } from './contact-files'
@@ -82,7 +83,7 @@ function validRecipient(value: string) {
   return value.length <= 254 && /^[^\s@<>;,]+@[^\s@<>;,]+\.[^\s@<>;,]+$/u.test(value)
 }
 function errorText(error: unknown, fallback: string) {
-  return error instanceof Error ? error.message : typeof error === 'string' ? error : fallback
+  return friendlyError(error, fallback)
 }
 
 function ContactForm({
@@ -453,9 +454,12 @@ function ContactCard({
 function ContactsBook({
   close,
   compose,
+  views,
 }: {
   close: () => void
   compose?: (email: string) => void
+  /** The directory's view switch, placed under the header so the title stays in the card's corner. */
+  views?: ReactNode
 }) {
   const [book, setBook] = useState<ContactBook | null>(null)
   const [loadError, setLoadError] = useState('')
@@ -600,6 +604,7 @@ function ContactsBook({
         title="Contacts"
         subtitle={`${number.format(contacts.length)} ${contacts.length === 1 ? 'contact' : 'contacts'} · On this device`}
         className="flex-wrap items-center gap-2"
+        bordered={!views}
       >
         <input
           className="hidden"
@@ -670,37 +675,35 @@ function ContactsBook({
           <X size={17} aria-hidden />
         </button>
       </ScreenHeader>
+      {views}
       {status && (
         <p role="status" className="border-b border-border px-4 py-2 text-xs text-muted">
           {status}
         </p>
       )}
-      {error && (
-        <p
-          role="alert"
-          className="border-b border-border px-4 py-2 text-xs text-red-600 dark:text-red-400"
-        >
-          {error}
-        </p>
-      )}
+      {error && <Notice layout="bar">{error}</Notice>}
       {!book ? (
-        <div className="p-4">
-          <p role={loadError ? 'alert' : 'status'} className={subtle}>
-            {loadError || 'Loading contacts…'}
-          </p>
-          {loadError && (
-            <button
-              className={button + ' mt-2'}
-              onClick={() => {
+        loadError ? (
+          <Notice
+            layout="page"
+            className="flex-1"
+            action={{
+              label: 'Try again',
+              run: () => {
                 setLoadError('')
                 setReload((r) => r + 1)
-              }}
-              type="button"
-            >
-              Retry
-            </button>
-          )}
-        </div>
+              },
+            }}
+          >
+            {loadError}
+          </Notice>
+        ) : (
+          <div className="p-4">
+            <p role="status" className={subtle}>
+              Loading contacts…
+            </p>
+          </div>
+        )
       ) : (
         <div className="grid min-h-0 flex-1 grid-rows-[minmax(100px,30%)_minmax(0,1fr)] md:grid-cols-[minmax(190px,0.54fr)_minmax(0,1fr)] md:grid-rows-1">
           <div className="flex min-h-0 min-w-0 flex-col border-b border-border-strong md:border-r md:border-b-0">
@@ -947,28 +950,32 @@ export function ContactsDirectory({
   const tab = 'border-b-2 px-2 py-2 text-xs font-medium focus-visible:outline-2 hover:text-strong'
   const active = ' border-primary text-strong'
   const inactive = ' border-transparent text-muted'
+  const views = (
+    <nav aria-label="Contact views" className="flex gap-3 border-b border-border-strong px-3">
+      <button
+        type="button"
+        className={tab + (subscriptions ? inactive : active)}
+        aria-pressed={!subscriptions}
+        onClick={() => selectSubscriptions(false)}
+      >
+        Contacts
+      </button>
+      <button
+        type="button"
+        className={tab + (subscriptions ? active : inactive)}
+        aria-pressed={subscriptions}
+        onClick={() => selectSubscriptions(true)}
+      >
+        Active Subscriptions
+      </button>
+    </nav>
+  )
+  // Each view puts the switch under its own header, so the title is first and the notched
+  // style can cut it into the card's corner.
   return (
     <div className="flex min-h-0 min-w-0 flex-col">
-      <nav aria-label="Contact views" className="flex gap-3 border-b border-border-strong px-3">
-        <button
-          type="button"
-          className={tab + (subscriptions ? inactive : active)}
-          aria-pressed={!subscriptions}
-          onClick={() => selectSubscriptions(false)}
-        >
-          Contacts
-        </button>
-        <button
-          type="button"
-          className={tab + (subscriptions ? active : inactive)}
-          aria-pressed={subscriptions}
-          onClick={() => selectSubscriptions(true)}
-        >
-          Active Subscriptions
-        </button>
-      </nav>
       <div className={subscriptions ? 'hidden' : 'flex min-h-0 min-w-0 flex-1 flex-col'}>
-        <ContactsBook close={close} compose={compose} />
+        <ContactsBook close={close} compose={compose} views={subscriptions ? undefined : views} />
       </div>
       {subscriptions && (
         <ActiveSubscriptions
@@ -977,6 +984,7 @@ export function ContactsDirectory({
           accountName={accountName}
           cleanup={cleanup}
           close={close}
+          views={views}
         />
       )}
     </div>

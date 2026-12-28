@@ -80,18 +80,24 @@ inbox, not a credential form. Do not enter live credentials in a browser fixture
 
 ## Gmail inbox views
 
-The Gmail Inbox starts in **Classic**, the dense chronological list; opening a
-message reveals the reader, and closing it restores the full-width list. **Focused**
-puts priority and people up front and collapses less urgent groups by default.
-**Unread** opens the groups for new mail and folds messages marked as read into
-**Seen**. Important and starred mail stays visible in its own group even after it
-is read. A message appears in only one group.
+The Gmail Inbox starts in **Important first**. Conversations the user wrote in, people
+they have emailed, starred mail, automated mail that needs action, and Gmail's own
+Important mark (except on newsletters) come first, each with its reason. Other
+personal mail follows, then **Updates** grouped by service and **Newsletters** grouped
+by sender. Each group can be archived together and undone. **All mail** is the plain
+chronological list. **Unread** opens the groups for new mail and folds messages marked
+as read into **Seen**. A message appears in only one group. Unread, Follow-ups and Scheduled
+are in the menu beside the view switch. Opening a message covers the list, and closing it
+returns to the same row.
 
-Groups and counts describe the current page, not the full Gmail mailbox. Search
-results and other folders are chronological. Sender priority and category can be
-corrected in the reader for the current session; no Gmail flags, labels, or read
-state are changed by these controls, and no metadata is sent to a classification
-service. Starred shows existing Gmail stars; this build does not create pins.
+Important first sorts the latest 100 conversations and links to older mail. Automated
+mail that needs action is recognized by common English subject wording, so it can be
+wrong; right-click a message, or use the line above an open one, to correct its sender.
+Those choices are saved on this device for each account and removed with it. People the
+user has emailed come from up to 100 sent conversations in the last 180 days. Search
+results and other folders are chronological. No Gmail flags, labels, or read state are
+changed by sorting, and no metadata is sent to a classification service. Starred shows
+existing Gmail stars; this build does not create pins.
 Spark's [inbox views](https://sparkmailapp.com/help/manage-your-inbox/customize-your-inbox)
 are design inspiration, not a service dependency.
 
@@ -107,14 +113,19 @@ server does not confirm the outcome, a reopened draft is locked against resend.
 Check Gmail Sent before discarding it or starting a new message. A definite
 rejection unlocks the draft; confirmed submission clears the recovery copy.
 
+**Send** saves the draft, closes the composer and waits five seconds before submitting. **Undo**
+or Z brings the message back. Opening another composer sends the waiting message first. If
+inlark is closed during the wait, the message is not sent; the next launch says so. Where
+drafts aren't saved (Windows and JMAP), its text is lost.
+
 ## Gmail Cc, Bcc and Schedule Send
 
-Use **Cc/Bcc** beside the To field to show both copy fields. Send review lists
-each group separately. Gmail's SMTP delivery includes Bcc recipients in the
+Use **Cc/Bcc** beside the To field to show both copy fields. The schedule
+screen lists each group separately. Gmail's SMTP delivery includes Bcc recipients in the
 envelope but does not put their addresses in the delivered message headers.
 Keep at least one To address and use each address only once.
 
-Choose **Schedule send** at review and confirm the local date and time.
+Choose **Schedule send** beside Send and confirm the local date and time.
 **Scheduled** in the sidebar shows the queue and lets you cancel before
 submission. On macOS and Linux, the queue is saved locally per Gmail account
 (OS-private plaintext, not synced or encrypted). There is no sending while

@@ -25,6 +25,7 @@ import {
   CornerDownLeft as CornerDownLeftGlyph,
   Download as DownloadGlyph,
   ExternalLink as ExternalLinkGlyph,
+  ViewIcon as EyeGlyph,
   File as FileGlyph,
   FileArchive as FileArchiveGlyph,
   FileImage as FileImageGlyph,
@@ -32,7 +33,6 @@ import {
   FileSpreadsheetIcon as FileSpreadsheetIconGlyph,
   FileText as FileTextGlyph,
   Folder as FolderGlyph,
-  GithubIcon as GithubGlyph,
   GitBranchIcon as GitBranchGlyph,
   FingerPrintIcon as FingerprintGlyph,
   FolderInputIcon as FolderInputIconGlyph,
@@ -41,7 +41,6 @@ import {
   ImageRemove01Icon as ImageRemoveGlyph,
   ImageUpload01Icon as ImageUploadGlyph,
   ImageOff as ImageOffGlyph,
-  Home01Icon as HomeGlyph,
   Inbox as InboxGlyph,
   Info as InfoGlyph,
   Italic as ItalicGlyph,
@@ -129,6 +128,7 @@ export const Copy = icon(CopyGlyph)
 export const CornerDownLeft = icon(CornerDownLeftGlyph)
 export const Download = icon(DownloadGlyph)
 export const ExternalLink = icon(ExternalLinkGlyph)
+export const Eye = icon(EyeGlyph)
 export const File = icon(FileGlyph)
 export const FileArchive = icon(FileArchiveGlyph)
 export const FileImage = icon(FileImageGlyph)
@@ -136,7 +136,6 @@ export const FileImport = icon(FileImportGlyph)
 export const FileSpreadsheet = icon(FileSpreadsheetIconGlyph)
 export const FileText = icon(FileTextGlyph)
 export const Folder = icon(FolderGlyph)
-export const Github = icon(GithubGlyph)
 export const GitBranch = icon(GitBranchGlyph)
 export const Fingerprint = icon(FingerprintGlyph)
 export const FolderInput = icon(FolderInputIconGlyph)
@@ -146,7 +145,6 @@ export const ImageRemove = icon(ImageRemoveGlyph)
 export const ImageUpload = icon(ImageUploadGlyph)
 export const ImageOff = icon(ImageOffGlyph)
 export const Inbox = icon(InboxGlyph)
-export const Home = icon(HomeGlyph)
 export const Info = icon(InfoGlyph)
 export const Italic = icon(ItalicGlyph)
 export const Keyboard = icon(KeyboardGlyph)
@@ -167,8 +165,9 @@ export const Minus = icon(MinusGlyph)
 export const Monitor = icon(MonitorGlyph)
 export const Moon = icon(MoonGlyph)
 export const MoreHorizontal = icon(MoreHorizontalGlyph)
-export const PanelLeftClose = icon(PanelLeftCloseGlyph)
-export const PanelLeftOpen = icon(PanelLeftOpenGlyph)
+// The set draws the arrow for the panel's state; these are named for what pressing them does.
+export const PanelLeftClose = icon(PanelLeftOpenGlyph)
+export const PanelLeftOpen = icon(PanelLeftCloseGlyph)
 export const BulletList = icon(BulletListGlyph)
 export const Paperclip = icon(PaperclipGlyph)
 export const PenLine = icon(PenLineGlyph)

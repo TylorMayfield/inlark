@@ -77,7 +77,7 @@ export function nativeMessageMenu(
   ]
 }
 
-const avatarColors = [
+export const avatarColors = [
   'bg-violet-500/15 text-violet-600 dark:text-violet-300',
   'bg-blue-500/15 text-blue-600 dark:text-blue-300',
   'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
@@ -90,7 +90,11 @@ function dateChip(date?: string | null): string {
   if (Number.isNaN(parsed.valueOf())) return ''
   return parsed.toDateString() === new Date().toDateString()
     ? parsed.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
-    : parsed.toLocaleDateString([], { month: 'short', day: 'numeric' })
+    : parsed.toLocaleDateString([], {
+        month: 'short',
+        day: 'numeric',
+        ...(parsed.getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' as const }),
+      })
 }
 
 export function NativeMessageRow({
@@ -100,6 +104,10 @@ export function NativeMessageRow({
   actions,
   selection,
   unsubscribe,
+  detail,
+  menu,
+  own,
+  mark,
 }: {
   item: NativeMessage
   picked: boolean
@@ -107,15 +115,27 @@ export function NativeMessageRow({
   actions?: MessageRowActions
   selection?: MessageRowSelection
   unsubscribe?: ReactNode
+  /** A second line in place of the preview, such as why the message is important. */
+  detail?: ReactNode
+  /** The whole menu, for a row whose usual actions don't apply. */
+  menu?: () => ContextMenuEntry[]
+  /** The account's own address. Mail from it shows who it went to instead. */
+  own?: string
+  /** Picks out searched words in the sender and subject. */
+  mark?: (text: string) => ReactNode
 }) {
   const unread = item.keywords !== undefined && !item.keywords.$seen
   const starred = item.keywords?.$flagged === true
   const address = item.from?.[0]
   const busy = actions?.busy || actions?.isBusy?.(item)
-  const sender = address?.name || address?.email || 'Unknown sender'
+  const mine = !!own && address?.email.trim().toLowerCase() === own.trim().toLowerCase()
+  const recipients = mine ? (item.to ?? []).map(({ name, email }) => name || email) : []
+  const sender = recipients.length
+    ? `To ${recipients.join(', ')}`
+    : address?.name || address?.email || 'Unknown sender'
   const subject = item.subject || '(No subject)'
   const contextMenu = useContextMenuTrigger(
-    actions?.contextMenu?.(item) ?? nativeMessageMenu(item, actions, choose),
+    () => menu?.() ?? actions?.contextMenu?.(item) ?? nativeMessageMenu(item, actions, choose),
     selection?.checked ? 'Selected conversation actions' : 'Message actions',
   )
   const initials = (address?.name || address?.email.split('@')[0] || '')
@@ -139,6 +159,15 @@ export function NativeMessageRow({
     ...(actions?.canTrash ? [{ action: 'trash', label: 'Move to trash', Icon: Trash2 }] : []),
   ] as const
 
+  const threadCount = (item.threadSize ?? 0) > 1 && (
+    <span
+      className="native-mail-count shrink-0 rounded bg-raised px-1.5 text-[10px] tabular-nums text-muted"
+      aria-label={`${item.threadSize} messages in this conversation`}
+    >
+      {item.threadSize}
+    </span>
+  )
+
   return (
     <li
       {...contextMenu}
@@ -148,9 +177,10 @@ export function NativeMessageRow({
         (picked || selection?.checked ? 'bg-selected ring-1 ring-inset ring-primary/25' : '')
       }
       data-selected={selection?.checked || undefined}
+      data-selecting={selection?.active || undefined}
     >
       {selection && (
-        <span className="grid min-h-[39px] w-10 shrink-0 place-items-center pl-2">
+        <span className="native-mail-check grid min-h-[39px] w-10 shrink-0 place-items-center pl-2">
           <Checkbox
             aria-label={`Select ${subject}`}
             checked={selection.checked}
@@ -178,45 +208,63 @@ export function NativeMessageRow({
         data-mail-row={item.id}
         aria-pressed={picked}
         title={subject}
-        className={`native-mail-open grid min-h-[39px] min-w-0 flex-1 grid-cols-[7px_20px_clamp(54px,11cqw,105px)_minmax(0,1fr)_auto] items-center gap-2.5 py-1 pr-4 text-left text-[12px] focus-visible:outline-2 focus-visible:-outline-offset-2 ${selection ? 'pl-0' : 'pl-4'}`}
+        className={`native-mail-open grid min-w-0 flex-1 ${detail ? 'native-mail-open-detailed' : 'min-h-[39px] grid-cols-[7px_20px_clamp(54px,11cqw,105px)_minmax(0,1fr)_auto]'} items-center gap-2.5 py-1 pr-4 text-left text-[12px] focus-visible:outline-2 focus-visible:-outline-offset-2 ${selection ? 'pl-0' : 'pl-4'}`}
       >
-        <span className="grid place-items-center">
+        <span className="native-mail-unread grid place-items-center">
           {unread && (
             <span className="size-1.5 rounded-full bg-primary" role="img" aria-label="Unread" />
           )}
         </span>
-        <span
-          aria-hidden
-          className={
-            'grid size-5 place-items-center rounded-md text-[8px] font-semibold ring-1 ring-inset ring-white/5 ' +
-            avatarColors[hue]
-          }
-        >
-          {initials || '?'}
-        </span>
-        <span className={`truncate ${unread ? 'font-semibold text-strong' : 'text-foreground'}`}>
-          {sender}
-        </span>
-        <span className="flex min-w-0 items-baseline gap-2 overflow-hidden whitespace-nowrap">
-          <span
-            className={`min-w-0 shrink-[0.35] truncate ${unread ? 'font-semibold text-strong' : 'text-foreground'}`}
-          >
-            {subject}
-          </span>
-          {(item.threadSize ?? 0) > 1 && (
-            <span
-              className="shrink-0 rounded bg-raised px-1.5 text-[10px] tabular-nums text-muted"
-              aria-label={`${item.threadSize} messages in this conversation`}
-            >
-              {item.threadSize}
+        {detail ? (
+          <span className="native-mail-lines grid min-w-0 gap-0.5">
+            <span className="native-mail-title flex min-w-0 items-baseline gap-2.5">
+              <span
+                className={`native-mail-sender max-w-[45%] shrink-0 truncate ${unread ? 'font-semibold text-strong' : 'text-foreground'}`}
+              >
+                {mark ? mark(sender) : sender}
+              </span>
+              <span
+                className={`native-mail-subject min-w-0 truncate ${unread ? 'text-strong' : 'text-foreground'}`}
+              >
+                {mark ? mark(subject) : subject}
+              </span>
+              {threadCount}
             </span>
-          )}
-          {item.preview && <span className="min-w-0 truncate text-muted">{item.preview}</span>}
-        </span>
+            <span className="native-mail-reason flex min-w-0 gap-2.5">{detail}</span>
+          </span>
+        ) : (
+          <>
+            <span
+              aria-hidden
+              className={
+                'native-mail-avatar grid size-5 place-items-center rounded-md text-[8px] font-semibold ring-1 ring-inset ring-white/5 ' +
+                avatarColors[hue]
+              }
+            >
+              {initials || '?'}
+            </span>
+            <span
+              className={`native-mail-sender truncate ${unread ? 'font-semibold text-strong' : 'text-foreground'}`}
+            >
+              {sender}
+            </span>
+            <span className="native-mail-subject flex min-w-0 items-baseline gap-2 overflow-hidden whitespace-nowrap">
+              <span
+                className={`max-w-[70%] min-w-0 shrink-0 truncate ${unread ? 'font-semibold text-strong' : 'text-foreground'}`}
+              >
+                {subject}
+              </span>
+              {threadCount}
+              {item.preview && <span className="min-w-0 truncate text-muted">{item.preview}</span>}
+            </span>
+          </>
+        )}
         <span className="native-mail-meta flex shrink-0 items-center justify-end gap-2 text-[10px] tabular-nums text-muted">
           {item.hasAttachment && <Paperclip size={12} aria-label="Has attachments" />}
-          <span className="w-12 shrink-0 text-right">{dateChip(item.receivedAt)}</span>
-          <span className="grid size-3 shrink-0 place-items-center">
+          <span className="native-mail-date min-w-12 shrink-0 text-right">
+            {dateChip(item.receivedAt)}
+          </span>
+          <span className="native-mail-star grid size-3 shrink-0 place-items-center">
             {starred && <Star size={12} className="fill-current text-star" aria-label="Starred" />}
           </span>
         </span>

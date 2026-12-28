@@ -7,7 +7,14 @@ import { useRemoteImagesAllowed } from './native-mail/settings/remote-images'
 import { observeEmailFrameSize } from './email-frame-sizing'
 import { mailTextParts } from './mail-links'
 
-export function NativeMailBody({ html, text }: { html?: string | null; text: string }) {
+export function NativeMailBody({
+  html,
+  text,
+}: {
+  html?: string | null
+  /** A function is read only when plain text is shown; it must return a saved value. */
+  text: string | (() => string)
+}) {
   const [plain, setPlain] = useState(false)
   const [frameError, setFrameError] = useState(false)
   const [linkError, setLinkError] = useState(false)
@@ -26,10 +33,8 @@ export function NativeMailBody({ html, text }: { html?: string | null; text: str
       return null
     }
   }, [html, theme, allowRemoteImages])
-  const textParts = useMemo(
-    () => (!body || plain || frameError ? mailTextParts(text) : []),
-    [body, plain, frameError, text],
-  )
+  const shownText = !body || plain || frameError ? (typeof text === 'function' ? text() : text) : ''
+  const textParts = useMemo(() => mailTextParts(shownText), [shownText])
   const openLink = useCallback((event: MouseEvent, url: string) => {
     // Keep the email inert, including untrusted events and right-clicks. Keyboard
     // activation produces a trusted primary click; middle-click uses auxclick.
@@ -143,7 +148,7 @@ export function NativeMailBody({ html, text }: { html?: string | null; text: str
         </div>
       )}
       {!body || plain || frameError ? (
-        <div className="whitespace-pre-wrap break-words text-sm leading-relaxed">
+        <div className="mail-plain-text whitespace-pre-wrap break-words text-sm leading-relaxed">
           {textParts.map((part, index) =>
             part.url ? (
               <a

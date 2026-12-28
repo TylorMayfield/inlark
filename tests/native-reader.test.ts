@@ -2,6 +2,7 @@ import { createElement, type ComponentProps } from '../apps/desktop/node_modules
 import { renderToStaticMarkup } from '../apps/desktop/node_modules/react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import type { NativeBody } from '../apps/desktop/src/renderer/src/native-mail/contracts'
+import { messageSnippet } from '../apps/desktop/src/renderer/src/native-mail/formatting'
 
 const body: NativeBody = {
   id: 'selected',
@@ -12,6 +13,29 @@ const body: NativeBody = {
   textBody: 'The selected email is readable.',
 }
 const idle = { error: false, fetching: false, updatedAt: 0 }
+
+describe('folded message text', () => {
+  const snippet = (textBody: string | null, htmlBody?: string) =>
+    messageSnippet({ ...body, textBody, htmlBody })
+
+  it('keeps the opening words on one line and leaves out quoted mail', () => {
+    expect(snippet('Sounds good.\n\nSam\n\nOn Mon, Dec 21, Maya wrote:\n> Can we ship?')).toBe(
+      'Sounds good. Sam',
+    )
+    expect(
+      snippet('Yes.\nOn Mon, Dec 21, 2026 at 9:00 AM Maya\n<maya@example.test> wrote:\n> Hi'),
+    ).toBe('Yes.')
+    expect(snippet('> Can we ship?\nYes, today.')).toBe('Yes, today.')
+  })
+
+  it('still shows something when a message is only a quote', () => {
+    expect(snippet('> Can we ship?')).toBe('> Can we ship?')
+  })
+
+  it('reads messages that only have HTML', () => {
+    expect(snippet(null, '<p>Hello <b>there</b></p>')).toBe('Hello there')
+  })
+})
 
 describe('native message reader loading feedback', async () => {
   vi.stubGlobal('location', { search: '', protocol: 'file:' })
@@ -71,7 +95,7 @@ describe('native message reader loading feedback', async () => {
   it('still explains unavailable history without hiding the selected message', () => {
     const markup = render({ conversation: { ...idle, error: true } })
     expect(markup).toContain(body.textBody)
-    expect(markup).toContain('Conversation history unavailable. This message is still open.')
+    expect(markup).toContain('The rest of this conversation couldn’t be loaded.')
     expect(markup).not.toContain('Loading conversation')
   })
 
@@ -93,7 +117,7 @@ describe('native message reader loading feedback', async () => {
 
   it('shows a message load error instead of a loading placeholder when the email fails', () => {
     const markup = render({ message: { ...idle, error: true } })
-    expect(markup).toContain('Could not load this message. Try Refresh.')
+    expect(markup).toContain('This message couldn’t be loaded.')
     expect(markup).not.toContain('message-body-loading')
   })
 })

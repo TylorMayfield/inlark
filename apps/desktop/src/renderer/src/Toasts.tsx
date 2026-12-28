@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { Toaster as SonnerToaster, toast as sonner } from 'sonner'
-import { cn, Spinner } from '@inlark/ui'
+import { cn, Spinner, splitNotice } from '@inlark/ui'
 import { AlertCircle, Check, Info, X } from '@inlark/ui/icons'
 import { ShortcutHint } from './shortcuts'
 import { canUndo, ToastStack, type LiveToast, type ToastControls } from './toast-stack'
@@ -24,6 +24,7 @@ export function Countdown({ to, className }: { to: string; className?: string })
 
 function ToastCard({ toast, controls }: { toast: LiveToast; controls: ToastControls }) {
   const progress = toast.tone === 'progress'
+  const failure = toast.tone === 'error' ? splitNotice(toast.text) : undefined
   return (
     <div
       className={cn(
@@ -32,7 +33,7 @@ function ToastCard({ toast, controls }: { toast: LiveToast; controls: ToastContr
         '[&>svg]:shrink-0 [&>svg]:text-primary',
         '[&_button]:border-0 [&_button]:bg-transparent [&_button]:text-primary [&_button]:text-[11px]',
         '[&_button]:p-[3px] [&_button]:shrink-0',
-        toast.tone === 'error' && '[&>svg:first-child]:text-danger',
+        toast.tone === 'error' && 'border-danger/40 [&>svg:first-child]:text-danger',
       )}
       role={toast.tone === 'error' ? 'alert' : undefined}
     >
@@ -45,7 +46,16 @@ function ToastCard({ toast, controls }: { toast: LiveToast; controls: ToastContr
       ) : (
         <Check size={15} />
       )}
-      <span className="flex-1 min-w-0">{toast.text}</span>
+      <span className="flex-1 min-w-0 [overflow-wrap:anywhere]">
+        {failure ? (
+          <>
+            <strong className="block font-medium text-strong">{failure.title}</strong>
+            {failure.detail && <span className="text-secondary"> {failure.detail}</span>}
+          </>
+        ) : (
+          toast.text
+        )}
+      </span>
       {toast.countdownTo && <Countdown to={toast.countdownTo} />}
       {toast.action && (
         <button

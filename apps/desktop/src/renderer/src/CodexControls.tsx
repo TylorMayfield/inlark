@@ -1,3 +1,5 @@
+import { friendlyError } from '@inlark/core'
+import { Notice } from '@inlark/ui'
 import { invoke } from '@tauri-apps/api/core'
 import {
   ArrowUpRight,
@@ -90,11 +92,8 @@ export function CodexSidebarControl({ disabled }: { disabled: boolean }) {
   )
 }
 
-function errorText(error: unknown) {
-  return typeof error === 'string' && error.length < 240
-    ? error
-    : 'Could not complete the assistant operation.'
-}
+const errorText = (error: unknown) =>
+  friendlyError(error, 'The assistant couldn’t finish. Try again.')
 
 export function CodexControls({ children }: { children: ReactNode }) {
   const [enabled, setEnabled] = useState<boolean>()
@@ -363,8 +362,7 @@ export function CodexControls({ children }: { children: ReactNode }) {
       setSources(matchedSources)
       setSourceScope(mailScope)
     } catch (error) {
-      if (generation === emailGeneration.current)
-        setRunError(error instanceof Error ? error.message : errorText(error))
+      if (generation === emailGeneration.current) setRunError(errorText(error))
     } finally {
       runLock.current = false
       setRunning(false)
@@ -388,7 +386,7 @@ export function CodexControls({ children }: { children: ReactNode }) {
       setResponse('')
       setText('')
     } catch (err) {
-      setRunError(err instanceof Error ? err.message : errorText(err))
+      setRunError(errorText(err))
     } finally {
       setPreparingReply(false)
       replyLock.current = false
@@ -673,12 +671,7 @@ export function CodexControls({ children }: { children: ReactNode }) {
               </div>
             )}
             {(runError || bytes > 4_000) && (
-              <p
-                role="alert"
-                className="border-b border-border px-3 py-1.5 text-[11px] text-danger"
-              >
-                {runError || 'Prompt exceeds 4,000 bytes.'}
-              </p>
+              <Notice layout="bar">{runError || 'Prompt exceeds 4,000 bytes.'}</Notice>
             )}
             <form
               className="flex min-w-0 items-end gap-0.5 px-2 py-1"
@@ -737,7 +730,7 @@ export function CodexControls({ children }: { children: ReactNode }) {
                   }}
                 >
                   <Sparkles size={11} aria-hidden />
-                  Add tasks or events
+                  Add to calendar
                 </button>
               )}
             </div>

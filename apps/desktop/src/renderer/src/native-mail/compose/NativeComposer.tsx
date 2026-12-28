@@ -1,16 +1,16 @@
+import { ArrowLeft, Calendar, ChevronDown, Paperclip, Trash2, X } from '@inlark/ui/icons'
+import { Button, IconButton, Select, Notice } from '@inlark/ui'
 import {
-  Calendar,
-  Paperclip,
-  Reply,
-  ReplyAll,
-  MailForward,
-  PencilEdit,
-  Send,
-  Trash2,
-  X,
-} from '@inlark/ui/icons'
-import { Button, IconButton, Select } from '@inlark/ui'
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type RefObject,
+} from 'react'
+import { createPortal } from 'react-dom'
 import {
   attachmentBytes,
   attachmentCount,
@@ -23,6 +23,7 @@ import { attachmentData } from '../attachment-data'
 import type {
   GmailDraft,
   GmailRecipients,
+  NativeAddress,
   NativeAttachmentBytes,
   NativeIdentity,
   NativeJmap,
@@ -34,17 +35,50 @@ import { blankGmailDraft, parseGmailRecipients, parseRecipients, sendStatus } fr
 import { useNativeMailServices } from '../runtime'
 import { ComposeQuote } from '../../ComposeQuote'
 import { quotedBodySuffix, splitQuotedBody } from '../../compose-quote-format'
+import { RecipientField } from '../../RecipientField'
 import { ReplyAssist } from '../../ReplyAssist'
 import { replyEmailContext } from '../../codex-reply'
 import { useReplyConversation } from './useReplyConversation'
 import { ReplyConversation } from './ReplyConversation'
+import { namedRecipients, recipientSuggestions, recipientSummary } from './recipients'
 import '../../composer.css'
+import './compose.css'
 
+/** How long a sent message can still be called back. */
+const undoSendDelay = 5000
+
+/** A message on its way out. Until it goes, it can be called back exactly as it was. */
+export type HeldMessage = {
+  subject: string
+  saved: boolean
+  files: number
+  sendNow: () => void
+  /** False once the message has started sending. */
+  undo: () => boolean
+}
+
+const wroteIn = (body: string) => splitQuotedBody(body).message.trim()
+const onlyAddresses = (list: { email: string }[]) => list.map(({ email }) => email).join(', ')
+const isMac = navigator.platform.startsWith('Mac')
+
+/**
+ * Writes a message: on a page of its own, or right under the email it answers. The message lives in
+ * one element that moves between the two, so nothing typed is lost when the email goes away.
+ */
 export function NativeComposer({
   client,
   accountId,
   identities,
   close,
+  hidden,
+  inline,
+  slot,
+  back,
+  people,
+  leave,
+  onHold,
+  onDelivering,
+  onReturn,
   onSent,
   busyChange,
   loadedDraft,
@@ -56,6 +90,21 @@ export function NativeComposer({
   accountId: string
   identities: NativeIdentity[]
   close: () => void
+  /** The message is on its way out. It stays mounted, so undo or a failure brings it back whole. */
+  hidden: boolean
+  /** Belongs under the open email, in `slot` once that is on screen. */
+  inline: boolean
+  slot: HTMLElement | null
+  /** The name of the place closing returns to. */
+  back: string
+  /** Offered while an address is typed. */
+  people: readonly NativeAddress[]
+  /** Set while the message is open: saves and closes it, or says it has to stay. */
+  leave: RefObject<(() => Promise<boolean>) | null>
+  onHold: (message: HeldMessage) => void
+  onDelivering: () => void
+  /** Puts the composer back on screen, after undo or when the message wasn’t sent. */
+  onReturn: () => void
   onSent: (text: string) => void
   busyChange: (busy: boolean) => void
   loadedDraft?: GmailDraft | null
@@ -92,12 +141,29 @@ export function NativeComposer({
       : undefined,
   )
   const replyConversation = useReplyConversation(accountId, draft.replySourceId, replySource)
+  const suggestions = useMemo(
+    () => recipientSuggestions({ contacts: people, own: identities.map(({ email }) => email) }),
+    [people, identities],
+  )
+  const home = useRef<HTMLDivElement>(null)
+  const [host] = useState(() => {
+    const element = document.createElement('div')
+    element.className = 'compose-host'
+    return element
+  })
+  const placed = !inline || !!slot
+  useLayoutEffect(() => {
+    const target = (inline && slot) || home.current
+    if (target && host.parentElement !== target) target.append(host)
+  }, [host, inline, slot])
+  const end = useRef<HTMLDivElement>(null)
+  /** Recipients and subject of a reply, which are already right most of the time. */
+  const [details, setDetails] = useState(() => !recipient.trim())
   const fileInput = useRef<HTMLInputElement>(null)
   const [showCopies, setShowCopies] = useState(!!(cc || bcc))
   const [files, setFiles] = useState<File[]>([])
   const [includedOriginals, setIncludedOriginals] = useState(false)
   const originalAttachments = loadedDraft ? undefined : seed?.original
-  const [showSchedule, setShowSchedule] = useState(false)
   const [sendTime, setSendTime] = useState('')
   const [status, setStatus] = useState(
     loadedDraft?.submissionPending
@@ -108,6 +174,9 @@ export function NativeComposer({
         ? 'Your other draft is still open. Finish it or discard it, then try again.'
         : '',
   )
+  /** What to fix before this message can be sent. Editing the message clears it. */
+  const [invalid, setInvalid] = useState('')
+  /** Choosing when to send, with the message laid out to check. */
   const [confirm, setConfirm] = useState(false)
   const [busy, setBusy] = useState(false)
   const [uncertain, setUncertain] = useState(loadedDraft?.submissionPending ?? false)
@@ -138,6 +207,7 @@ export function NativeComposer({
     const value = { ...latest.current, ...changes }
     latest.current = value
     setDraft(value)
+    setInvalid('')
     if (!local) return
     const revision = ++sequence.current
     setSaveState('saving')
@@ -154,6 +224,7 @@ export function NativeComposer({
 
   function attachFiles(list: FileList | null) {
     if (!list?.length) return
+    setInvalid('')
     const next = [...files, ...Array.from(list)]
     if (
       next.length > attachmentCount ||
@@ -203,10 +274,28 @@ export function NativeComposer({
     }
   }
 
-  async function closeDraft(discard: boolean) {
-    if (sending.current) return
+  /** A reply opened and left with nothing written isn’t worth keeping. */
+  function nothingWritten() {
+    const now = latest.current
+    const opened = seed?.draft
+    return (
+      !!opened?.replySourceId &&
+      !uncertain &&
+      !files.length &&
+      !wroteIn(now.body) &&
+      (['replySourceId', 'recipient', 'cc', 'bcc', 'subject'] as const).every(
+        (part) => now[part] === opened[part],
+      )
+    )
+  }
+  /** False when the message stays open. */
+  async function closeDraft(discard: boolean): Promise<boolean> {
+    if (sending.current) return false
+    const empty = nothingWritten()
+    if (empty) discard = true
     if (
       discard &&
+      !empty &&
       hasDraft(latest.current) &&
       !window.confirm(
         uncertain
@@ -214,38 +303,76 @@ export function NativeComposer({
           : 'Discard this draft?',
       )
     )
-      return
+      return false
     if (
       !discard &&
       files.length &&
       !window.confirm('Save the text and close? The attached files won’t be saved.')
     )
-      return
+      return false
     sending.current = true
     setBusy(true)
     busyChange(true)
     try {
       await queue.current
       if (local) {
-        if (discard && hasDraft(latest.current)) await gmailDrafts.clear(accountId, uncertain)
+        const stored = !empty || !!loadedDraft || sequence.current > 0
+        if (discard && stored && hasDraft(latest.current))
+          await gmailDrafts.clear(accountId, uncertain)
         else if (!uncertain && !discard) await gmailDrafts.save(accountId, latest.current)
       }
+      leave.current = null
       close()
+      return true
     } catch {
       setStatus(
         discard
           ? 'Could not discard the draft. It is still open.'
           : 'Could not save the draft. It is still open.',
       )
+      return false
     } finally {
       sending.current = false
       setBusy(false)
       busyChange(false)
     }
   }
+  useLayoutEffect(() => {
+    leave.current = hidden ? null : () => closeDraft(!local)
+  })
+  useEffect(
+    () => () => {
+      leave.current = null
+    },
+    [leave],
+  )
+  const focusMessage = () => {
+    const field = document.getElementById('native-compose-message') as HTMLTextAreaElement | null
+    field?.focus()
+  }
+  // Fields can only take focus once their element is on screen, so this waits for its place.
+  const focused = useRef(false)
+  useEffect(() => {
+    if (!placed || hidden || focused.current) return
+    focused.current = true
+    const start = !recipient.trim() ? 'to' : !subject && !inline ? 'subject' : 'message'
+    document.getElementById(`native-compose-${start}`)?.focus({ preventScroll: true })
+    if (inline) host.scrollIntoView({ block: 'nearest' })
+  }, [placed, hidden, recipient, subject, inline, host])
+  // The field grows with its text. While writing at the end, keep the new line above the buttons.
+  useLayoutEffect(() => {
+    const field = document.activeElement
+    if (
+      field instanceof HTMLTextAreaElement &&
+      field.id === 'native-compose-message' &&
+      field.selectionEnd === field.value.length
+    )
+      end.current?.scrollIntoView({ block: 'nearest' })
+  }, [messageBody])
   useEffect(() => {
     function escape(event: KeyboardEvent) {
       if (
+        hidden ||
         event.key !== 'Escape' ||
         event.defaultPrevented ||
         event.isComposing ||
@@ -259,110 +386,150 @@ export function NativeComposer({
       if (busy) return
       if (confirm) {
         setConfirm(false)
-        setShowSchedule(false)
-        requestAnimationFrame(() => document.getElementById('native-compose-message')?.focus())
+        requestAnimationFrame(focusMessage)
       } else void closeDraft(!local)
     }
     window.addEventListener('keydown', escape)
     return () => window.removeEventListener('keydown', escape)
   })
 
-  function review(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if (
-      !recipients ||
-      !identity ||
-      (!messageBody.trim() && quote?.mode !== 'forward' && !files.length) ||
-      uncertain
-    ) {
-      setStatus(
-        parsed && 'error' in parsed
-          ? parsed.error
-          : 'Choose a sender, a valid recipient, and enter a message or add an attachment.',
-      )
-      return
+  /** Checks the message, pointing at what to fix. */
+  function ready() {
+    if (uncertain) return false
+    const refuse = (text: string, field: string) => {
+      setInvalid(text)
+      if (field !== 'native-compose-message') setDetails(true)
+      requestAnimationFrame(() => document.getElementById(field)?.focus())
+      return false
     }
+    if (!recipient.trim()) return refuse('Add a recipient before sending.', 'native-compose-to')
+    if (!recipients)
+      return refuse(
+        parsed && 'error' in parsed ? parsed.error : 'Check the email address you’re sending to.',
+        !gmailMode || 'error' in parseGmailRecipients(recipient, '', '')
+          ? 'native-compose-to'
+          : 'error' in parseGmailRecipients(recipient, cc, '')
+            ? 'native-compose-cc'
+            : 'native-compose-bcc',
+      )
+    if (!identity) {
+      setInvalid('Choose the address to send this message from.')
+      return false
+    }
+    if (!messageBody.trim() && quote?.mode !== 'forward' && !files.length)
+      return refuse('Write a message or attach a file before sending.', 'native-compose-message')
+    setInvalid('')
     setStatus('')
+    return true
+  }
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!confirm && ready()) void send()
+  }
+  function chooseTime() {
+    if (!ready()) return
     setConfirm(true)
     requestAnimationFrame(() => document.getElementById('native-compose-review')?.focus())
   }
+  const release = () => {
+    sending.current = false
+    setBusy(false)
+    busyChange(false)
+  }
+  /** Saves the message, then hands it over to be sent once the time to undo has passed. */
   async function send() {
-    if (
-      sending.current ||
-      uncertain ||
-      !confirm ||
-      !recipients ||
-      !identity ||
-      (!body.trim() && !files.length)
-    )
-      return
+    if (sending.current || uncertain || !recipients || !identity) return
     sending.current = true
     setBusy(true)
     busyChange(true)
-    let sendStarted = false
-    let staged: NativeAttachmentBytes[] = []
+    const staged: NativeAttachmentBytes[] = []
     try {
+      // Problems with a file or the saved copy show here, before the message leaves the screen.
       for (const file of files) staged.push(await encodeAttachment(file))
       await queue.current
-      if (local) {
-        await gmailDrafts.save(accountId, latest.current)
-      }
-      sendStarted = true
+      if (local) await gmailDrafts.save(accountId, latest.current)
+    } catch {
+      if (staged.length === files.length) setSaveState('error')
+      setStatus(
+        staged.length !== files.length
+          ? 'An attached file could not be read. The message was not sent.'
+          : 'Could not save the recovery draft. The message was not sent.',
+      )
+      release()
+      return
+    }
+    let waiting = true
+    const deliverNow = () => {
+      if (!waiting) return
+      waiting = false
+      clearTimeout(timer)
+      onDelivering()
+      void deliver(recipients, staged)
+    }
+    const timer = setTimeout(deliverNow, undoSendDelay)
+    onHold({
+      subject,
+      saved: local,
+      files: files.length,
+      sendNow: deliverNow,
+      undo: () => {
+        if (!waiting) return false
+        waiting = false
+        clearTimeout(timer)
+        release()
+        onReturn()
+        requestAnimationFrame(focusMessage)
+        return true
+      },
+    })
+  }
+  async function deliver(to: GmailRecipients, staged: NativeAttachmentBytes[]) {
+    try {
       const result = await client.send(
         accountId,
         identity,
-        recipients.to,
+        to.to,
         subject,
         body,
         gmailMode
           ? {
-              cc: recipients.cc,
-              bcc: recipients.bcc,
+              cc: to.cc,
+              bcc: to.bcc,
               ...(latest.current.threading ? { threading: latest.current.threading } : {}),
               ...(staged.length ? { attachments: staged } : {}),
             }
           : undefined,
       )
       if (result.status === 'submitted') {
+        release()
         onSent(sendStatus(result))
-      } else {
-        // The Gmail backend unlocks a pending draft only after definitive rejection.
-        // Verify the stored state instead of assuming that recovery succeeded.
-        let canRetry = result.status === 'rejected'
-        if (local && canRetry) {
-          try {
-            const recovery = await gmailDrafts.load(accountId)
-            canRetry = recovery !== null && !recovery.submissionPending
-          } catch {
-            canRetry = false
-          }
+        return
+      }
+      // The Gmail backend unlocks a pending draft only after definitive rejection.
+      // Verify the stored state instead of assuming that recovery succeeded.
+      let canRetry = result.status === 'rejected'
+      if (local && canRetry) {
+        try {
+          const recovery = await gmailDrafts.load(accountId)
+          canRetry = recovery !== null && !recovery.submissionPending
+        } catch {
+          canRetry = false
         }
-        setUncertain(!canRetry)
-        setStatus(
-          result.status === 'rejected' && !canRetry
-            ? sendStatus(result) + ' The local draft could not be unlocked.'
-            : sendStatus(result),
-        )
       }
+      setUncertain(!canRetry)
+      setStatus(
+        result.status === 'rejected' && !canRetry
+          ? sendStatus(result) + ' The local draft could not be unlocked.'
+          : sendStatus(result),
+      )
     } catch {
-      if (sendStarted) {
-        // A lost IPC response is ambiguous. Never retry automatically.
-        setUncertain(true)
-        setStatus('No submission response was received. Check Sent before sending again.')
-      } else {
-        setSaveState('error')
-        setStatus(
-          files.length && staged.length !== files.length
-            ? 'An attached file could not be read. The message was not sent.'
-            : 'Could not save the recovery draft. The message was not sent.',
-        )
-      }
-    } finally {
-      sending.current = false
-      setBusy(false)
-      busyChange(false)
-      setConfirm(false)
+      // A lost IPC response is ambiguous. Never retry automatically.
+      setUncertain(true)
+      setStatus('No submission response was received. Check Sent before sending again.')
     }
+    release()
+    onReturn()
+    requestAnimationFrame(focusMessage)
   }
   async function schedule() {
     const sendAt = scheduledTime(sendTime)
@@ -405,291 +572,332 @@ export function NativeComposer({
   }
   const mode = seed && !loadedDraft ? seed.mode : draft.threading ? 'reply' : quote?.mode || 'new'
   const replying = mode === 'reply' || mode === 'replyAll'
-  const Kind =
-    mode === 'replyAll'
-      ? ReplyAll
-      : mode === 'reply'
-        ? Reply
-        : mode === 'forward'
-          ? MailForward
-          : PencilEdit
   const locked = confirm || busy || uncertain
-  return (
-    <section aria-label="Compose message" className="native-composer" aria-busy={busy}>
+  const kind = {
+    new: 'New message',
+    reply: 'Reply',
+    replyAll: 'Reply all',
+    forward: 'Forward',
+  }[mode]
+  // Senders and recipients of the email being answered have names that a saved address does not.
+  const source = replyConversation.original.value ?? replySource
+  const known = [
+    ...suggestions,
+    ...(source?.replyTo ?? []),
+    ...(source?.from ?? []),
+    ...(source?.to ?? []),
+    ...(source?.cc ?? []),
+  ]
+  const answering = recipientSummary(
+    [recipient, cc, bcc].flatMap((line) => namedRecipients(line, known)),
+  )
+  const saved = !local
+    ? 'Not saved as a draft'
+    : saveState === 'error'
+      ? 'Draft not saved'
+      : saveState === 'saving'
+        ? 'Saving…'
+        : saveState === 'saved'
+          ? files.length
+            ? 'Text saved · Files aren’t saved'
+            : 'Draft saved'
+          : null
+  const closeName = local && !uncertain ? 'Save and close' : 'Close composer'
+  function keys(event: ReactKeyboardEvent<HTMLFormElement>) {
+    if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
+    if (event.metaKey || event.ctrlKey) {
+      if (confirm || busy || uncertain) return
+      event.preventDefault()
+      event.currentTarget.requestSubmit()
+      return
+    }
+    // Enter moves on to the next field. It never sends the message from one of these.
+    if (event.defaultPrevented || !(event.target instanceof HTMLElement)) return
+    if (!event.target.matches('input, #native-compose-subject')) return
+    event.preventDefault()
+    if (event.target.id === 'native-compose-subject' || subject) focusMessage()
+    else document.getElementById('native-compose-subject')?.focus()
+  }
+  const recipientField = (
+    part: 'to' | 'cc' | 'bcc',
+    name: string,
+    line: string,
+    change: (value: string) => void,
+  ) => (
+    <RecipientField
+      id={`native-compose-${part}`}
+      label={name}
+      defaultValue={namedRecipients(line, known)}
+      suggestions={suggestions}
+      disabled={locked}
+      placeholder={part === 'to' ? 'Name or email address' : undefined}
+      onChange={(list) => {
+        // Leaving the field settles what was typed, which is not always an edit.
+        const value = onlyAddresses(list)
+        if (value !== line) change(value)
+      }}
+    >
+      {part === 'to' && gmailMode && !showCopies && (
+        <button
+          type="button"
+          className="compose-quiet"
+          disabled={locked}
+          onClick={() => {
+            setShowCopies(true)
+            requestAnimationFrame(() => document.getElementById('native-compose-cc')?.focus())
+          }}
+        >
+          Cc / Bcc
+        </button>
+      )}
+      {part === 'to' && from}
+    </RecipientField>
+  )
+  const from =
+    identities.length > 1 ? (
+      <Select
+        aria-label="From"
+        className="compose-from"
+        value={identity}
+        disabled={locked}
+        options={identities.map(({ id, email }) => ({ value: id, label: `from ${email}` }))}
+        onValueChange={setIdentity}
+      />
+    ) : (
+      <span className="compose-from">
+        {identities[0] ? `from ${identities[0].email}` : 'No sending address'}
+      </span>
+    )
+  const addressing = (
+    <div className="compose-addressing">
+      {recipientField('to', 'To', recipient, (value) => autosave({ recipient: value }))}
+      {gmailMode && showCopies && (
+        <>
+          {recipientField('cc', 'Cc', cc, (value) => autosave({ cc: value }))}
+          {recipientField('bcc', 'Bcc', bcc, (value) => autosave({ bcc: value }))}
+        </>
+      )}
+      <div className="compose-grow compose-subject-line" data-value={subject}>
+        <textarea
+          id="native-compose-subject"
+          aria-label="Subject"
+          rows={1}
+          value={subject}
+          placeholder="Subject"
+          maxLength={500}
+          onChange={(event) => autosave({ subject: event.target.value.replace(/[\r\n]+/g, ' ') })}
+        />
+      </div>
+    </div>
+  )
+  const removeQuote = () => {
+    quoteSuffix.current = ''
+    setQuote(undefined)
+    autosave({ body: messageBody })
+  }
+  const composer = (
+    <section
+      aria-label={inline ? `Your reply to ${answering || 'this email'}` : 'Compose message'}
+      className={inline ? 'native-composer compose-inline' : 'native-composer compose-page'}
+      aria-busy={busy}
+      inert={hidden}
+      onMouseDown={(event) => {
+        // The empty space under a new message is still the message.
+        if (event.target !== event.currentTarget || inline || confirm) return
+        event.preventDefault()
+        focusMessage()
+      }}
+    >
       <header className="native-compose-heading">
-        <h2 className="compose-title">
-          <Kind size={16} aria-hidden />
-          {mode === 'replyAll'
-            ? 'Reply all'
-            : mode === 'reply'
-              ? 'Reply'
-              : mode === 'forward'
-                ? 'Forward'
-                : 'New message'}
-        </h2>
+        {inline ? (
+          <h2>
+            <button
+              type="button"
+              className="compose-answering"
+              aria-expanded={details}
+              title="Change who it goes to"
+              onClick={() => setDetails((open) => !open)}
+            >
+              <span>{answering ? `Replying to ${answering}` : 'Add someone to reply to'}</span>
+              <ChevronDown size={14} aria-hidden />
+            </button>
+          </h2>
+        ) : (
+          <>
+            <h2 className="sr-only">{kind}</h2>
+            <button
+              type="button"
+              className="compose-back"
+              title={closeName}
+              disabled={busy}
+              onClick={() => void closeDraft(!local)}
+            >
+              <ArrowLeft size={16} aria-hidden />
+              {back}
+            </button>
+          </>
+        )}
         <div className="native-compose-status">
-          <span role="status">
-            {!local
-              ? 'Not saved as a draft'
-              : saveState === 'error'
-                ? 'Draft not saved'
-                : saveState === 'saving'
-                  ? 'Saving…'
-                  : saveState === 'saved'
-                    ? files.length
-                      ? 'Text saved · Files aren’t saved'
-                      : 'Draft saved'
-                    : null}
-          </span>
-          <IconButton
-            label={local && !uncertain ? 'Save and close' : 'Close composer'}
-            disabled={busy}
-            onClick={() => void closeDraft(!local)}
-          >
-            <X size={16} aria-hidden />
-          </IconButton>
+          <span role="status">{saved}</span>
+          {inline && (
+            <IconButton label={closeName} disabled={busy} onClick={() => void closeDraft(!local)}>
+              <X size={15} aria-hidden />
+            </IconButton>
+          )}
         </div>
       </header>
       <form
         className="native-compose-form"
-        onSubmit={review}
-        onKeyDown={(event) => {
-          if (
-            (event.metaKey || event.ctrlKey) &&
-            event.key === 'Enter' &&
-            !confirm &&
-            !busy &&
-            !uncertain
-          ) {
-            event.preventDefault()
-            event.currentTarget.requestSubmit()
-          }
-        }}
+        // Problems are explained in the composer instead of the browser’s own bubble.
+        noValidate
+        onSubmit={submit}
+        onKeyDown={keys}
       >
         <fieldset className="native-compose-fields" hidden={confirm} disabled={locked}>
-          <div className="compose-addresses">
-            <div className="compose-field">
-              <label htmlFor="native-compose-from">From</label>
-              <Select
-                id="native-compose-from"
-                value={identity}
-                disabled={locked || !identities.length}
-                options={
-                  identities.length
-                    ? identities.map((i) => ({ value: i.id, label: addresses([i]) }))
-                    : [{ value: '', label: 'No sending identity' }]
-                }
-                onValueChange={setIdentity}
-              />
-            </div>
-            <div className="compose-field">
-              <label htmlFor="native-compose-to">To</label>
-              <input
-                id="native-compose-to"
-                value={recipient}
-                onChange={(event) => autosave({ recipient: event.target.value })}
-                placeholder="Email addresses, separated by commas"
-                autoFocus={!recipient}
-                autoComplete="off"
-                spellCheck={false}
-                maxLength={10000}
-                required
-              />
-              {gmailMode && !showCopies && (
-                <Button
-                  variant="ghost"
-                  size="small"
-                  type="button"
-                  aria-expanded={false}
-                  onClick={() => {
-                    setShowCopies(true)
-                    requestAnimationFrame(() =>
-                      document.getElementById('native-compose-cc')?.focus(),
-                    )
-                  }}
-                >
-                  Cc / Bcc
-                </Button>
-              )}
-            </div>
-            {gmailMode && showCopies && (
-              <>
-                <label className="compose-field">
-                  <span>Cc</span>
-                  <input
-                    id="native-compose-cc"
-                    maxLength={10000}
-                    value={cc}
-                    autoComplete="off"
-                    spellCheck={false}
-                    onChange={(event) => autosave({ cc: event.target.value })}
-                  />
-                </label>
-                <label className="compose-field">
-                  <span>Bcc</span>
-                  <input
-                    maxLength={10000}
-                    value={bcc}
-                    autoComplete="off"
-                    spellCheck={false}
-                    onChange={(event) => autosave({ bcc: event.target.value })}
-                  />
-                </label>
-              </>
-            )}
-            <label className="compose-field compose-subject">
-              <span>Subject</span>
-              <input
-                value={subject}
-                placeholder="Add a subject"
-                autoFocus={!!recipient && !subject}
-                onChange={(event) => autosave({ subject: event.target.value })}
-                maxLength={500}
-              />
-            </label>
-          </div>
-          <div className="native-compose-writing">
-            {replying && (
-              <ReplyAssist
-                context={
-                  replyConversation.context ??
-                  replyEmailContext(
-                    {
-                      subject,
-                      from: quote?.header ?? recipient,
-                      text: quote?.text ?? '',
-                    },
-                    [],
-                    true,
-                  )
-                }
-                contextPending={replyConversation.pending}
-                body={messageBody}
-                disabled={locked}
-                onApply={(text) => {
-                  autosave({ body: text + quoteSuffix.current })
-                  requestAnimationFrame(() =>
-                    document.getElementById('native-compose-message')?.focus(),
-                  )
-                }}
-              />
-            )}
+          {(!inline || details) && addressing}
+          {inline && details && quote && (
+            <p className="compose-includes">
+              Includes the email above.{' '}
+              <button type="button" className="compose-quiet" onClick={removeQuote}>
+                Leave it out
+              </button>
+            </p>
+          )}
+          <div className="compose-grow compose-text" data-value={messageBody}>
             <textarea
               id="native-compose-message"
               aria-label="Message"
               value={messageBody}
-              placeholder={replying ? 'Write your reply…' : 'Write your message…'}
-              autoFocus={!!recipient && !!subject}
+              placeholder={replying ? 'Write your reply' : 'Write your message'}
               onChange={(event) => autosave({ body: event.target.value + quoteSuffix.current })}
               maxLength={Math.max(0, 100000 - quoteSuffix.current.length)}
-              required={!files.length && quote?.mode !== 'forward'}
             />
-            {quote && (
-              <ComposeQuote
-                quote={quote}
-                onRemove={
-                  !locked
-                    ? () => {
-                        quoteSuffix.current = ''
-                        setQuote(undefined)
-                        autosave({ body: messageBody })
-                      }
-                    : undefined
-                }
-              >
-                {draft.replySourceId && (
-                  <ReplyConversation
-                    accountId={accountId}
-                    thread={replyConversation}
-                    fallback={quote}
-                  />
-                )}
-              </ComposeQuote>
-            )}
           </div>
+          <div ref={end} className="compose-end" />
+          {replying && (
+            <ReplyAssist
+              context={
+                replyConversation.context ??
+                replyEmailContext(
+                  {
+                    subject,
+                    from: quote?.header ?? recipient,
+                    text: quote?.text ?? '',
+                  },
+                  [],
+                  true,
+                )
+              }
+              contextPending={replyConversation.pending}
+              body={messageBody}
+              disabled={locked}
+              onApply={(text) => {
+                autosave({ body: text + quoteSuffix.current })
+                requestAnimationFrame(focusMessage)
+              }}
+            />
+          )}
           {gmailMode && (
+            <input
+              ref={fileInput}
+              type="file"
+              multiple
+              hidden
+              onChange={(event) => {
+                attachFiles(event.target.files)
+                event.target.value = ''
+              }}
+            />
+          )}
+          {!!files.length && (
             <div className="native-compose-files">
-              <input
-                ref={fileInput}
-                type="file"
-                multiple
-                hidden
-                onChange={(event) => {
-                  attachFiles(event.target.files)
-                  event.target.value = ''
-                }}
-              />
-              {!!files.length && (
-                <>
-                  <ul className="grid gap-2" aria-label="Attachments">
-                    {files.map((file, index) => (
-                      <li
-                        key={index}
-                        className="flex min-w-0 items-center gap-2 rounded-md border border-border-strong px-3 py-2 text-xs"
-                      >
-                        <Paperclip size={14} className="shrink-0 text-muted" aria-hidden />
-                        <span className="min-w-0 flex-1 break-all">
-                          {safeAttachmentName(file.name)}
-                        </span>
-                        <IconButton
-                          label={`Remove ${safeAttachmentName(file.name)}`}
-                          onClick={() => setFiles(files.filter((_, i) => i !== index))}
-                        >
-                          <X size={13} aria-hidden />
-                        </IconButton>
-                      </li>
-                    ))}
-                  </ul>
-                  <p className="text-xs text-muted">
-                    Up to 8 MB total. Attached files aren’t saved with drafts.
-                  </p>
-                </>
-              )}
-              {originalAttachments && !includedOriginals && (
-                <Button
-                  type="button"
-                  size="small"
-                  className="justify-self-start"
-                  disabled={busy}
-                  onClick={() => void includeOriginalFiles()}
-                >
-                  <Paperclip size={14} aria-hidden /> Include original attachments
-                </Button>
-              )}
+              <ul aria-label="Attachments">
+                {files.map((file, index) => (
+                  <li key={index}>
+                    <Paperclip size={14} className="shrink-0 text-muted" aria-hidden />
+                    <span className="min-w-0 break-all">{safeAttachmentName(file.name)}</span>
+                    <IconButton
+                      label={`Remove ${safeAttachmentName(file.name)}`}
+                      onClick={() => setFiles(files.filter((_, i) => i !== index))}
+                    >
+                      <X size={13} aria-hidden />
+                    </IconButton>
+                  </li>
+                ))}
+              </ul>
+              <p>Up to 8 MB total. Attached files aren’t saved with drafts.</p>
             </div>
           )}
+          {gmailMode && originalAttachments && !includedOriginals && (
+            <Button
+              type="button"
+              size="small"
+              className="compose-originals"
+              disabled={busy}
+              onClick={() => void includeOriginalFiles()}
+            >
+              <Paperclip size={14} aria-hidden /> Include original attachments
+            </Button>
+          )}
         </fieldset>
+        {invalid && !confirm && (
+          <Notice tone="warning" role="alert" className="compose-notice">
+            {invalid}
+          </Notice>
+        )}
+        {saveState === 'error' && !status && !uncertain && (
+          <Notice
+            className="compose-notice"
+            title="Your draft isn’t being saved."
+            action={{ label: 'Try again', run: () => autosave({}), disabled: busy }}
+          >
+            Keep this message open so you don’t lose it.
+          </Notice>
+        )}
+        {status && <Notice className="compose-notice">{status}</Notice>}
         {!confirm && (
-          <div className="compose-controls">
-            <div className="flex items-center gap-2">
-              {gmailMode && (
-                <IconButton
-                  label="Attach files"
-                  disabled={locked}
-                  onClick={() => fileInput.current?.click()}
-                >
-                  <Paperclip size={16} aria-hidden />
-                </IconButton>
-              )}
-              <span className="text-[11px] text-muted">Plain text</span>
-            </div>
-            <div className="compose-footer">
+          <div className="compose-actions">
+            <Button
+              variant="primary"
+              type="submit"
+              className="compose-send"
+              disabled={!identities.length || busy || uncertain}
+            >
+              Send <span aria-hidden>{isMac ? '⌘↵' : 'Ctrl ↵'}</span>
+            </Button>
+            {gmailMode && (
               <IconButton
-                label="Discard draft"
-                disabled={busy}
-                onClick={() => void closeDraft(true)}
+                label="Attach files"
+                disabled={locked}
+                onClick={() => fileInput.current?.click()}
               >
-                <Trash2 size={15} aria-hidden />
+                <Paperclip size={16} aria-hidden />
               </IconButton>
-              <Button
-                variant="primary"
-                type="submit"
+            )}
+            {scheduleMessage && !files.length && !draft.threading && (
+              <IconButton
+                label="Schedule send"
                 disabled={!identities.length || busy || uncertain}
+                onClick={chooseTime}
               >
-                <Send size={14} aria-hidden /> Review send
-              </Button>
-            </div>
+                <Calendar size={16} aria-hidden />
+              </IconButton>
+            )}
+            <IconButton label="Discard draft" disabled={busy} onClick={() => void closeDraft(true)}>
+              <Trash2 size={16} aria-hidden />
+            </IconButton>
           </div>
+        )}
+        {!confirm && !inline && quote && (
+          <ComposeQuote quote={quote} onRemove={!locked ? removeQuote : undefined}>
+            {draft.replySourceId && (
+              <ReplyConversation
+                accountId={accountId}
+                thread={replyConversation}
+                fallback={quote}
+              />
+            )}
+          </ComposeQuote>
         )}
         {confirm && (
           <div className="native-compose-review">
@@ -698,7 +906,7 @@ export function NativeComposer({
               tabIndex={-1}
               className="mb-4 text-sm font-medium outline-none"
             >
-              Review message
+              Schedule send
             </h3>
             <dl className="mb-5 grid gap-1 break-words text-xs text-muted">
               <div>
@@ -736,71 +944,47 @@ export function NativeComposer({
                 Attachments: {files.map((file) => safeAttachmentName(file.name)).join(', ')}
               </p>
             )}
-            {showSchedule && (
-              <div className="mb-4 grid gap-3 border-t border-border pt-4">
-                <label className={label}>
-                  Send date and time ({localZone})
-                  <input
-                    className={input}
-                    type="datetime-local"
-                    value={sendTime}
-                    onChange={(event) => setSendTime(event.target.value)}
-                    disabled={busy}
-                  />
-                </label>
-                {checkedTime && (
-                  <p className={muted}>
-                    Send on{' '}
-                    {new Date(checkedTime).toLocaleString([], {
-                      dateStyle: 'medium',
-                      timeStyle: 'long',
-                    })}
-                    .
-                  </p>
-                )}
-                <p className="text-xs text-muted">
-                  The queue stays saved on this device. If inlark is closed or disconnected at the
-                  scheduled time, it sends after you reopen it and reconnect Gmail. Unconfirmed
-                  sends are checked in Sent.
-                </p>
-                <Button
-                  variant="primary"
-                  type="button"
-                  className="justify-self-start"
-                  disabled={busy || !checkedTime}
-                  onClick={() => void schedule()}
-                >
-                  Confirm schedule
-                </Button>
-              </div>
-            )}
-            <div className="flex flex-wrap gap-2">
-              {!showSchedule && (
-                <Button variant="primary" type="button" disabled={busy} onClick={() => void send()}>
-                  <Send size={14} aria-hidden />
-                  {busy ? 'Submitting…' : 'Send message'}
-                </Button>
-              )}
-              {scheduleMessage && !files.length && !draft.threading && (
-                <Button
-                  type="button"
-                  aria-expanded={showSchedule}
+            <div className="mb-4 grid gap-3 border-t border-border pt-4">
+              <label className={label}>
+                Send date and time ({localZone})
+                <input
+                  className={input}
+                  type="datetime-local"
+                  value={sendTime}
+                  onChange={(event) => setSendTime(event.target.value)}
                   disabled={busy}
-                  onClick={() => {
-                    setShowSchedule((open) => !open)
-                    setStatus('')
-                  }}
-                >
-                  <Calendar size={15} aria-hidden />
-                  {showSchedule ? 'Back to send now' : 'Schedule send'}
-                </Button>
+                />
+              </label>
+              {checkedTime && (
+                <p className={muted}>
+                  Send on{' '}
+                  {new Date(checkedTime).toLocaleString([], {
+                    dateStyle: 'medium',
+                    timeStyle: 'long',
+                  })}
+                  .
+                </p>
               )}
+              <p className="text-xs text-muted">
+                The queue stays saved on this device. If inlark is closed or disconnected at the
+                scheduled time, it sends after you reopen it and reconnect Gmail. Unconfirmed sends
+                are checked in Sent.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                variant="primary"
+                type="button"
+                disabled={busy || !checkedTime}
+                onClick={() => void schedule()}
+              >
+                Confirm schedule
+              </Button>
               <Button
                 type="button"
                 disabled={busy}
                 onClick={() => {
                   setConfirm(false)
-                  setShowSchedule(false)
                   requestAnimationFrame(() =>
                     document.getElementById('native-compose-message')?.focus(),
                   )
@@ -811,12 +995,16 @@ export function NativeComposer({
             </div>
           </div>
         )}
-        {status && (
-          <p role="alert" className="native-compose-feedback">
-            {status}
-          </p>
-        )}
       </form>
     </section>
+  )
+  return (
+    <div
+      ref={home}
+      className="compose-home"
+      style={hidden || (inline && slot) ? { display: 'none' } : undefined}
+    >
+      {createPortal(composer, host)}
+    </div>
   )
 }

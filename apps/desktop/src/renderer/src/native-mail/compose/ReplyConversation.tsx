@@ -1,3 +1,4 @@
+import { Notice } from '@inlark/ui'
 import { NativeMailBody } from '../../NativeMailBody'
 import { MessageBodyLoading } from '../../LoadingStates'
 import { messageText } from '../formatting'
@@ -28,11 +29,11 @@ export function ReplyConversation({
         </p>
       )}
       {thread.original.error && (
-        <p role="alert" className="reply-assist-note">
-          The original message couldn’t load. Your saved quote is still available.{' '}
-          <button
-            type="button"
-            onClick={() => {
+        <Notice
+          className="my-2"
+          action={{
+            label: 'Try again',
+            run: () => {
               if (sourceId)
                 void cache.client
                   .fetchQuery({
@@ -41,18 +42,18 @@ export function ReplyConversation({
                     staleTime: 0,
                   })
                   .catch(() => {})
-            }}
-          >
-            Try again
-          </button>
-        </p>
+            },
+          }}
+        >
+          {'The original message couldn’t load. Your saved quote is still available.'}
+        </Notice>
       )}
       {thread.conversation.error && (
-        <p role="alert" className="reply-assist-note">
-          Conversation history couldn’t load. Your original message is below.{' '}
-          <button
-            type="button"
-            onClick={() => {
+        <Notice
+          className="my-2"
+          action={{
+            label: 'Try again',
+            run: () => {
               if (sourceId)
                 void cache.client
                   .fetchQuery({
@@ -61,11 +62,11 @@ export function ReplyConversation({
                     staleTime: 0,
                   })
                   .catch(() => {})
-            }}
-          >
-            Try again
-          </button>
-        </p>
+            },
+          }}
+        >
+          {'Conversation history couldn’t load. Your original message is below.'}
+        </Notice>
       )}
       {thread.conversation.value?.truncated && (
         <p className="reply-assist-note">
@@ -76,14 +77,14 @@ export function ReplyConversation({
         <ThreadMessage key={message.id} message={message} sent={message.sent}>
           <div className="mt-3">
             {body.data ? (
-              <NativeMailBody html={body.data.htmlBody} text={messageText(body.data)} />
+              <NativeMailBody html={body.data.htmlBody} text={() => messageText(body.data)} />
             ) : body.isError ? (
-              <p role="alert" className="reply-assist-note">
-                This message couldn’t load.{' '}
-                <button type="button" onClick={() => void body.refetch()}>
-                  Try again
-                </button>
-              </p>
+              <Notice
+                className="my-2"
+                action={{ label: 'Try again', run: () => void body.refetch() }}
+              >
+                This message couldn’t load.
+              </Notice>
             ) : (
               <MessageBodyLoading />
             )}

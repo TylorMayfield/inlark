@@ -1,6 +1,6 @@
 import type { Account, Mailbox } from '@inlark/core'
 import type { IconComponent } from '@inlark/ui/icons'
-import { Folder, FolderPlus, Home as HomeIcon, Inbox, Mail } from '@inlark/ui/icons'
+import { Folder, FolderPlus, Inbox, Mail } from '@inlark/ui/icons'
 import type { Command } from '../CommandPalette'
 import type { ShortcutId } from '../shortcuts'
 
@@ -31,14 +31,6 @@ export function navigationCommands({
       keywords: 'go open view ' + (v.id === 'junk' ? 'junk' : ''),
       run: () => go({ view: v.id }),
     })),
-    {
-      id: 'view-home',
-      group: 'Go to',
-      label: 'Home',
-      icon: HomeIcon,
-      keywords: 'overview important insights recommendations',
-      run: () => go({ view: 'home' }),
-    },
     {
       id: 'view-all',
       group: 'Go to',

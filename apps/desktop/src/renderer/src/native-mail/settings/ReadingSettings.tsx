@@ -1,4 +1,4 @@
-import { Select, Switch } from '@inlark/ui'
+import { Select, Switch, Notice } from '@inlark/ui'
 import { useId, useState } from 'react'
 import { setRemoteImagesAllowed, useRemoteImagesAllowed } from './remote-images'
 import { setInboxStyle, useInboxStyle, type InboxStyle } from './inbox-style'
@@ -47,9 +47,7 @@ export function ReadingSettings() {
           />
         </div>
         {styleSaveError && (
-          <p className="native-add-account-error" role="alert">
-            Couldn’t save the screen style. Try again.
-          </p>
+          <Notice className="mt-4">{'Couldn’t save the screen style. Try again.'}</Notice>
         )}
       </section>
       <section aria-labelledby={heading}>
@@ -73,9 +71,7 @@ export function ReadingSettings() {
           their email. Images included in the email itself can still appear with this setting off.
         </p>
         {saveError && (
-          <p className="native-add-account-error" role="alert">
-            Couldn’t save this preference. Try again.
-          </p>
+          <Notice className="mt-4">{'Couldn’t save this preference. Try again.'}</Notice>
         )}
       </section>
       <section aria-labelledby={preloadHeading}>
@@ -101,9 +97,7 @@ export function ReadingSettings() {
           storage and data. Preloading leaves emails unread and doesn’t load remote images.
         </p>
         {preloadSaveError && (
-          <p className="native-add-account-error" role="alert">
-            Couldn’t save the preload count. Try again.
-          </p>
+          <Notice className="mt-4">{'Couldn’t save the preload count. Try again.'}</Notice>
         )}
       </section>
     </div>

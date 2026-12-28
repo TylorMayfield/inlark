@@ -1,7 +1,10 @@
 import { parseFeed } from './calendar-feed-parser'
-self.onmessage = (message: MessageEvent<string>) => {
+import { parseInvites } from './calendar-invite-parser'
+import type { CalendarParserRequest } from './calendar-parser'
+
+self.onmessage = ({ data }: MessageEvent<CalendarParserRequest>) => {
   try {
-    self.postMessage(parseFeed(message.data))
+    self.postMessage(data.kind === 'feed' ? parseFeed(data.text) : parseInvites(data.text))
   } catch {
     self.postMessage(null)
   }

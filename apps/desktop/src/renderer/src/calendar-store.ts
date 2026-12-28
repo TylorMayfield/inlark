@@ -67,7 +67,7 @@ export class LocalCalendarStore {
     decodeCalendar(JSON.stringify(next))
     return next
   }
-  /** Stable proposal IDs make retrying a mixed task/event plan safe. */
+  /** Stable proposal IDs make retrying a plan safe. */
   add(events: CalendarEvent[]): CalendarEvent[] {
     const next = this.checkAdd(events)
     this.save(next, this.snapshot.raw)

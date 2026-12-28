@@ -1,21 +1,15 @@
 import { invoke } from '@tauri-apps/api/core'
 import { Folder, Link2, Mail, Plus, Trash2 } from '@inlark/ui/icons'
 import { useEffect, useRef, useState } from 'react'
-import { ContextMenuTarget, Modal } from '@inlark/ui'
+import { ContextMenuTarget, Modal, Notice } from '@inlark/ui'
 import { copyContextText } from './ContextMenus'
 import { ScreenHeader } from './ScreenHeader'
-import { repositoryReference, type Repository, type RepositoryReference } from '@inlark/core'
-import { ProjectRepositories } from './repositories/ProjectRepositories'
-import { RepositoryWorkspace } from './repositories/RepositoryWorkspace'
-import { useRepositoryPreference } from './repositories/useRepositoryPreference'
-import { RepositoryLinkDialog } from './repositories/RepositoryLinkDialog'
 
 export type ProjectItem = { kind: 'conversation'; threadKey: string; subject: string }
 export type Project = {
   id: string
   name: string
   items: ProjectItem[]
-  repositories?: Repository[]
 }
 export type Directory = { projects: Project[] }
 type Edit =
@@ -23,7 +17,6 @@ type Edit =
   | { kind: 'rename'; projectId: string; name: string }
   | { kind: 'delete'; projectId: string }
   | { kind: 'unlink'; projectId: string; threadKey: string }
-  | { kind: 'unlinkRepository'; projectId: string; repositoryId: string }
 
 const errorText = (error: unknown, fallback: string) =>
   typeof error === 'string' && error.length < 240 ? error : fallback
@@ -35,12 +28,6 @@ export const projectCommands = {
     invoke<Directory>('projects_link', { accountId, projectId, emailId, subject }),
   open: (accountId: string, projectId: string, threadKey: string) =>
     invoke<string>('projects_open', { accountId, projectId, threadKey }),
-  linkRepository: (accountId: string, projectId: string, reference: RepositoryReference) =>
-    invoke<Directory>('projects_link_repository', {
-      accountId,
-      projectId,
-      reference: repositoryReference(reference),
-    }),
 }
 
 const button =
@@ -54,56 +41,21 @@ export function ProjectsPanel({
   activeId,
   onSelect,
   onOpen,
-  openIntegrations,
-  onWorkspaceOpen,
-  onRepositoryOpen,
-  onDirectoryChange,
   commands = projectCommands,
-  scope = 'mail',
 }: {
   accountId: string
-  scope?: 'mail' | 'code'
   revision?: number
   activeId: string
   onSelect: (id: string) => void
   onOpen: (emailId: string) => void
-  openIntegrations?: () => void
-  onWorkspaceOpen?: () => void
-  onRepositoryOpen?: (projectId: string, repositoryId: string) => void
-  onDirectoryChange?: (directory: Directory) => void
   commands?: typeof projectCommands
 }) {
-  const [workspace, setWorkspace] = useRepositoryPreference<{
-    projectId: string
-    repositoryId: string
-  } | null>(
-    accountId,
-    'active-repository',
-    null,
-    (v): v is { projectId: string; repositoryId: string } | null =>
-      v === null ||
-      (typeof v === 'object' &&
-        'projectId' in v &&
-        typeof v.projectId === 'string' &&
-        'repositoryId' in v &&
-        typeof v.repositoryId === 'string'),
-  )
-  const panelRoot = useRef<HTMLElement>(null)
   const [directory, setDirectory] = useState<Directory>()
   const [mode, setMode] = useState<'create' | 'rename' | 'delete'>()
   const [name, setName] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [reload, setReload] = useState(0)
-  const [repositoryDialog, setRepositoryDialog] = useState(false)
-  const repositoryOpener = useRef<HTMLElement | null>(null)
-  function closeRepositoryDialog() {
-    setRepositoryDialog(false)
-    requestAnimationFrame(() => {
-      const opener = repositoryOpener.current
-      if (opener?.isConnected && !opener.closest('[inert]')) opener.focus({ preventScroll: true })
-    })
-  }
   const mounted = useRef(true)
   useEffect(() => {
     mounted.current = true
@@ -112,9 +64,7 @@ export function ProjectsPanel({
     }
   }, [])
   const projects = directory?.projects ?? []
-  const project =
-    projects.find((p) => p.id === ((!onRepositoryOpen && workspace?.projectId) || activeId)) ??
-    projects[0]
+  const project = projects.find((p) => p.id === activeId) ?? projects[0]
 
   useEffect(() => {
     let alive = true
@@ -138,7 +88,6 @@ export function ProjectsPanel({
     try {
       const next = await commands.edit(accountId, edit)
       setDirectory(next)
-      onDirectoryChange?.(next)
       if (edit.kind === 'create') onSelect(edit.id)
       if (edit.kind === 'delete') onSelect('')
       setMode(undefined)
@@ -164,55 +113,11 @@ export function ProjectsPanel({
     }
   }
 
-  async function linkRepository(reference: RepositoryReference) {
-    if (!project) throw new Error('This project is unavailable.')
-    setBusy(true)
-    try {
-      const next = await commands.linkRepository(accountId, project.id, reference)
-      if (mounted.current) {
-        setDirectory(next)
-        onDirectoryChange?.(next)
-      }
-    } finally {
-      if (mounted.current) setBusy(false)
-    }
-  }
-
-  const activeRepository =
-    workspace?.projectId === project?.id
-      ? project?.repositories?.find((repository) => repository.id === workspace.repositoryId)
-      : undefined
-  if (activeRepository && !onRepositoryOpen)
-    return (
-      <RepositoryWorkspace
-        key={activeRepository.id}
-        repository={activeRepository}
-        projectName={project!.name}
-        close={() => {
-          setWorkspace(null)
-          requestAnimationFrame(() => {
-            const trigger = panelRoot.current?.querySelector<HTMLButtonElement>(
-              `[data-repository-id="${activeRepository.id}"]`,
-            )
-            ;(trigger ?? panelRoot.current)?.focus({ preventScroll: true })
-          })
-        }}
-      />
-    )
   return (
-    <section
-      ref={panelRoot}
-      tabIndex={-1}
-      aria-label={scope === 'code' ? 'Manage code projects' : 'Projects'}
-      className="flex min-h-0 min-w-0 flex-col overflow-auto"
-    >
+    <section aria-label="Projects" className="flex min-h-0 min-w-0 flex-col overflow-auto">
       <ScreenHeader
-        title={scope === 'code' ? 'Manage code projects' : 'Projects'}
-        subtitle={
-          scope === 'code'
-            ? 'Organize your repositories into projects.'
-            : 'Keep conversations about the same work together.'
-        }
+        title="Projects"
+        subtitle="Keep conversations about the same work together."
         className="gap-4"
       >
         <button
@@ -229,21 +134,22 @@ export function ProjectsPanel({
         </button>
       </ScreenHeader>
       {error && (
-        <div className="border-b border-border-strong px-5 py-3 text-xs text-muted" role="alert">
+        <Notice
+          layout="bar"
+          action={
+            directory
+              ? undefined
+              : {
+                  label: 'Try again',
+                  run: () => {
+                    setError('')
+                    setReload((n) => n + 1)
+                  },
+                }
+          }
+        >
           {error}
-          {!directory && (
-            <button
-              type="button"
-              className={button + ' ml-2'}
-              onClick={() => {
-                setError('')
-                setReload((n) => n + 1)
-              }}
-            >
-              Retry
-            </button>
-          )}
-        </div>
+        </Notice>
       )}
       {(mode === 'create' || mode === 'rename') && (
         <form
@@ -289,9 +195,7 @@ export function ProjectsPanel({
           <Folder size={22} className="text-muted" aria-hidden />
           <p className="text-sm font-medium">No projects yet</p>
           <p className="text-xs text-muted">
-            {scope === 'code'
-              ? 'Create a project, then link a repository.'
-              : 'Create a project, then use Link to project in a conversation.'}
+            Create a project, then use Link to project in a conversation.
           </p>
         </div>
       ) : project ? (
@@ -352,9 +256,7 @@ export function ProjectsPanel({
                 >
                   <Folder size={14} className="shrink-0" aria-hidden />
                   <span className="min-w-0 flex-1 truncate">{item.name}</span>
-                  <span className="tabular-nums">
-                    {scope === 'code' ? (item.repositories?.length ?? 0) : item.items.length}
-                  </span>
+                  <span className="tabular-nums">{item.items.length}</span>
                 </button>
               </ContextMenuTarget>
             ))}
@@ -364,9 +266,7 @@ export function ProjectsPanel({
               <div className="min-w-0">
                 <h3 className="truncate text-base font-semibold">{project.name}</h3>
                 <p className="text-xs text-muted">
-                  {scope === 'code'
-                    ? `${project.repositories?.length ?? 0} linked repositories`
-                    : `${project.items.length} linked ${project.items.length === 1 ? 'conversation' : 'conversations'}`}
+                  {`${project.items.length} linked ${project.items.length === 1 ? 'conversation' : 'conversations'}`}
                 </p>
               </div>
               <div className="flex gap-1.5">
@@ -399,7 +299,7 @@ export function ProjectsPanel({
                 className="mb-3 grid gap-2 rounded-md border border-border-strong px-3 py-2"
               >
                 <p className="text-xs text-muted">
-                  Delete this project and its links? Emails and local repository files are kept.
+                  Delete this project and its links? Your emails are kept.
                 </p>
                 <div className="flex gap-2">
                   <button
@@ -421,111 +321,74 @@ export function ProjectsPanel({
                 </div>
               </div>
             )}
-            <ProjectRepositories
-              key={project.id}
-              repositories={project.repositories ?? []}
-              disabled={busy}
-              openWorkspace={(repository) => {
-                if (onRepositoryOpen) {
-                  onRepositoryOpen(project.id, repository.id)
-                  return
-                }
-                onWorkspaceOpen?.()
-                setWorkspace({ projectId: project.id, repositoryId: repository.id })
-              }}
-              add={() => {
-                repositoryOpener.current =
-                  document.activeElement instanceof HTMLElement ? document.activeElement : null
-                setRepositoryDialog(true)
-              }}
-              unlink={(repository) =>
-                change({
-                  kind: 'unlinkRepository',
-                  projectId: project.id,
-                  repositoryId: repository.id,
-                })
-              }
-            />
-            {scope === 'mail' && (
-              <>
-                <h4 className="mb-3 text-[12px] font-medium text-secondary">Conversations</h4>
-                {!project.items.length ? (
-                  <p className="text-xs text-muted">No conversations linked yet.</p>
-                ) : (
-                  <ul className="divide-y divide-border-strong rounded-md border border-border-strong">
-                    {project.items.map((item) => (
-                      <ContextMenuTarget
-                        key={item.threadKey}
-                        label="Linked conversation actions"
-                        items={[
-                          {
-                            label: 'Open conversation',
-                            icon: <Mail size={14} />,
-                            disabled: busy,
-                            onSelect: () => open(item),
-                          },
-                          {
-                            label: 'Copy subject',
-                            onSelect: () => copyContextText(item.subject || '(No subject)'),
-                          },
-                          {
-                            label: 'Unlink from project',
-                            icon: <Link2 size={14} />,
-                            disabled: busy,
-                            onSelect: () =>
-                              change({
-                                kind: 'unlink',
-                                projectId: project.id,
-                                threadKey: item.threadKey,
-                              }),
-                          },
-                        ]}
-                      >
-                        <li className="flex min-w-0 items-center gap-1 px-2">
-                          <button
-                            type="button"
-                            className="flex min-w-0 flex-1 items-center gap-2 rounded px-2 py-2.5 text-left text-sm hover:bg-hover focus-visible:outline-2"
-                            disabled={busy}
-                            onClick={() => void open(item)}
-                          >
-                            <Mail size={14} className="shrink-0 text-muted" aria-hidden />
-                            <span className="truncate">{item.subject || '(No subject)'}</span>
-                          </button>
-                          <button
-                            type="button"
-                            aria-label={'Unlink ' + (item.subject || 'conversation')}
-                            disabled={busy}
-                            className="shrink-0 rounded-md px-2 py-1.5 text-xs text-muted hover:bg-hover focus-visible:outline-2"
-                            onClick={() =>
-                              void change({
-                                kind: 'unlink',
-                                projectId: project.id,
-                                threadKey: item.threadKey,
-                              })
-                            }
-                          >
-                            Unlink
-                          </button>
-                        </li>
-                      </ContextMenuTarget>
-                    ))}
-                  </ul>
-                )}
-              </>
-            )}
+            <>
+              <h4 className="mb-3 text-[12px] font-medium text-secondary">Conversations</h4>
+              {!project.items.length ? (
+                <p className="text-xs text-muted">No conversations linked yet.</p>
+              ) : (
+                <ul className="divide-y divide-border-strong rounded-md border border-border-strong">
+                  {project.items.map((item) => (
+                    <ContextMenuTarget
+                      key={item.threadKey}
+                      label="Linked conversation actions"
+                      items={[
+                        {
+                          label: 'Open conversation',
+                          icon: <Mail size={14} />,
+                          disabled: busy,
+                          onSelect: () => open(item),
+                        },
+                        {
+                          label: 'Copy subject',
+                          onSelect: () => copyContextText(item.subject || '(No subject)'),
+                        },
+                        {
+                          label: 'Unlink from project',
+                          icon: <Link2 size={14} />,
+                          disabled: busy,
+                          onSelect: () =>
+                            change({
+                              kind: 'unlink',
+                              projectId: project.id,
+                              threadKey: item.threadKey,
+                            }),
+                        },
+                      ]}
+                    >
+                      <li className="flex min-w-0 items-center gap-1 px-2">
+                        <button
+                          type="button"
+                          className="flex min-w-0 flex-1 items-center gap-2 rounded px-2 py-2.5 text-left text-sm hover:bg-hover focus-visible:outline-2"
+                          disabled={busy}
+                          onClick={() => void open(item)}
+                        >
+                          <Mail size={14} className="shrink-0 text-muted" aria-hidden />
+                          <span className="truncate">{item.subject || '(No subject)'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={'Unlink ' + (item.subject || 'conversation')}
+                          disabled={busy}
+                          className="shrink-0 rounded-md px-2 py-1.5 text-xs text-muted hover:bg-hover focus-visible:outline-2"
+                          onClick={() =>
+                            void change({
+                              kind: 'unlink',
+                              projectId: project.id,
+                              threadKey: item.threadKey,
+                            })
+                          }
+                        >
+                          Unlink
+                        </button>
+                      </li>
+                    </ContextMenuTarget>
+                  ))}
+                </ul>
+              )}
+            </>
           </div>
         </div>
       ) : null}
-      {repositoryDialog && project && (
-        <RepositoryLinkDialog
-          key={project.id}
-          projectName={project.name}
-          linked={project.repositories ?? []}
-          link={linkRepository}
-          close={closeRepositoryDialog}
-          openSettings={openIntegrations}
-        />
-      )}
     </section>
   )
 }
@@ -591,19 +454,18 @@ export function ProjectLinkDialog({
       <p className="mb-4 truncate text-sm text-muted">{subject || '(No subject)'}</p>
       <div className="grid gap-1" aria-label="Choose a project" aria-busy={busy}>
         {error && (
-          <p className="text-muted" role="alert">
+          <Notice
+            action={
+              projects ? undefined : { label: 'Try again', run: () => setRevision((n) => n + 1) }
+            }
+          >
             {error}
-          </p>
+          </Notice>
         )}
         {!projects && !error && (
           <p className="text-muted" role="status">
             Loading projects…
           </p>
-        )}
-        {!projects && error && (
-          <button type="button" className={button} onClick={() => setRevision((n) => n + 1)}>
-            Retry loading projects
-          </button>
         )}
         {projects?.length === 0 && (
           <p className="text-sm text-muted">

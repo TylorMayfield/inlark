@@ -73,26 +73,3 @@ pub async fn codex_plan_mail(
     let state = state.inner().clone();
     alongside(move || state.plan_mail(prompt, provider, today)).await
 }
-
-#[tauri::command]
-pub async fn codex_task_run(
-    state: State<'_, Arc<CodexHook>>,
-    revenuecat: State<'_, Arc<inlark_tauri_preview::revenuecat::RevenueCat>>,
-    prompt: String,
-    include_revenuecat: bool,
-) -> Result<String> {
-    crate::codex_hook::validate_prompt(&prompt)?;
-    if !state.enabled()? {
-        return Err("Enable the assistant in Settings first.");
-    }
-    // The provider chosen at submission must be the one that receives the task.
-    let provider = state.provider()?;
-    // RevenueCat is read and shared only when the user switched it on for this task.
-    let context = if include_revenuecat {
-        Some(revenuecat.assistant_context().await)
-    } else {
-        None
-    };
-    let state = state.inner().clone();
-    alongside(move || state.run_task(prompt, context, provider)).await
-}

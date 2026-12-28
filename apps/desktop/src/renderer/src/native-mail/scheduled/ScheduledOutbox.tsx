@@ -1,3 +1,4 @@
+import { Notice } from '@inlark/ui'
 import { X } from '@inlark/ui/icons'
 import { canCheckSent } from '../../scheduled-mail'
 import type { OutboxState, ScheduledEntry } from '../contracts'
@@ -49,11 +50,7 @@ export function ScheduledOutbox({
           </button>
         )}
       </header>
-      {error && (
-        <p role="alert" className="mb-3 text-sm text-muted">
-          {error}
-        </p>
-      )}
+      {error && <Notice className="mb-3">{error}</Notice>}
       {!ready && !error && (
         <p role="status" className={muted}>
           Loading saved schedule…
@@ -61,7 +58,7 @@ export function ScheduledOutbox({
       )}
       {ready && !entries.length && !error && (
         <p className={muted}>
-          No scheduled messages. Choose Schedule send when reviewing a new message.
+          No scheduled messages. Choose Schedule send when writing a new message.
         </p>
       )}
       <ul className="grid gap-2">

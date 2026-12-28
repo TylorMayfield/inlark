@@ -1,5 +1,4 @@
-.composer,
-.native-composer {
+.composer {
   container-type: inline-size;
 }
 
@@ -116,158 +115,6 @@
   white-space: nowrap;
 }
 
-.native-composer {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-  overflow: hidden;
-  background: var(--surface);
-}
-
-.native-compose-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-shrink: 0;
-  min-height: 60px;
-  gap: 12px;
-  padding: 12px 24px;
-  border-bottom: 1px solid var(--border);
-}
-
-.native-compose-heading h2 {
-  font-size: 13px;
-  font-weight: 550;
-}
-
-.native-compose-status {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-  color: var(--muted);
-  font-size: 11px;
-}
-
-.native-compose-status span {
-  overflow-wrap: anywhere;
-}
-
-.native-compose-form {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-height: 0;
-}
-
-.native-compose-fields {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  overflow: auto;
-}
-
-.native-compose-fields[hidden] {
-  display: none;
-}
-
-.native-composer .compose-addresses {
-  padding: 4px 24px 0;
-}
-
-.native-composer .compose-field {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-height: 44px;
-  border-bottom: 1px solid var(--border);
-  font-size: 12px;
-}
-
-.native-composer .compose-field > span,
-.native-composer .compose-field > label {
-  flex-shrink: 0;
-  width: 44px;
-  color: var(--muted);
-  font-size: 11px;
-}
-
-.native-composer .compose-field > input,
-.native-composer .compose-field > .select-trigger {
-  flex: 1;
-  min-width: 0;
-  padding: 10px 0;
-  border: 0;
-  border-radius: 0;
-  outline: 0;
-  background: transparent;
-  color: var(--text);
-  font-size: 12px;
-  box-shadow: none;
-}
-
-.native-composer .compose-field:focus-within {
-  border-bottom-color: var(--accent-solid);
-}
-
-.native-composer .compose-subject input {
-  font-weight: 500;
-}
-
-.native-compose-writing {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  padding: 24px;
-}
-
-.native-compose-writing textarea {
-  flex: 1;
-  width: 100%;
-  min-height: 220px;
-  padding: 0;
-  resize: vertical;
-  border: 0;
-  outline: 0;
-  background: transparent;
-  color: var(--text);
-  font: inherit;
-  font-size: 14px;
-  line-height: 1.75;
-  caret-color: var(--accent);
-}
-
-.native-compose-writing textarea::placeholder {
-  color: var(--muted);
-}
-
-.native-compose-files {
-  display: grid;
-  gap: 10px;
-  padding: 0 24px 20px;
-}
-
-.native-compose-feedback {
-  padding: 12px 24px;
-  color: var(--red);
-  font-size: 12px;
-  overflow-wrap: anywhere;
-}
-
-.native-compose-review {
-  flex: 1;
-  min-height: 0;
-  padding: 24px;
-  overflow: auto;
-}
-
 .reply-assist {
   margin: -8px 0 18px;
   font-size: 12px;
@@ -302,7 +149,7 @@
   color: var(--muted);
 }
 
-.native-compose-writing .reply-assist textarea {
+.native-composer .reply-assist textarea {
   display: block;
   flex: 1;
   width: 0;
@@ -347,13 +194,6 @@
   font-size: 11px;
   line-height: 1.6;
   color: var(--muted);
-}
-
-.reply-assist [role='alert'] {
-  margin: 0;
-  padding: 8px 12px;
-  border-top: 1px solid var(--border);
-  color: var(--red);
 }
 
 .reply-assist-progress {
@@ -518,17 +358,6 @@
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
-  }
-
-  .native-compose-heading,
-  .native-composer .compose-addresses {
-    padding-right: 16px;
-    padding-left: 16px;
-  }
-
-  .native-compose-writing,
-  .native-compose-review {
-    padding: 20px 16px;
   }
 }
 

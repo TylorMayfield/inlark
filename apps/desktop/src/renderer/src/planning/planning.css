@@ -1,3 +1,116 @@
+.plan-generator button,
+.plan-success button {
+  cursor: pointer;
+}
+.plan-generator button:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+.plan-generator button:focus-visible,
+.plan-success button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.plan-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--raised);
+  color: var(--secondary);
+  font-size: 11px;
+  font-weight: 500;
+  min-height: 31px;
+  padding: 6px 11px;
+  white-space: nowrap;
+}
+.plan-button:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+}
+.plan-button.plan-quiet {
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+}
+.plan-button.plan-primary,
+.plan-button.plan-primary:hover:not(:disabled) {
+  border-color: var(--accent-solid);
+  background: var(--accent-solid);
+  color: #fff;
+}
+.plan-button.plan-primary:hover:not(:disabled) {
+  filter: brightness(1.1);
+}
+.plan-generator textarea {
+  width: 100%;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: var(--field);
+  color: var(--text);
+  padding: 12px;
+  font-size: 12px;
+  line-height: 1.8;
+  resize: vertical;
+}
+.plan-generator-actions {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  justify-content: space-between;
+  margin: 12px 0 4px;
+}
+.plan-generator-actions > span {
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.8;
+}
+.plan-generator-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  padding-top: 18px;
+}
+.plan-proposals {
+  max-height: 360px;
+  overflow-y: auto;
+  margin-top: 22px;
+  border-top: 1px solid var(--border);
+}
+.plan-proposal {
+  padding: 15px 0;
+  border-bottom: 1px solid var(--border);
+}
+.plan-proposal-title {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.plan-proposal-title input[type='checkbox'] {
+  accent-color: var(--accent);
+  flex: none;
+}
+.plan-proposal-title input:not([type='checkbox']) {
+  min-width: 0;
+  flex: 1;
+  color: var(--text);
+  font-size: 12px;
+}
+@keyframes plan-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.plan-spinning {
+  animation: plan-spin 1.2s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .plan-spinning {
+    animation: none;
+  }
+}
 .workspace-planner-dialog {
   display: flex;
   flex-direction: column;
@@ -6,39 +119,19 @@
 .workspace-planner-dialog .modal-heading {
   flex: none;
 }
-.workspace-planner-dialog .tasks-generator {
+.workspace-planner-dialog .plan-generator {
   display: flex;
   flex-direction: column;
   min-height: 0;
 }
-.workspace-planner-dialog .tasks-generator > form,
-.workspace-planner-dialog .tasks-generator-footer {
+.workspace-planner-dialog .plan-generator > form,
+.workspace-planner-dialog .plan-generator-footer {
   flex: none;
 }
-.workspace-planner-dialog .tasks-proposals {
+.workspace-planner-dialog .plan-proposals {
   min-height: 80px;
   max-height: min(300px, 32vh);
   flex: 1 1 auto;
-}
-.workspace-planner-dialog .tasks-error {
-  flex: none;
-  max-height: 80px;
-  overflow: auto;
-}
-.plan-item-kind {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  color: var(--muted);
-  font-size: 10px;
-  margin-bottom: 8px;
-}
-.plan-item-kind > span {
-  margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--green);
 }
 .plan-event-fields {
   margin: 12px 0 0 23px;
@@ -83,14 +176,6 @@
   border: 1px solid var(--border-strong);
   border-radius: 5px;
   color: var(--red);
-}
-.plan-task-context {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--muted);
-  font-size: 11px;
-  margin-top: 8px;
 }
 .plan-success {
   display: grid;

@@ -6,7 +6,6 @@ import {
   ChevronDown,
   FileText,
   Folder,
-  Home as HomeIcon,
   Inbox,
   MailMinus,
   Plus,
@@ -30,11 +29,6 @@ import type { CachedRemoteResult } from '../queries'
 import type { MailPanel } from './navigation-state'
 import { ModuleRail } from './ModuleRail'
 import { activeWorkspaceModule, type WorkspaceModule } from './workspace-modules'
-import { CodeSidebar, type CodeLocation } from '../../CodeProjects'
-import type { CodeHomeView } from '../../CodeLanding'
-import type { Project } from '../../Projects'
-import { TasksSidebar } from '../../tasks/TasksSidebar'
-import type { TaskFilter, WorkspaceTask } from '../../tasks/model'
 
 const roleIcons = new Map<string, IconComponent>([
   ['inbox', Inbox],
@@ -60,17 +54,15 @@ export function MailSidebar({
   refreshDisabled,
   hasDraft,
   settingsTrigger,
-  collapsed,
-  toggleCollapsed,
-  code,
-  tasks,
+  pinned,
+  togglePinned,
+  close,
 }: {
   session: NativeSession
   provider: NativeMailProvider
   view: {
     accountId: string
     folderId: string
-    homeActive: boolean
     panel: MailPanel | null
     calendarOpen?: boolean
   }
@@ -78,7 +70,7 @@ export function MailSidebar({
   actions: {
     mail: () => void
     compose: () => void
-    folder: (id: string, home?: boolean) => void
+    folder: (id: string) => void
     panel: (panel: MailPanel) => void
     account: (id: string) => void
     calendar: () => void
@@ -92,28 +84,17 @@ export function MailSidebar({
   disconnectDisabled: boolean
   refreshDisabled: boolean
   hasDraft: boolean
-  collapsed: boolean
-  toggleCollapsed: () => void
-  code: {
-    projects: Project[]
-    active: CodeLocation | null
-    select: (location: CodeLocation | null) => void
-    manage: () => void
-    loading: boolean
-    error: boolean
-    retry: () => void
-    landingView?: CodeHomeView
-    changeView: (view: CodeHomeView) => void
-  }
+  /** Kept open beside the mail, rather than sliding over it. */
+  pinned: boolean
+  togglePinned: () => void
+  close: () => void
   settingsTrigger: RefObject<HTMLButtonElement | null>
-  tasks: { items: WorkspaceTask[]; filter: TaskFilter; select: (filter: TaskFilter) => void }
 }) {
   const { accountId, folderId, panel, calendarOpen = false } = view
   const module = activeWorkspaceModule(panel, calendarOpen)
-  const homeActive = module === 'mail' && view.homeActive
   function selectModule(next: WorkspaceModule) {
     if (next === module) {
-      if (collapsed) toggleCollapsed()
+      close()
       return
     }
     if (next === 'mail') actions.mail()
@@ -131,7 +112,6 @@ export function MailSidebar({
   } = actions
   const account = session.accounts.find((item) => item.id === accountId)
   const folders = folderResult.value ?? []
-  const inboxFolder = folders.find((item) => item.role === 'inbox')
   const activeFolder = folders.find((item) => item.id === folderId)
   const showOutbox = !calendarOpen && panel === 'scheduled',
     showFollowUps = !calendarOpen && panel === 'follow-ups',
@@ -209,31 +189,19 @@ export function MailSidebar({
     <div className="flex min-h-0 min-w-0">
       <ModuleRail
         active={module}
-        gmail={provider === 'gmail'}
         disabled={disabled}
-        collapsed={collapsed}
+        pinned={pinned}
         select={selectModule}
-        toggle={toggleCollapsed}
-        settings={openSettings}
-        settingsTrigger={settingsTrigger}
+        toggle={togglePinned}
       />
       <WorkspaceSidebar
         id="workspace-context-sidebar"
         aria-label={`${module === 'mail' ? 'Mail accounts and folders' : module + ' navigation'}`}
-        hidden={collapsed}
-        className={collapsed ? 'hidden' : 'flex-1'}
+        className="flex-1"
       >
         <div className="mb-2 flex h-11 shrink-0 items-center justify-between px-2">
           <h1 className="text-sm font-semibold text-strong">
-            {module === 'mail'
-              ? 'Mail'
-              : module === 'code'
-                ? 'Code'
-                : module === 'tasks'
-                  ? 'Tasks'
-                  : module === 'calendar'
-                    ? 'Calendar'
-                    : 'Contacts'}
+            {module === 'mail' ? 'Mail' : module === 'calendar' ? 'Calendar' : 'Contacts'}
           </h1>
           {module === 'mail' && (
             <button
@@ -251,16 +219,7 @@ export function MailSidebar({
           )}
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto pb-3">
-          {module === 'code' ? (
-            <CodeSidebar {...code} disabled={disabled} />
-          ) : module === 'tasks' ? (
-            <TasksSidebar
-              tasks={tasks.items}
-              filter={tasks.filter}
-              select={tasks.select}
-              disabled={disabled}
-            />
-          ) : module === 'calendar' ? (
+          {module === 'calendar' ? (
             <nav aria-label="Calendar navigation" className="grid gap-1">
               <SidebarItem aria-current="page" disabled={disabled} onClick={openCalendar}>
                 <Calendar size={16} aria-hidden /> Calendar
@@ -279,16 +238,6 @@ export function MailSidebar({
           ) : (
             <>
               <nav className="grid gap-0.5" aria-label="Folders">
-                <SidebarItem
-                  type="button"
-                  aria-current={homeActive ? 'page' : undefined}
-                  disabled={disabled}
-                  onClick={() => {
-                    switchFolder(inboxFolder?.id ?? '', true)
-                  }}
-                >
-                  <HomeIcon size={16} strokeWidth={1.65} aria-hidden /> Home
-                </SidebarItem>
                 {folderSections.map(([heading, items]) => {
                   if (!items.length && !(heading === 'Mailboxes' && draftShortcut)) return null
                   const expanded = heading !== 'Labels' || labelsExpanded
@@ -324,7 +273,6 @@ export function MailSidebar({
                             const Icon = roleIcons.get(item.role ?? '') ?? Folder
                             const active =
                               !calendarOpen &&
-                              !homeActive &&
                               !showContacts &&
                               !showDrafts &&
                               !showProjects &&
@@ -410,84 +358,82 @@ export function MailSidebar({
                 )}
                 {!folders.length && (folderResult.value || folderResult.error) && (
                   <p className={muted}>
-                    {folderResult.error ? 'Could not load folders. Try Refresh.' : 'No folders.'}
+                    {folderResult.error ? 'Folders unavailable.' : 'No folders.'}
                   </p>
                 )}
               </nav>
             </>
           )}
-          {module !== 'tasks' && (
-            <ContextMenuTarget
-              label="Account actions"
-              items={[
-                {
-                  label: 'Copy account name',
-                  onSelect: () => copyContextText(account?.name ?? ''),
-                },
-                {
-                  label: 'Refresh mail',
-                  icon: <RefreshCw size={14} />,
-                  disabled: refreshDisabled,
-                  onSelect: () => actions.refresh(),
-                },
-                { separator: true },
-                {
-                  label: 'Disconnect account',
-                  icon: <MailMinus size={14} />,
-                  danger: true,
-                  disabled: disconnectDisabled,
-                  onSelect: () => disconnect(),
-                },
-              ]}
-            >
-              <div className="mt-4 grid gap-1.5 px-2 pt-1">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-[10px] font-medium text-faint">Accounts</h2>
-                  {actions.addAccount && (
-                    <button
-                      type="button"
-                      className="rounded p-1 text-muted hover:bg-hover hover:text-strong focus-visible:outline-2 disabled:opacity-40"
-                      aria-label="Add email account"
-                      title="Add email account"
-                      disabled={disabled || disconnectDisabled}
-                      onClick={actions.addAccount}
-                    >
-                      <Plus size={13} aria-hidden />
-                    </button>
-                  )}
-                </div>
-                <div className="flex min-w-0 items-center gap-2 py-1">
-                  <span
-                    aria-hidden
-                    className="size-3.5 shrink-0 rounded-full bg-gradient-to-br from-sky-300 via-indigo-400 to-violet-600 shadow-sm"
-                  />
-                  {session.accounts.length > 1 ? (
-                    <label className="min-w-0 flex-1">
-                      <span className="sr-only">Account</span>
-                      <Select
-                        aria-label="Account"
-                        className="h-8 border-transparent bg-sidebar px-1.5 text-xs"
-                        value={accountId}
-                        disabled={disabled}
-                        onValueChange={switchAccount}
-                        options={session.accounts.map((a) => ({ value: a.id, label: a.name }))}
-                      />
-                    </label>
-                  ) : (
-                    <span className="truncate text-xs text-foreground" title={account?.name}>
-                      {account?.name || 'Account'}
-                    </span>
-                  )}
-                </div>
-                {account?.isReadOnly && <p className="text-[10px] text-muted">Read-only</p>}
+          <ContextMenuTarget
+            label="Account actions"
+            items={[
+              {
+                label: 'Copy account name',
+                onSelect: () => copyContextText(account?.name ?? ''),
+              },
+              {
+                label: 'Refresh mail',
+                icon: <RefreshCw size={14} />,
+                disabled: refreshDisabled,
+                onSelect: () => actions.refresh(),
+              },
+              { separator: true },
+              {
+                label: 'Disconnect account',
+                icon: <MailMinus size={14} />,
+                danger: true,
+                disabled: disconnectDisabled,
+                onSelect: () => disconnect(),
+              },
+            ]}
+          >
+            <div className="mt-4 grid gap-1.5 px-2 pt-1">
+              <div className="flex items-center justify-between">
+                <h2 className="text-[10px] font-medium text-faint">Accounts</h2>
+                {actions.addAccount && (
+                  <button
+                    type="button"
+                    className="rounded p-1 text-muted hover:bg-hover hover:text-strong focus-visible:outline-2 disabled:opacity-40"
+                    aria-label="Add email account"
+                    title="Add email account"
+                    disabled={disabled || disconnectDisabled}
+                    onClick={actions.addAccount}
+                  >
+                    <Plus size={13} aria-hidden />
+                  </button>
+                )}
               </div>
-            </ContextMenuTarget>
-          )}
+              <div className="flex min-w-0 items-center gap-2 py-1">
+                <span
+                  aria-hidden
+                  className="size-3.5 shrink-0 rounded-full bg-gradient-to-br from-sky-300 via-indigo-400 to-violet-600 shadow-sm"
+                />
+                {session.accounts.length > 1 ? (
+                  <label className="min-w-0 flex-1">
+                    <span className="sr-only">Account</span>
+                    <Select
+                      aria-label="Account"
+                      className="h-8 border-transparent bg-sidebar px-1.5 text-xs"
+                      value={accountId}
+                      disabled={disabled}
+                      onValueChange={switchAccount}
+                      options={session.accounts.map((a) => ({ value: a.id, label: a.name }))}
+                    />
+                  </label>
+                ) : (
+                  <span className="truncate text-xs text-foreground" title={account?.name}>
+                    {account?.name || 'Account'}
+                  </span>
+                )}
+              </div>
+              {account?.isReadOnly && <p className="text-[10px] text-muted">Read-only</p>}
+            </div>
+          </ContextMenuTarget>
         </div>
         <SidebarFooter>
           <CodexSidebarControl disabled={disabled} />
           <SidebarItem
-            ref={collapsed ? undefined : settingsTrigger}
+            ref={settingsTrigger}
             type="button"
             aria-label="Settings"
             title="Settings · Ctrl/⌘ + ,"

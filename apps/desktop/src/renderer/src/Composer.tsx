@@ -1,4 +1,4 @@
-import { cn } from '@inlark/ui'
+import { cn, Notice } from '@inlark/ui'
 import { useEffect, useRef, useState } from 'react'
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { useForm } from '@tanstack/react-form'
@@ -910,55 +910,52 @@ export function Composer({
             )}
           </div>
           {problem && draft.status !== 'uncertain' && (
-            <div
-              className="compose-warning [&_span]:flex-1 [&_.button]:shrink-0 flex items-center gap-2 py-2.5 px-5.5 text-[11px] text-danger bg-danger/8"
+            <Notice
+              layout="bar"
               role="status"
+              title={problem.text}
+              actions={
+                <>
+                  {(shown.errorKind === 'conflict' || shown.error?.includes('another client')) && (
+                    <Button
+                      size="small"
+                      onClick={() => update({ serverId: undefined, serverFingerprint: undefined })}
+                    >
+                      Keep both versions
+                    </Button>
+                  )}
+                  {(shown.errorKind === 'outgoingAuthentication' ||
+                    shown.errorKind === 'certificate') && (
+                    <Button
+                      size="small"
+                      onClick={async () => {
+                        await close()
+                        onOpenAccounts()
+                      }}
+                    >
+                      Account settings
+                    </Button>
+                  )}
+                </>
+              }
             >
-              <AlertCircle size={15} />
-              <span>
-                {problem.text}
-                {problem.detail && problem.detail !== problem.text && (
-                  <small className="compose-warning-detail block mt-[2px] text-muted">
-                    {problem.detail}
-                  </small>
-                )}
-              </span>
-              {(shown.errorKind === 'conflict' || shown.error?.includes('another client')) && (
-                <Button
-                  size="small"
-                  onClick={() => update({ serverId: undefined, serverFingerprint: undefined })}
-                >
-                  Keep both versions
-                </Button>
-              )}
-              {(shown.errorKind === 'outgoingAuthentication' ||
-                shown.errorKind === 'certificate') && (
-                <Button
-                  size="small"
-                  onClick={async () => {
-                    await close()
-                    onOpenAccounts()
-                  }}
-                >
-                  Account settings
-                </Button>
-              )}
-            </div>
+              {problem.detail !== problem.text && problem.detail}
+            </Notice>
           )}
           {draft.status === 'uncertain' && (
-            <div className="compose-warning [&_span]:flex-1 [&_.button]:shrink-0 flex items-center gap-2 py-2.5 px-5.5 text-[11px] text-danger bg-danger/8">
-              <AlertCircle size={15} />
-              The server may have accepted this message. Check delivery to avoid sending it twice.
-            </div>
+            <Notice
+              tone="warning"
+              layout="bar"
+              role={null}
+              title="This message may already have been sent."
+            >
+              Check delivery to avoid sending it twice.
+            </Notice>
           )}
           {tooLarge && !problem && draft.status !== 'uncertain' && (
-            <div
-              className="compose-warning [&_span]:flex-1 flex items-start gap-2 py-2.5 px-5.5 text-[11px] leading-[1.6] text-danger bg-danger/8 [&_svg]:shrink-0 [&_svg]:mt-[1px]"
-              role="status"
-            >
-              <AlertCircle size={15} />
-              <span>{tooLarge}</span>
-            </div>
+            <Notice tone="warning" layout="bar">
+              {tooLarge}
+            </Notice>
           )}
           <div className="compose-controls">
             <fieldset

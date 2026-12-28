@@ -59,25 +59,6 @@ const inDirectory = (path: string, directory: string) => {
 }
 
 describe('architecture boundaries', () => {
-  it('keeps repository UI independent of mail internals and native IPC', () => {
-    const violations: string[] = []
-    const repositories = resolve(renderer, 'repositories')
-    for (const file of sources(repositories)) {
-      for (const edge of imports(file)) {
-        const target = localTarget(file, edge.name)
-        if (
-          /^(node:|electron$|@tauri-apps\/)/.test(edge.name) ||
-          (target && inDirectory(target, native)) ||
-          (target && /\/(App|JmapWorkspace|Projects|main)$/.test(slash(target))) ||
-          (target === resolve(repositories, 'services') &&
-            file !== resolve(repositories, 'services.ts'))
-        )
-          violations.push(`${relative(repositories, file)} → ${edge.name}`)
-      }
-    }
-    expect(violations).toEqual([])
-  })
-
   it('keeps the shared workspace package dependency graph acyclic', () => {
     const graph = new Map<string, string[]>()
     for (const name of readdirSync(resolve(root, 'packages'))) {

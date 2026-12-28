@@ -1,0 +1,443 @@
+/* Writing an email: a clean page, or a reply right under the email it answers. */
+.compose-home {
+  display: grid;
+  min-width: 0;
+  min-height: 0;
+}
+
+.compose-host {
+  display: grid;
+  min-width: 0;
+  min-height: 0;
+}
+
+.native-composer {
+  container: compose / inline-size;
+  --compose-background: var(--bg);
+  --compose-gutter: 28px;
+  min-width: 0;
+  color: var(--text);
+}
+
+.compose-page {
+  overflow: auto;
+  scrollbar-gutter: stable;
+  background: var(--compose-background);
+  cursor: text;
+}
+
+.compose-page > * {
+  width: 100%;
+  max-width: 808px;
+  margin-inline: auto;
+  padding-inline: var(--compose-gutter);
+  cursor: auto;
+}
+
+.reply-slot {
+  margin-top: 36px;
+}
+
+/* Beside a project the reader sits on a raised surface. */
+.native-reader:not(.reader-alone) .native-composer {
+  --compose-background: var(--surface);
+}
+
+.native-compose-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.compose-page .native-compose-heading {
+  position: sticky;
+  z-index: 2;
+  top: 0;
+  min-height: 56px;
+  background: var(--compose-background);
+}
+
+.compose-inline .native-compose-heading {
+  min-height: 32px;
+  margin-bottom: 8px;
+}
+
+.native-compose-heading h2 {
+  min-width: 0;
+}
+
+.compose-back,
+.compose-answering,
+.compose-quiet {
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+
+.compose-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  margin-left: -8px;
+  padding-inline: 8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.compose-back:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.compose-answering {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  min-height: 28px;
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.compose-answering > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.compose-answering > svg {
+  flex-shrink: 0;
+  transition: transform 120ms ease-out;
+}
+
+.compose-answering[aria-expanded='true'] > svg {
+  transform: rotate(180deg);
+}
+
+.compose-quiet {
+  min-height: 28px;
+  color: var(--muted);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.compose-quiet:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.native-composer :is(.compose-back, .compose-answering, .compose-quiet):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.native-compose-status {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.native-compose-form {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.compose-page .native-compose-form {
+  padding-top: 28px;
+  padding-bottom: 64px;
+}
+
+.native-compose-fields {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.native-compose-fields[hidden] {
+  display: none;
+}
+
+/* The copy of the text behind each field gives it its height, so the page grows as you write. */
+.compose-grow {
+  display: grid;
+  min-width: 0;
+}
+
+.compose-grow::after {
+  content: attr(data-value) ' ';
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.compose-grow > textarea,
+.compose-grow::after {
+  grid-area: 1 / 1;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font: inherit;
+  letter-spacing: inherit;
+  line-height: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.compose-grow > textarea {
+  height: 100%;
+  overflow: hidden;
+  resize: none;
+  background: transparent;
+  box-shadow: none;
+  color: inherit;
+  caret-color: var(--accent);
+}
+
+/* The caret is the focus mark, as on any page of text. */
+.native-composer .compose-grow > textarea:is(:focus, :focus-visible) {
+  outline: 0;
+  box-shadow: none;
+}
+
+.compose-grow > textarea::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+
+.compose-text {
+  min-height: 140px;
+  color: var(--text-strong);
+  font-size: 17px;
+  line-height: 1.65;
+}
+
+.compose-inline .compose-text {
+  min-height: 84px;
+  font-size: 16px;
+}
+
+.compose-end {
+  scroll-margin-bottom: 84px;
+}
+
+.compose-addressing {
+  display: grid;
+  margin-bottom: 20px;
+}
+
+.compose-subject-line {
+  margin-top: 18px;
+  color: var(--text-strong);
+  font-size: 28px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+}
+
+.compose-inline .compose-subject-line {
+  margin-top: 6px;
+  font-size: 15px;
+  letter-spacing: 0;
+}
+
+.native-composer .recipient-field {
+  align-items: flex-start;
+  gap: 10px;
+  min-height: 40px;
+  padding-block: 4px;
+  border: 0;
+}
+
+.native-composer .recipient-field > label {
+  width: auto;
+  min-width: 22px;
+  line-height: 32px;
+  font-size: 14px;
+}
+
+.native-composer .recipient-field input {
+  min-height: 32px;
+  padding-block: 0;
+  font-size: 15px;
+}
+
+.native-composer .recipient-chips {
+  gap: 6px;
+}
+
+.native-composer .recipient-chip {
+  height: 28px;
+  margin-block: 2px;
+  padding-inline: 10px 5px;
+  border-color: transparent;
+  border-radius: 7px;
+  background: var(--raised);
+  color: var(--text-strong);
+  font-size: 14px;
+}
+
+:root[data-theme='light'] .native-composer .recipient-chip {
+  background: var(--hover);
+}
+
+.native-composer .recipient-chip.invalid {
+  color: var(--red);
+}
+
+.native-composer .recipient-field > .compose-quiet {
+  min-height: 32px;
+  font-size: 12.5px;
+}
+
+.native-composer .recipient-suggestions {
+  z-index: 5;
+  left: 30px;
+  width: min(420px, calc(100% - 30px));
+}
+
+.native-composer .recipient-suggestions button {
+  min-height: 44px;
+}
+
+.native-composer .recipient-suggestions strong {
+  font-size: 14px;
+}
+
+.native-composer .recipient-suggestions small {
+  font-size: 12.5px;
+}
+
+.native-composer .recipient-field > .compose-from {
+  flex: 0 1 auto;
+  width: auto;
+  min-width: 0;
+  max-width: 45%;
+  height: 32px;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 32px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.compose-includes {
+  margin: -8px 0 16px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.compose-includes .compose-quiet {
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.native-composer .reply-assist {
+  margin: 12px 0 0;
+}
+
+.native-compose-files {
+  margin-top: 16px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.native-compose-files ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.native-compose-files li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 4px 4px 4px 10px;
+  border-radius: 8px;
+  background: var(--hover);
+  color: var(--text);
+  font-size: 13px;
+}
+
+.compose-originals {
+  align-self: flex-start;
+  margin-top: 16px;
+}
+
+.compose-notice {
+  margin-top: 16px;
+}
+
+/* Send stays in reach however long the message gets. */
+.compose-actions {
+  position: sticky;
+  z-index: 1;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-block: 16px;
+  background: var(--compose-background);
+}
+
+.compose-actions .icon-button {
+  width: 34px;
+  height: 34px;
+}
+
+.compose-send {
+  gap: 10px;
+  min-height: 36px;
+  margin-right: 8px;
+  padding-inline: 14px;
+  font-size: 14px;
+}
+
+.compose-send > span {
+  font-size: 12px;
+  opacity: 0.85;
+}
+
+.compose-page .compose-quote {
+  margin-top: 16px;
+}
+
+@container compose (max-width: 560px) {
+  .compose-subject-line {
+    font-size: 23px;
+  }
+
+  .native-composer .recipient-field {
+    flex-wrap: wrap;
+  }
+
+  .native-composer .recipient-field > .compose-from {
+    max-width: 100%;
+  }
+
+  .compose-page > * {
+    --compose-gutter: 16px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .compose-answering > svg {
+    transition: none;
+  }
+}

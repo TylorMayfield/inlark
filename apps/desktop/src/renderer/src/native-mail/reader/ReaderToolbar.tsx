@@ -1,5 +1,14 @@
 import { Dropdown, IconButton, MenuItem, type ContextMenuEntry } from '@inlark/ui'
-import { MailForward, MoreHorizontal, Reply, ReplyAll, X } from '@inlark/ui/icons'
+import {
+  ArrowLeft,
+  ChevronDown,
+  ChevronUp,
+  MailForward,
+  MoreHorizontal,
+  Reply,
+  ReplyAll,
+  X,
+} from '@inlark/ui/icons'
 import type { ReactNode, RefObject } from 'react'
 import type { ResponseMode } from '../../mail-actions'
 
@@ -24,6 +33,8 @@ export function ReaderToolbar({
   optionsTrigger,
   closeLabel,
   onClose,
+  back,
+  step,
 }: {
   ready: boolean
   onRespond?: (mode: ResponseMode) => void
@@ -32,18 +43,32 @@ export function ReaderToolbar({
   optionsTrigger: RefObject<HTMLButtonElement | null>
   closeLabel: string
   onClose: () => void
+  /** Where closing returns to, when the message has the screen to itself. */
+  back?: string
+  /** Neighbouring messages, while the list is covered. */
+  step?: { previous?: () => void; next?: () => void }
 }) {
   return (
     <div className="reader-toolbar" role="group" aria-label="Message actions">
       <div className="reader-toolbar-main">
+        {back && (
+          <IconButton label={closeLabel} className="reader-reply reader-back" onClick={onClose}>
+            <ArrowLeft size={16} aria-hidden />
+            <span>{back}</span>
+          </IconButton>
+        )}
         {ready && onRespond && (
           <div className="reader-toolbar-group" role="group" aria-label="Respond to message">
-            <IconButton label="Reply" className="reader-reply" onClick={() => onRespond('reply')}>
+            <IconButton
+              label="Reply (R)"
+              className="reader-reply"
+              onClick={() => onRespond('reply')}
+            >
               <Reply size={16} aria-hidden />
               <span>Reply</span>
             </IconButton>
             <IconButton
-              label="Reply all"
+              label="Reply all (A)"
               className="reader-reply"
               onClick={() => onRespond('replyAll')}
             >
@@ -103,9 +128,31 @@ export function ReaderToolbar({
             )}
           </Dropdown>
         )}
-        <IconButton label={closeLabel} className="reader-icon reader-close" onClick={onClose}>
-          <X size={16} aria-hidden />
-        </IconButton>
+        {step && (
+          <>
+            <IconButton
+              label="Previous message (K)"
+              className="reader-icon"
+              disabled={!step.previous}
+              onClick={step.previous}
+            >
+              <ChevronUp size={16} aria-hidden />
+            </IconButton>
+            <IconButton
+              label="Next message (J)"
+              className="reader-icon"
+              disabled={!step.next}
+              onClick={step.next}
+            >
+              <ChevronDown size={16} aria-hidden />
+            </IconButton>
+          </>
+        )}
+        {!back && (
+          <IconButton label={closeLabel} className="reader-icon reader-close" onClick={onClose}>
+            <X size={16} aria-hidden />
+          </IconButton>
+        )}
       </div>
     </div>
   )

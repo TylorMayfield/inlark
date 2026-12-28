@@ -4,6 +4,8 @@ export type GmailSearchFilters = {
   sender: string
   age: '' | '7d' | '30d' | '1y'
   attachment: boolean
+  /** Only mail to or from this person. */
+  person?: { name: string; email: string }
 }
 
 export const emptyGmailFilters: GmailSearchFilters = { sender: '', age: '', attachment: false }
@@ -22,7 +24,12 @@ export function buildGmailSearch(text: string, filters: GmailSearchFilters): str
   if (sender && !/^[\p{L}\p{N}][\p{L}\p{N}.@_+%-]*$/u.test(sender)) {
     throw new Error('Enter a sender email address or domain, such as amazon.com.')
   }
+  const person = filters.person?.email.trim()
+  if (person && !/^[^\s"(){}]+@[^\s"(){}]+$/u.test(person)) {
+    throw new Error('That address can’t be searched for.')
+  }
   const extra = [
+    person && `(from:${person} OR to:${person} OR cc:${person})`,
     sender && 'from:' + sender,
     filters.age && 'newer_than:' + filters.age,
     filters.attachment && 'has:attachment',

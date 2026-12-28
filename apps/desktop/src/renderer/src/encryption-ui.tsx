@@ -1,7 +1,7 @@
-import { cn } from '@inlark/ui'
+import { cn, Notice } from '@inlark/ui'
 import { useEffect, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { AlertCircle, Check, Copy, Info, type IconComponent } from '@inlark/ui/icons'
+import { AlertCircle, Check, Copy, type IconComponent } from '@inlark/ui/icons'
 import { IconButton } from '@inlark/ui'
 import { friendlyError, type EncryptionKeySummary, type RecipientReadiness } from '@inlark/core'
 import { api } from './api'
@@ -152,22 +152,14 @@ export function NewPasswordFields({
 }
 
 export function FormError({ children }: { children: ReactNode }) {
-  return (
-    <div role="alert" className={formError}>
-      <AlertCircle size={14} />
-      <span>{children}</span>
-    </div>
-  )
+  return <Notice className="mt-3.5">{children}</Notice>
 }
 
 /** A short boxed note: what happened or what to know, and optionally what to do about it. */
 export function Callout({
   tone = 'info',
-  icon: Icon = Info,
-  title,
-  children,
   action,
-  className,
+  ...props
 }: {
   tone?: 'info' | 'warning' | 'danger' | 'success'
   icon?: IconComponent
@@ -177,33 +169,7 @@ export function Callout({
   className?: string
 }) {
   return (
-    <div
-      className={cn(
-        'callout flex gap-3 items-start rounded-lg border border-solid py-3 px-3.5 text-[12px] leading-[1.6]',
-        tone === 'info' &&
-          'border-border-strong bg-[color-mix(in_srgb,_var(--hover)_55%,_transparent)]',
-        tone === 'warning' && 'border-star/28 bg-star/7',
-        tone === 'danger' && 'border-danger/30 bg-danger/7',
-        tone === 'success' && 'border-success/28 bg-success/7',
-        className,
-      )}
-    >
-      <Icon
-        size={16}
-        className={cn(
-          'shrink-0 mt-[1px]',
-          tone === 'info' && 'text-muted',
-          tone === 'warning' && 'text-star',
-          tone === 'danger' && 'text-danger',
-          tone === 'success' && 'text-success',
-        )}
-      />
-      <div className="callout-copy flex-1 min-w-0 text-secondary [&_strong]:block [&_strong]:text-strong [&_strong]:font-medium [&_p]:m-0">
-        {title && <strong>{title}</strong>}
-        {children}
-      </div>
-      {action && <div className="callout-action shrink-0 self-center flex gap-1.5">{action}</div>}
-    </div>
+    <Notice tone={tone === 'danger' ? 'error' : tone} role={null} actions={action} {...props} />
   )
 }
 

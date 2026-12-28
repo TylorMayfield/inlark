@@ -100,22 +100,26 @@ export function useMailSelection({
       clear()
       return
     }
-    const target = event.target instanceof Element ? event.target.closest('.native-mail-row') : null
-    const row = target?.querySelector<HTMLElement>('[data-mail-row]')
-    if (!row?.dataset.mailRow) return
-    if (key === 'x' || (key === ' ' && event.target === row)) {
+    const target = event.target instanceof Element ? event.target : null
+    const row =
+      target?.closest('.native-mail-row')?.querySelector<HTMLElement>('[data-mail-row]') ??
+      target?.closest<HTMLElement>('[data-mail-bundle]')
+    if (!row) return
+    if (row.dataset.mailRow && (key === 'x' || (key === ' ' && event.target === row))) {
       event.preventDefault()
       event.stopPropagation()
       toggle(row.dataset.mailRow, event.shiftKey)
     } else if (key === 'arrowdown' || key === 'arrowup') {
-      const rows = Array.from(list.current?.querySelectorAll<HTMLElement>('[data-mail-row]') ?? [])
+      const rows = Array.from(
+        list.current?.querySelectorAll<HTMLElement>('[data-mail-row], [data-mail-bundle]') ?? [],
+      )
       const index = rows.indexOf(row)
       const next =
         rows[Math.max(0, Math.min(rows.length - 1, index + (key === 'arrowdown' ? 1 : -1)))]
-      if (!next?.dataset.mailRow) return
+      if (!next) return
       event.preventDefault()
       event.stopPropagation()
-      if (event.shiftKey) {
+      if (event.shiftKey && row.dataset.mailRow && next.dataset.mailRow) {
         anchor.current ??= row.dataset.mailRow
         toggle(next.dataset.mailRow, true)
       }
@@ -144,9 +148,9 @@ export function useMailSelection({
       },
     }),
     /** Each batch owns a snapshot; background completion cannot replace a newer selection. */
-    beginBulk: () => {
+    beginBulk: (items: readonly NativeMessage[] = checkedEntries) => {
       if (blocked()) return undefined
-      const targets = checkedEntries.filter((entry) => !isPending(entry))
+      const targets = items.filter((entry) => !isPending(entry))
       if (!targets.length) return undefined
       const targetIds = new Set(targets.map((entry) => entry.id))
       const startedRevision = ++revision.current

@@ -1,5 +1,5 @@
-import { useContextMenuTrigger, type ContextMenuEntry } from '@inlark/ui'
-import type { ReactNode, RefObject } from 'react'
+import { useContextMenuTrigger, type ContextMenuEntry, Notice } from '@inlark/ui'
+import { useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react'
 import type { visibleConversation } from '../../gmail-conversation'
 import { MessageLoading } from '../../LoadingStates'
 import type { ResponseMode } from '../../mail-actions'
@@ -13,7 +13,7 @@ import type {
 import { muted } from '../controls'
 import { addresses, messageText } from '../formatting'
 import type { CachedRemoteResult } from '../queries'
-import { FileDownload } from './FileDownload'
+import { MessageFiles, MessageInvites } from './Invites'
 import { ReaderToolbar, type ReaderToolbarAction } from './ReaderToolbar'
 import { ConversationMessage, LoadThreadMessages, ThreadMessage } from './Thread'
 import { UnsubscribeButton } from './UnsubscribeButton'
@@ -37,6 +37,12 @@ export function NativeReader({
   optionsTrigger,
   closeLabel,
   closeMessage,
+  back,
+  full = back !== undefined,
+  step,
+  replyingTo,
+  replySlot,
+  viewDay,
   children,
 }: {
   accountId: string
@@ -55,13 +61,35 @@ export function NativeReader({
   optionsTrigger: RefObject<HTMLButtonElement | null>
   closeLabel: string
   closeMessage: () => void
+  /** Set when the message has the screen to itself: the name of the list it returns to. */
+  back?: string
+  /** The mail list's own reader, alone or beside the list, rather than a project's. */
+  full?: boolean
+  step?: { previous?: () => void; next?: () => void }
+  /** The message being answered, which leaves room for the reply under it. */
+  replyingTo?: string
+  replySlot?: (slot: HTMLElement | null) => void
+  /** Opens the calendar on a day. */
+  viewDay?: (date: string) => void
   children?: ReactNode
 }) {
+  const body = message.value
+  const replyTo = (id: string) =>
+    id === replyingTo ? <div ref={replySlot} className="reply-slot" /> : undefined
   const readerContext = useContextMenuTrigger(readerMenu, 'Message options')
+  const reader = useRef<HTMLElement>(null)
+  // The arrow keys and Space scroll the message as soon as it opens.
+  useLayoutEffect(() => {
+    if (!full || !reader.current) return
+    reader.current.scrollTop = 0
+    reader.current.focus({ preventScroll: true })
+  }, [full, selected])
   return (
     <article
       {...readerContext}
-      className="native-reader min-w-0 overflow-auto bg-surface"
+      ref={reader}
+      tabIndex={full ? -1 : undefined}
+      className={`native-reader min-w-0 overflow-auto focus-visible:outline-none ${full ? 'reader-alone bg-background' : 'bg-surface'}`}
       aria-label="Message reader"
     >
       <ReaderToolbar
@@ -72,15 +100,27 @@ export function NativeReader({
         optionsTrigger={optionsTrigger}
         closeLabel={closeLabel}
         onClose={closeMessage}
+        back={back}
+        step={step}
       />
       <div className="reader-content">
         {message.value ? (
           <>
             <h2 className="reader-subject">{message.value.subject || '(No subject)'}</h2>
             {conversationEnabled && !conversation.value && conversation.error && (
-              <div className="reader-conversation-status text-xs text-muted" role="status">
-                Conversation history unavailable. This message is still open.
-              </div>
+              <Notice
+                tone="warning"
+                className="mb-3"
+                action={
+                  conversation.retry && {
+                    label: 'Try again',
+                    run: conversation.retry,
+                    disabled: conversation.fetching,
+                  }
+                }
+              >
+                {'The rest of this conversation couldn’t be loaded. This message is still open.'}
+              </Notice>
             )}
             {conversation.value?.truncated && (
               <p className="mb-3 text-xs text-muted">
@@ -99,11 +139,19 @@ export function NativeReader({
                 <ConversationMessage
                   key={item.id}
                   item={item}
+                  foldable
                   accountId={accountId}
                   onRespond={onRespond}
+                  viewDay={viewDay}
+                  reply={replyTo(item.id)}
                 />
               ))}
-              <ThreadMessage key={selected} message={message.value} sent={sent}>
+              <ThreadMessage
+                key={selected}
+                message={message.value}
+                sent={sent}
+                reply={replyTo(selected)}
+              >
                 <div className="mt-2">
                   <header className="mb-3 grid gap-1.5">
                     {!!message.value.to?.length && (
@@ -119,19 +167,21 @@ export function NativeReader({
                       />
                     )}
                     {provider === 'gmail' && !!message.value.attachments?.length ? (
-                      <div className="mt-3">
-                        <h3 className="mb-1 text-xs font-medium">Attachments</h3>
-                        <ul className="grid gap-1.5">
-                          {message.value.attachments.map((file) => (
-                            <FileDownload
-                              key={selected + ':' + file.id}
-                              accountId={accountId}
-                              emailId={selected}
-                              file={file}
-                            />
-                          ))}
-                        </ul>
-                      </div>
+                      <>
+                        <MessageInvites
+                          key={selected}
+                          accountId={accountId}
+                          emailId={selected}
+                          attachments={message.value.attachments}
+                          viewDay={viewDay}
+                        />
+                        <MessageFiles
+                          accountId={accountId}
+                          emailId={selected}
+                          attachments={message.value.attachments}
+                          title="Attachments"
+                        />
+                      </>
                     ) : (
                       message.value.hasAttachment && (
                         <p className={muted}>
@@ -143,7 +193,7 @@ export function NativeReader({
                   <NativeMailBody
                     key={selected}
                     html={message.value.htmlBody}
-                    text={messageText(message.value)}
+                    text={() => messageText(body!)}
                   />
                 </div>
               </ThreadMessage>
@@ -153,6 +203,8 @@ export function NativeReader({
                   item={item}
                   accountId={accountId}
                   onRespond={onRespond}
+                  viewDay={viewDay}
+                  reply={replyTo(item.id)}
                 />
               ))}
               {thread.hiddenAfter > 0 && (
@@ -165,9 +217,19 @@ export function NativeReader({
             </div>
           </>
         ) : message.error ? (
-          <p className={muted} role="alert">
-            Could not load this message. Try Refresh.
-          </p>
+          <Notice
+            layout="page"
+            title="This message couldn’t be loaded."
+            action={
+              message.retry && {
+                label: 'Try again',
+                run: message.retry,
+                disabled: message.fetching,
+              }
+            }
+          >
+            {message.errorMessage}
+          </Notice>
         ) : selected ? (
           <MessageLoading
             subject={selectedItem?.subject}

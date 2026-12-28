@@ -30,9 +30,20 @@ directly.
   in the current folder and says so.
 - Reply, forward, mark read or unread, and archive messages without deleting them.
   Press Z or choose **Undo** to put archived or trashed mail back.
+- Send in one step. For five seconds, Z or **Undo** brings the message back exactly as it was.
+- Use single keys on the open or focused message: E archives, R replies, A replies to
+  everyone, S stars, and U switches between read and unread. Opening a message marks it read.
   Download or attach files explicitly.
-- Switch between Classic, Focused, and Unread inbox views. Focused and Unread
-  group Gmail messages on the current page without changing Gmail labels.
+- Read with the list beside the open email. J and K open the next and previous one, E
+  archives and moves on, and Esc closes it. Small windows show one at a time, and the
+  sidebar slides over when you press ⌘/Ctrl+\ or its button.
+- Find real conversations. Press / to search all Gmail mail: people come first, with
+  newsletters and automated mail one click away under Everything. Type a name to see
+  everything with that person. The open email, or the reply being written, stays put.
+- See important Gmail first: replies, people you've emailed, and automated mail that
+  needs action, each with the reason it's there. Updates and newsletters are grouped
+  by sender below. Right-click a message to correct its sender. Switch to All mail or
+  Unread at any time. Gmail labels never change.
 - Open Drafts in the sidebar to resume the draft saved on this device (macOS
   and Linux) or browse drafts stored in Gmail separately. Unconfirmed sends
   are never retried automatically.
@@ -49,27 +60,9 @@ directly.
 - Create Projects for a connected Gmail account and link conversations from
   the reader. A project stores local links, not email bodies. Unlinking or
   deleting a project does not change Gmail.
-- Connect App Store Connect to follow releases, customer reviews and TestFlight
-  builds under Code → App Store. Read-only; see [the notes](docs/appstore-integration.md).
-- Link GitHub repositories to Projects. Paste a public repository URL without
-  signing in, or connect GitHub in Settings → Integrations to browse accessible
-  repositories, including private ones. Use a fine-grained personal access token
-  for your selected repositories with **Metadata: read-only** permission. Tokens
-  stay in the system credential store; project links stay on this device.
-- Open a linked repository to clone it to a chosen folder or connect an existing
-  checkout. Review staged and unstaged diffs, stage files, commit, create branches,
-  fetch, pull fast-forward updates, push a working branch, and create a draft pull
-  request. Local changes refresh automatically. Private clones and pulls need
-  **Contents: read**; pushing needs **Contents: write**, and creating pull requests
-  needs **Pull requests: write** on the selected repository. Publishing is explicit.
-  Rebase, merge conflicts, signed commits, Git LFS staging and submodule updates
-  use your existing Git tools; inlark keeps the checkout available to those tools.
 - Choose Codex (your local CLI) or Claude (your own Anthropic API key, stored in
   the system credential store) as the assistant. With Claude, requests go directly
-  to the Anthropic API and are billed to your account. Repository coding tasks
-  run in the assistant you chose: Claude uses the Claude Code CLI with its own
-  sign-in (in a sandbox where supported, never committing or pushing), and Codex
-  uses the Codex CLI.
+  to the Anthropic API and are billed to your account.
 - Enable the optional assistant command bar in the native Settings. It can show
   local CLI version and sign-in status. With mail context on, questions about
   email search the active account and include up to five matching message excerpts.
@@ -136,6 +129,14 @@ a sensitive calendar just to connect it. The app keeps subscription links in its
 local desktop profile and does not show or log them. This is not account sign-in or
 two-way sync. Subscribed events display from the past year through the next two years,
 up to 1,000 occurrences per calendar.
+
+## Add events from emails
+
+When an email carries an `.ics` invite or booking, the event appears above the message with
+**Add to calendar**. It is saved to inlark's own calendar on this device, like other local events,
+and is not added to Google Calendar. Adding an event does not reply to the organizer. Emails that
+move or cancel an event offer to update or remove what was saved. Repeating events are added as
+separate dates, up to a year ahead and 100 dates.
 
 ## Build from source
 

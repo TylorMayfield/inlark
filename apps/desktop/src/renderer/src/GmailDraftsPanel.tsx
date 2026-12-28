@@ -1,7 +1,7 @@
 import { ArrowUpRight, FileText, SquarePen, X } from '@inlark/ui/icons'
 import { gmailDraftSummary } from './gmail-draft-summary'
 import type { GmailDraft } from './jmap-native'
-import { ContextMenuTarget } from '@inlark/ui'
+import { ContextMenuTarget, Notice } from '@inlark/ui'
 import { copyContextText } from './ContextMenus'
 import { LoadingState } from './LoadingStates'
 import { ScreenHeader } from './ScreenHeader'
@@ -46,22 +46,14 @@ export function GmailDraftsPanel({
         <section aria-label="Drafts on this device" className="grid gap-2">
           <h3 className="text-xs font-semibold text-muted">On this device</h3>
           {failed && draft !== undefined && (
-            <p className={muted} role="alert">
-              Could not refresh your saved draft. Showing the last saved version.{' '}
-              <button type="button" className="underline" onClick={retry}>
-                Retry
-              </button>
-            </p>
+            <Notice action={{ label: 'Try again', run: retry }}>
+              {'Could not refresh your saved draft. Showing the last saved version.'}
+            </Notice>
           )}
           {failed && draft === undefined ? (
-            <div className="grid justify-items-start gap-2 rounded-md border border-border-strong p-3">
-              <p className={muted} role="alert">
-                Could not read the saved draft. It has not been cleared.
-              </p>
-              <button type="button" className={button} onClick={retry}>
-                Retry
-              </button>
-            </div>
+            <Notice action={{ label: 'Try again', run: retry }}>
+              {'Could not read the saved draft. It has not been cleared.'}
+            </Notice>
           ) : support === false ? (
             <p className={muted}>Local draft recovery is available on macOS and Linux.</p>
           ) : draft === undefined ? (

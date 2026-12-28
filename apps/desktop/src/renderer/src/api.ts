@@ -1,14 +1,14 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import type { DesktopMailAPI } from '@inlark/core'
 import { demoAPI } from './demo'
+import { isTauriPreview } from './tauri-build'
 import { createTauriPreviewAPI } from './tauri-preview'
+export { isTauriPreview } from './tauri-build'
 declare global {
   interface Window {
     mail?: DesktopMailAPI
   }
 }
-export const isTauriPreview =
-  typeof __INLARK_TAURI_PREVIEW__ !== 'undefined' && __INLARK_TAURI_PREVIEW__
 export const isDemo =
   isTauriPreview ||
   new URLSearchParams(location.search).has('demo') ||

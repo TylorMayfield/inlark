@@ -112,6 +112,38 @@
   font-size: 11px;
 }
 
+.thread-message-folded {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: calc(100% + 16px);
+  min-height: 32px;
+  margin-inline: -8px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  text-align: left;
+}
+
+.thread-message-folded:hover {
+  background: var(--hover);
+}
+
+.thread-message-folded:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.thread-message-folded-sender {
+  max-width: 45%;
+  flex-shrink: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 @container mail-reader (max-width: 420px) {
   .reader-toolbar {
     gap: 4px;
@@ -169,4 +201,62 @@
   .reader-toolbar .reader-close {
     margin-left: 0;
   }
+}
+
+/* A message with the screen to itself: one readable column, and no lines around it. */
+.reader-alone .reader-toolbar {
+  width: 100%;
+  max-width: 808px;
+  margin-inline: auto;
+  border-bottom: 0;
+  background: var(--bg);
+}
+
+.reader-alone .reader-content {
+  width: 100%;
+  max-width: 808px;
+  margin-inline: auto;
+  padding: 28px 28px 64px;
+}
+
+.reader-alone .reader-subject {
+  font-size: 28px;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+}
+
+@container mail-reader (max-width: 700px) {
+  .reader-alone .reader-toolbar {
+    padding-inline: 16px;
+  }
+
+  .reader-alone .reader-content {
+    padding: 20px 24px 48px;
+  }
+
+  .reader-alone .reader-subject {
+    margin-bottom: 18px;
+    font-size: 22px;
+  }
+}
+
+/* Beside the list there is room for every action, but not for the words on them. */
+@container mail-reader (max-width: 580px) {
+  .reader-alone .reader-toolbar .reader-reply:not(.reader-back) {
+    width: 32px;
+    padding: 0;
+  }
+
+  .reader-alone .reader-reply:not(.reader-back) span {
+    display: none;
+  }
+}
+
+.reader-alone .reader-back {
+  margin-left: 0;
+  color: var(--muted);
+}
+
+.reader-alone .mail-plain-text {
+  font-size: 15px;
 }

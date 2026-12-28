@@ -21,56 +21,101 @@ export type AssistantState = {
   setKey: (key: string | null) => Promise<boolean>
 }
 
-export type AssistantHealth = {
+export type Tone = 'ready' | 'problem' | 'neutral'
+
+export type SetupItem = {
+  id: 'codex' | 'sign-in' | 'key'
   label: string
-  tone: 'ready' | 'problem' | 'neutral'
+  /** What this piece is needed for. */
+  purpose: string
+  value: string
+  tone: Tone
   help?: string
 }
 
-/** What is actually known about the chosen provider; never assumes it works. */
-export function assistantHealth(
+const versionOnly = (version: string | null | undefined) =>
+  version?.replace(/^codex-cli\s+/, '') ?? null
+
+/** One row per thing the chosen provider needs; never claims more than was checked. */
+export function assistantSetup(
   provider: AssistantProvider,
   status: AssistantStatus | undefined,
-  checking: boolean,
-): AssistantHealth {
-  if (checking) return { label: 'Checking…', tone: 'neutral' }
-  if (!status) return { label: 'Not checked', tone: 'neutral' }
-  const claude = provider === 'claude'
-  if (!status.installed)
-    return {
-      label: 'Codex CLI not found',
-      tone: 'problem',
-      help: 'Install the Codex CLI, then check again.',
+): SetupItem[] {
+  const unchecked = { value: 'Not checked', tone: 'neutral' as const }
+  if (provider === 'codex') {
+    const cli: SetupItem = {
+      id: 'codex',
+      label: 'Codex CLI',
+      purpose: 'Runs every assistant feature on this computer',
+      ...(!status
+        ? unchecked
+        : status.installed
+          ? { value: versionOnly(status.version) ?? 'Installed', tone: 'ready' as const }
+          : {
+              value: 'Not found',
+              tone: 'problem' as const,
+              help: 'Install the Codex CLI from Developer tools, then check again.',
+            }),
     }
-  if (status.auth === 'signedIn')
-    return {
-      label: claude ? 'API key accepted' : 'Signed in',
-      tone: 'ready',
-      help: claude ? undefined : (status.version ?? undefined),
+    const signIn: SetupItem = {
+      id: 'sign-in',
+      label: 'Sign-in',
+      purpose: 'Your ChatGPT or OpenAI account',
+      ...(!status
+        ? unchecked
+        : !status.installed
+          ? { value: 'Needs the CLI', tone: 'neutral' as const }
+          : status.auth === 'signedIn'
+            ? { value: 'Signed in', tone: 'ready' as const }
+            : status.auth === 'signedOut'
+              ? {
+                  value: 'Not signed in',
+                  tone: 'problem' as const,
+                  help: 'Run codex login in a terminal, then check again.',
+                }
+              : {
+                  value: 'Couldn’t verify',
+                  tone: 'neutral' as const,
+                  help: 'The Codex CLI didn’t report whether you’re signed in.',
+                }),
     }
-  if (status.auth === 'signedOut')
-    return claude
-      ? {
-          label: 'API key rejected',
-          tone: 'problem',
-          help: 'Replace the key with one from the Anthropic Console.',
-        }
-      : {
-          label: 'Not signed in',
-          tone: 'problem',
-          help: 'Run codex login in your terminal, then check again.',
-        }
-  if (status.auth === 'noKey')
-    return {
-      label: 'No API key',
-      tone: 'problem',
-      help: 'Add an Anthropic API key to use Claude.',
-    }
-  return {
-    label: 'Could not verify',
-    tone: 'neutral',
-    help: claude
-      ? 'Anthropic could not be reached to check your key. Check your connection and try again.'
-      : 'The Codex CLI did not report whether you are signed in.',
+    return [cli, signIn]
   }
+  const key: SetupItem = {
+    id: 'key',
+    label: 'API key',
+    purpose: 'Ask Claude, reply drafts, and planning',
+    ...(!status
+      ? unchecked
+      : status.auth === 'signedIn'
+        ? { value: 'Accepted', tone: 'ready' as const }
+        : status.auth === 'signedOut'
+          ? {
+              value: 'Rejected',
+              tone: 'problem' as const,
+              help: 'Replace it with an active key from the Anthropic Console.',
+            }
+          : status.auth === 'noKey'
+            ? { value: 'Not added', tone: 'problem' as const }
+            : {
+                value: 'Saved, not verified',
+                tone: 'neutral' as const,
+                help: 'Anthropic couldn’t be reached. Check your connection, then check again.',
+              }),
+  }
+  return [key]
+}
+
+/** The card's one-word summary. */
+export function assistantSummary(
+  enabled: boolean | undefined,
+  items: SetupItem[],
+  checking: boolean,
+): { label: string; tone: Tone } {
+  if (checking) return { label: 'Checking…', tone: 'neutral' }
+  if (enabled === false) return { label: 'Off', tone: 'neutral' }
+  if (items.some((item) => item.tone === 'problem'))
+    return { label: 'Needs setup', tone: 'problem' }
+  if (items.every((item) => item.tone === 'ready')) return { label: 'Ready', tone: 'ready' }
+  return { label: 'Not verified', tone: 'neutral' }
 }

@@ -21,7 +21,10 @@ function mailbox(reducedMotion = false) {
   class Node extends EventTarget {
     dataset: Record<string, string> = {}
     style = {}
-    classList = { remove: vi.fn() }
+    firstElementChild = null
+    left = 0
+    width = 300
+    matches = () => false
     children: Node[] = []
     top = 0
     height = 40
@@ -34,6 +37,8 @@ function mailbox(reducedMotion = false) {
       top: this.top,
       bottom: this.top + this.height,
       height: this.height,
+      left: this.left,
+      width: this.width,
     })
     setAttribute() {}
     removeAttribute(name: string) {
@@ -64,6 +69,12 @@ function mailbox(reducedMotion = false) {
   const survivor = new Node()
   survivor.dataset.mailMotion = 'survivor'
   survivor.top = 160
+  const row = (key: string, top: number) => {
+    const node = new Node()
+    node.dataset.mailMotion = key
+    node.top = top
+    return node
+  }
   container.children = [departing, survivor]
   vi.stubGlobal('document', { createElement: () => new Node() })
   vi.stubGlobal('window', new EventTarget())
@@ -71,44 +82,67 @@ function mailbox(reducedMotion = false) {
   const prepare = useMailRemovalMotion({ current: container as unknown as HTMLDivElement }, 'inbox')
   cleanup = effects[0]() || undefined
   const commit = () => effects[1]()
-  return { container, departing, survivor, animations, prepare, commit }
+  return { container, row, departing, survivor, animations, prepare, commit }
 }
 
 describe('mail removal motion', () => {
-  it('keeps the squash when removing a row clamps the viewport to a shorter list', () => {
+  it('slides the rows below up from where they were while the leaving row fades', () => {
+    const view = mailbox()
+    view.prepare(['departing'])
+    view.container.children = [view.survivor]
+    view.survivor.top = 120
+    view.commit()
+
+    // The leaving row, the gap it leaves, and the row that fills it.
+    expect(view.animations).toHaveLength(3)
+    expect(view.survivor.animate).toHaveBeenCalledWith(
+      [{ translate: '0 40px' }, { translate: '0 0' }],
+      expect.any(Object),
+    )
+    const gap = view.container.children[1].children[0]
+    expect(gap.animate).toHaveBeenCalledWith(
+      [
+        { translate: '0 0', clipPath: 'inset(0 -24px 0 -24px)' },
+        { translate: '0 0px', clipPath: 'inset(0 -24px 40px -24px)' },
+      ],
+      expect.any(Object),
+    )
+  })
+
+  it('keeps going when a shorter list or the next focused row moves the viewport', () => {
     const view = mailbox()
     view.prepare(['departing'])
     view.container.children = [view.survivor]
     view.container.scrollTop = 60
-    view.survivor.top = 200
+    view.survivor.top = 160
     view.commit()
-
-    expect(view.animations).toHaveLength(2)
-    expect(view.survivor.animate).toHaveBeenCalledWith(
-      [{ translate: '0 -40px' }, { translate: '0 0' }],
-      expect.any(Object),
-    )
-    // The browser delivers its layout-driven scroll event after the layout effect.
     view.container.dispatchEvent(new Event('scroll'))
-    expect(view.animations.every((animation) => animation.cancel.mock.calls.length === 0)).toBe(
-      true,
-    )
+    expect(view.animations.every((animation) => !animation.cancel.mock.calls.length)).toBe(true)
     expect(view.container.children[1].removed).toBe(false)
   })
 
-  it('still cancels the visual copy when the user actually moves the viewport', () => {
+  it('lets a second removal carry on from where the rows are', () => {
     const view = mailbox()
+    const last = view.row('last', 200)
+    view.container.children = [view.departing, view.survivor, last]
     view.prepare(['departing'])
-    view.container.children = [view.survivor]
+    view.container.children = [view.survivor, last]
+    view.survivor.top = 120
+    last.top = 160
     view.commit()
-    const overlay = view.container.children[1]
-
-    view.container.scrollTop -= 10
-    view.container.dispatchEvent(new Event('scroll'))
-    expect(view.animations.every((animation) => animation.cancel.mock.calls.length === 1)).toBe(
-      true,
+    const first = view.container.children[2]
+    // Halfway there when the next one goes.
+    view.survivor.top = 140
+    last.top = 180
+    view.prepare(['survivor'])
+    view.container.children = [last, first]
+    last.top = 120
+    view.commit()
+    expect(first.removed).toBe(false)
+    expect(last.animate).toHaveBeenLastCalledWith(
+      [{ translate: '0 60px' }, { translate: '0 0' }],
+      expect.any(Object),
     )
-    expect(overlay.removed).toBe(true)
   })
 
   it('removes the visual copy if a failed action restores the original row', () => {

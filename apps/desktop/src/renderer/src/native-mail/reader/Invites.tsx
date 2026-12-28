@@ -1,0 +1,355 @@
+import { friendlyError } from '@inlark/core'
+import { Notice } from '@inlark/ui'
+import { Check } from '@inlark/ui/icons'
+import { useQuery } from '@tanstack/react-query'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { isSubscribedEvent } from '../../CalendarSubscriptions'
+import { dateKey, localDate, type CalendarEvent } from '../../calendar'
+import {
+  addInvite,
+  inviteState,
+  mergeInvites,
+  nextDate,
+  removableFromInvite,
+  removeInvite,
+  savedFromInvite,
+  type CalendarInvite,
+} from '../../calendar-invite'
+import { readCalendarInvites } from '../../calendar-parser'
+import { nativeMailKeys } from '../../native-mail-cache'
+import { useLocalCalendar } from '../../use-local-calendar'
+import { attachmentData } from '../attachment-data'
+import type { NativeAttachment } from '../contracts'
+import { button, primary } from '../controls'
+import { useNativeMailServices } from '../runtime'
+import { FileDownload } from './FileDownload'
+import './invites.css'
+
+const maxInviteBytes = 1024 * 1024
+const isCalendarFile = (file: NativeAttachment) =>
+  ['text/calendar', 'application/ics'].includes(file.contentType.toLowerCase()) ||
+  /\.ics$/i.test(file.filename)
+
+/** Reads the calendar files of an open email. Every part of the reader shares one result. */
+function useInvites(accountId: string, emailId: string, attachments: NativeAttachment[]) {
+  const { gmail } = useNativeMailServices()
+  const files = attachments
+    .filter((file) => isCalendarFile(file) && (file.size ?? 0) <= maxInviteBytes)
+    .slice(0, 4)
+  const query = useQuery({
+    queryKey: nativeMailKeys.invites(accountId, emailId),
+    enabled: files.length > 0,
+    staleTime: Infinity,
+    queryFn: async () => {
+      const found: CalendarInvite[] = []
+      let failure: unknown
+      let read = false
+      for (const file of files)
+        try {
+          const data = attachmentData(await gmail.attachment(accountId, emailId, file.id))
+          found.push(...(await readCalendarInvites(new TextDecoder().decode(data))))
+          read = true
+        } catch (cause) {
+          failure = cause
+        }
+      // The same invite usually comes twice, so one readable copy is enough.
+      if (!read) throw failure
+      return mergeInvites(found)
+    },
+  })
+  return { ...query, hasFiles: files.length > 0 }
+}
+
+const weekday = new Intl.DateTimeFormat(undefined, { weekday: 'short' })
+const monthName = new Intl.DateTimeFormat(undefined, { month: 'short' })
+const shortDate = (key: string, withDay = true) =>
+  localDate(key).toLocaleDateString(undefined, {
+    ...(withDay ? { weekday: 'short' as const } : {}),
+    month: 'short',
+    day: 'numeric',
+    ...(key.slice(0, 4) !== dateKey().slice(0, 4) ? { year: 'numeric' as const } : {}),
+  })
+const clock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })
+const time = (value: string) => {
+  const [hour, minute] = value.split(':').map(Number)
+  return clock.format(new Date(2000, 0, 1, hour, minute))
+}
+function when(event: CalendarEvent): string {
+  const oneDay = event.date === event.endDate
+  if (event.allDay)
+    return oneDay
+      ? `${shortDate(event.date)} · All day`
+      : `${shortDate(event.date)} – ${shortDate(event.endDate)}`
+  return oneDay
+    ? `${shortDate(event.date)} · ${time(event.start)} – ${time(event.end)}`
+    : `${shortDate(event.date)}, ${time(event.start)} – ${shortDate(event.endDate)}, ${time(event.end)}`
+}
+
+function repeatText(invite: CalendarInvite, adding: boolean): string {
+  const count = invite.events.length
+  const last = invite.events.reduce((day, event) => (event.date > day ? event.date : day), '')
+  return (
+    `Repeats ${invite.repeats}` +
+    (adding && last
+      ? `. Adds ${count === 1 ? 'one date' : `${count} dates`}, through ${shortDate(last, false)}`
+      : '')
+  )
+}
+
+function InviteCard({
+  invite,
+  viewDay,
+}: {
+  invite: CalendarInvite
+  viewDay?: (date: string) => void
+}) {
+  const { calendar, events, blocked } = useLocalCalendar()
+  const [undo, setUndo] = useState<{ label: string; run: () => void } | null>(null)
+  const [error, setError] = useState('')
+  const actions = useRef<HTMLDivElement>(null)
+  // The pressed button is replaced by others, so keyboard focus moves on to them.
+  const moveFocus = useRef(false)
+  useLayoutEffect(() => {
+    if (!moveFocus.current) return
+    moveFocus.current = false
+    actions.current?.querySelector('button')?.focus()
+  })
+  const subscribed = useMemo(() => !!invite.feedId && isSubscribedEvent(invite.feedId), [invite])
+  const today = dateKey()
+  const saved = savedFromInvite(invite, events)
+  const state = inviteState(invite, events, today)
+  const removable = removableFromInvite(invite, events, today)
+  // What the calendar holds may have been edited there; the email's own details matter until then.
+  const shown = nextDate(
+    (state === 'added' || state === 'older') && saved.length ? saved : invite.events,
+    today,
+  )
+  const cancelledDate = shown ?? nextDate(saved, today)
+  const event = invite.cancelled ? cancelledDate : shown
+  const inOther = state === 'new' && subscribed
+  const current = nextDate(saved, today)
+  const moved =
+    current && event && !invite.repeats && when(current) !== when(event) ? when(current) : ''
+
+  function run(label: string, change: () => () => void) {
+    setError('')
+    try {
+      const revert = change()
+      moveFocus.current = true
+      setUndo({
+        label,
+        run: () => {
+          setError('')
+          try {
+            revert()
+            moveFocus.current = true
+          } catch {
+            setError('Your calendar has changed since, so this can’t be undone here.')
+          }
+          setUndo(null)
+        },
+      })
+    } catch (cause) {
+      setError(friendlyError(cause, 'Could not save to your calendar. Nothing was changed.'))
+    }
+  }
+  const add = (label: string) => run(label, () => addInvite(calendar, invite, today))
+  const remove = () =>
+    run('Removed from your calendar.', () => removeInvite(calendar, invite, today))
+
+  const status =
+    state === 'cancelled'
+      ? 'The organizer canceled this.'
+      : state === 'older'
+        ? 'Your calendar has a newer version of this.'
+        : state === 'update'
+          ? moved
+            ? `Your calendar still has ${moved}.`
+            : 'This changes the event in your calendar.'
+          : state === 'ended'
+            ? 'This has already happened.'
+            : state === 'unreadable'
+              ? 'inlark couldn’t read when this happens. You can download the invite to open it elsewhere.'
+              : inOther
+                ? 'Already in a calendar you subscribe to.'
+                : state === 'new' && invite.asksForReply
+                  ? 'Adding this doesn’t reply to the organizer.'
+                  : ''
+  const canView = viewDay && event && (saved.length > 0 || inOther) && state !== 'cancelled'
+  return (
+    <section className="invite" aria-label={`Event: ${invite.title}`}>
+      {event && (
+        <div className="invite-day" aria-hidden>
+          <span>{monthName.format(localDate(event.date))}</span>
+          <strong>{localDate(event.date).getDate()}</strong>
+          <span>{weekday.format(localDate(event.date))}</span>
+        </div>
+      )}
+      <div className="invite-details">
+        <h3 className={state === 'cancelled' ? 'invite-cancelled' : undefined}>
+          {event?.title ?? invite.title}
+        </h3>
+        {event && <p className="invite-when">{when(event)}</p>}
+        {invite.repeats && state !== 'cancelled' && (
+          <p>{repeatText(invite, state === 'new' && !inOther)}</p>
+        )}
+        {event?.location && <p>{event.location}</p>}
+        {invite.organizer && <p>Organized by {invite.organizer}</p>}
+        {status && <p className="invite-status">{status}</p>}
+        {error && <Notice className="mt-2">{error}</Notice>}
+        <div className="invite-actions" ref={actions}>
+          {state === 'new' && !inOther && (
+            <button
+              type="button"
+              className={primary + ' text-xs'}
+              disabled={blocked}
+              onClick={() => add('')}
+            >
+              Add to calendar
+            </button>
+          )}
+          {state === 'update' && (
+            <button
+              type="button"
+              className={primary + ' text-xs'}
+              onClick={() => add('Updated in your calendar.')}
+            >
+              Update calendar
+            </button>
+          )}
+          {state === 'added' && (
+            <span className="invite-added">
+              <Check size={14} aria-hidden /> In your calendar
+            </span>
+          )}
+          {canView && (
+            <button
+              type="button"
+              className={button + ' text-xs'}
+              onClick={() => viewDay((current ?? event).date)}
+            >
+              View in calendar
+            </button>
+          )}
+          {(state === 'added' || state === 'cancelled') && removable.length > 0 && (
+            <button
+              type="button"
+              className={(state === 'cancelled' ? button : 'invite-quiet') + ' text-xs'}
+              onClick={remove}
+            >
+              {state === 'cancelled' ? 'Remove from calendar' : 'Remove'}
+            </button>
+          )}
+          {undo?.label && (
+            <button type="button" className="invite-quiet text-xs" onClick={undo.run}>
+              Undo
+            </button>
+          )}
+          <span role="status" className={undo?.label ? 'invite-note' : 'sr-only'}>
+            {undo ? undo.label || 'Added to your calendar.' : ''}
+          </span>
+        </div>
+        {blocked && (
+          <p className="invite-status">
+            Your saved calendar couldn’t be read, so nothing can be added to it.
+          </p>
+        )}
+      </div>
+    </section>
+  )
+}
+
+/** The events an email offers, each with its own way into the calendar. */
+export function MessageInvites({
+  accountId,
+  emailId,
+  attachments,
+  viewDay,
+}: {
+  accountId: string
+  emailId: string
+  attachments: NativeAttachment[]
+  /** Opens the calendar on a day. Left out while that would interrupt something. */
+  viewDay?: (date: string) => void
+}) {
+  const invites = useInvites(accountId, emailId, attachments)
+  const [all, setAll] = useState(false)
+  if (!invites.hasFiles) return null
+  if (invites.isPending)
+    return (
+      <p className="invite invite-loading" role="status">
+        Reading the invite…
+      </p>
+    )
+  if (!invites.data)
+    return (
+      <Notice
+        tone="warning"
+        title="This invite couldn’t be read."
+        action={{
+          label: 'Try again',
+          run: () => void invites.refetch(),
+          disabled: invites.isFetching,
+        }}
+      >
+        You can still download it from the attachments.
+      </Notice>
+    )
+  if (!invites.data.length) return null
+  const shown = all ? invites.data : invites.data.slice(0, 3)
+  return (
+    <div className="grid gap-2">
+      {shown.map((invite) => (
+        <InviteCard
+          key={invite.key + invite.occurrenceIds.join()}
+          invite={invite}
+          viewDay={viewDay}
+        />
+      ))}
+      {invites.data.length > shown.length && (
+        <button
+          type="button"
+          className="invite-quiet justify-self-start text-xs"
+          onClick={() => setAll(true)}
+        >
+          Show {invites.data.length - shown.length} more events
+        </button>
+      )}
+    </div>
+  )
+}
+
+/** Attached files, without the unnamed calendar part that the event above already shows. */
+export function MessageFiles({
+  accountId,
+  emailId,
+  attachments,
+  title,
+}: {
+  accountId: string
+  emailId: string
+  attachments: NativeAttachment[]
+  title?: string
+}) {
+  const { data } = useInvites(accountId, emailId, attachments)
+  const shown = !!data?.length && data.every((invite) => invite.cancelled || invite.events.length)
+  const files = attachments.filter(
+    (file) => !(shown && isCalendarFile(file) && file.filename === `attachment-${file.id}`),
+  )
+  if (!files.length) return null
+  return (
+    <div className={title ? 'mt-3' : undefined}>
+      {title && <h3 className="mb-1 text-xs font-medium">{title}</h3>}
+      <ul className="grid gap-1.5" aria-label="Attachments">
+        {files.map((file) => (
+          <FileDownload
+            key={emailId + ':' + file.id}
+            accountId={accountId}
+            emailId={emailId}
+            file={file}
+          />
+        ))}
+      </ul>
+    </div>
+  )
+}

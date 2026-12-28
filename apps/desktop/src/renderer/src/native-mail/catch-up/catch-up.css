@@ -1,0 +1,245 @@
+/* Newsletters: one line in the inbox, and one page to read them on. */
+.catch-up-entry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px 24px;
+  margin-top: 28px;
+  padding: 8px 20px 12px;
+}
+
+.catch-up-entry-title {
+  color: var(--text-strong);
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.025em;
+}
+
+.catch-up-key {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 5px;
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+  color: var(--muted);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.catch-up-button,
+.catch-up-quiet {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  min-height: 40px;
+  font-size: 14px;
+}
+
+.catch-up-button {
+  gap: 10px;
+  padding: 0 16px;
+  border-radius: 10px;
+  background: var(--selected);
+  color: var(--text-strong);
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.catch-up-button:hover {
+  background: var(--raised);
+}
+
+.catch-up-button[data-ready] {
+  background: var(--accent-solid);
+  color: #fff;
+}
+
+.catch-up-button[data-ready]:hover {
+  filter: brightness(1.08);
+}
+
+.catch-up-button[data-ready] .catch-up-key {
+  box-shadow: inset 0 0 0 1px #ffffff66;
+  color: #fff;
+}
+
+.catch-up-quiet {
+  gap: 8px;
+  padding: 0 10px;
+  border-radius: 8px;
+  color: var(--secondary);
+}
+
+.catch-up-quiet:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text-strong);
+}
+
+.catch-up-quiet:disabled {
+  opacity: 0.6;
+}
+
+.catch-up :focus-visible,
+.catch-up-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* It covers the inbox, whose row controls can show through on narrow windows. */
+.catch-up {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--bg);
+}
+
+.catch-up-bar {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 52px;
+  padding: 0 14px;
+}
+
+.catch-up-scroll {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+/* Focus follows the reader here, and the issue in front already looks different. */
+.catch-up-scroll:focus-visible,
+.catch-up-end:focus-visible,
+.catch-up-issue[data-current] > .catch-up-headline:focus-visible {
+  outline: none;
+}
+
+.catch-up-column {
+  width: 100%;
+  max-width: 768px;
+  margin-inline: auto;
+  padding: 16px 24px 72px;
+}
+
+.catch-up-heading {
+  color: var(--text-strong);
+  font-size: 36px;
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: -0.035em;
+}
+
+.catch-up-subheading {
+  margin-bottom: 6px;
+  color: var(--text-strong);
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+
+.catch-up-issue {
+  scroll-margin-block: 24px;
+}
+
+.catch-up-headline {
+  display: block;
+  width: 100%;
+  padding: 13px 0;
+  border-radius: 8px;
+  text-align: left;
+}
+
+.catch-up-from {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.catch-up-sender {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.catch-up-title {
+  display: block;
+  margin-top: 4px;
+  font-size: 19px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.025em;
+  overflow-wrap: anywhere;
+}
+
+.catch-up-headline:hover .catch-up-title {
+  color: var(--text-strong);
+}
+
+.catch-up-issue[data-current] {
+  padding-block: 4px 14px;
+}
+
+.catch-up-issue[data-current] > .catch-up-headline {
+  padding-bottom: 0;
+}
+
+.catch-up-issue[data-current] .catch-up-sender {
+  color: var(--accent);
+}
+
+.catch-up-issue[data-current] .catch-up-title {
+  color: var(--text-strong);
+  font-size: 27px;
+}
+
+.catch-up-opening {
+  min-height: 1.65em;
+  margin-top: 12px;
+  color: var(--secondary);
+  font-size: 17px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.catch-up-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 10px 0 0 -10px;
+}
+
+.catch-up-done {
+  padding-top: min(18vh, 150px);
+}
+
+.catch-up-done-note {
+  margin: 10px 0 18px;
+  color: var(--secondary);
+  font-size: 17px;
+  line-height: 1.6;
+}
+
+@media (max-width: 560px) {
+  .catch-up-heading {
+    font-size: 30px;
+  }
+
+  .catch-up-issue[data-current] .catch-up-title {
+    font-size: 23px;
+  }
+
+  .catch-up-entry-title {
+    font-size: 21px;
+  }
+}

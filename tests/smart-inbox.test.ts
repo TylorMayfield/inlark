@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { NativeMessage } from '../apps/desktop/src/renderer/src/jmap-native'
-import { smartGroups, type SenderRule } from '../apps/desktop/src/renderer/src/smart-inbox'
+import { unreadGroups, type SenderRule } from '../apps/desktop/src/renderer/src/smart-inbox'
 
 const mail = (id: string, props: Partial<NativeMessage> = {}): NativeMessage => ({
   id,
@@ -10,17 +10,10 @@ const mail = (id: string, props: Partial<NativeMessage> = {}): NativeMessage => 
   ...props,
 })
 
-const sorted = (
-  messages: NativeMessage[],
-  mode: 'focused' | 'unread',
-  overrides?: ReadonlyMap<string, SenderRule>,
-) =>
-  smartGroups(messages, mode, overrides).map(([name, messages]) => [
-    name,
-    messages.map((m) => m.id),
-  ])
+const sorted = (messages: NativeMessage[], overrides?: ReadonlyMap<string, SenderRule>) =>
+  unreadGroups(messages, overrides).map(([name, messages]) => [name, messages.map((m) => m.id)])
 
-describe('Gmail smart inbox', () => {
+describe('Gmail Unread view', () => {
   it('keeps priority and starred distinct and never duplicates messages', () => {
     const messages = [
       mail('read-star', { keywords: { $seen: true, $flagged: true } }),
@@ -34,7 +27,7 @@ describe('Gmail smart inbox', () => {
       mail('alert', { smartCategory: 'notifications' }),
       mail('other-friend'),
     ]
-    expect(sorted(messages, 'focused')).toEqual([
+    expect(sorted(messages)).toEqual([
       ['priority', ['both']],
       ['starred', ['read-star']],
       ['people', ['friend', 'other-friend']],
@@ -49,15 +42,10 @@ describe('Gmail smart inbox', () => {
       mail('second', { smartCategory: 'notifications', keywords: { $seen: false } }),
       mail('third', { keywords: undefined }),
     ]
-    expect(sorted(messages, 'unread')).toEqual([
+    expect(sorted(messages)).toEqual([
       ['people', ['third']],
       ['notifications', ['second']],
       ['seen', ['first']],
-    ])
-    expect(sorted(messages, 'focused')).toEqual([
-      ['people', ['third']],
-      ['notifications', ['second']],
-      ['newsletters', ['first']],
     ])
   })
 
@@ -70,13 +58,11 @@ describe('Gmail smart inbox', () => {
     const rules = new Map<string, SenderRule>([
       ['alerts@example.test', { priority: false, category: 'newsletters' }],
     ])
-    expect(sorted(messages, 'focused', rules)).toEqual([
+    expect(sorted(messages, rules)).toEqual([
       ['notifications', ['third']],
       ['newsletters', ['first', 'second']],
     ])
-    expect(
-      sorted(messages, 'focused', new Map([['other@example.test', { priority: true }]])),
-    ).toEqual([
+    expect(sorted(messages, new Map([['other@example.test', { priority: true }]]))).toEqual([
       ['priority', ['first', 'third']],
       ['people', ['second']],
     ])

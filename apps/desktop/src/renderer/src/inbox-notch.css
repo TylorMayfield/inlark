@@ -8,7 +8,8 @@
  */
 
 .main-content.inbox-notched,
-.mail-card.inbox-notched {
+.mail-card.inbox-notched,
+.inlark-calendar.inbox-notched {
   --notch-radius: 18px;
   --notch-fill: var(--sidebar);
   /* The card's edge is drawn inside its padding box so the notches can cover it. */
@@ -19,8 +20,14 @@
     0 2px 8px #0000000a;
 }
 
-.mail-card.inbox-notched {
+.mail-card.inbox-notched,
+.inlark-calendar.inbox-notched {
   box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+
+/* The calendar card takes the page colour so its notch, in the chrome's colour, reads as cut out. */
+.inlark-calendar.inbox-notched {
+  background-color: var(--background);
 }
 
 /* Title notch, top left */
@@ -46,14 +53,28 @@
   --notch-left: 20px;
 }
 
-.home-toolbar {
-  --notch-top: 0px;
-  --notch-left: 28px;
+/* Calendar: the title leaves the middle of its toolbar for the corner, ahead of Back. */
+.inlark-calendar.inbox-notched {
+  --notch-top: 12px;
+  --notch-left: 14px;
 }
 
-.tasks-heading {
-  --notch-top: 25px;
-  --notch-left: 30px;
+.inlark-calendar.inbox-notched .cal-top {
+  grid-template-columns: auto auto 1fr;
+  gap: 12px;
+}
+
+.inlark-calendar.inbox-notched .cal-top h1 {
+  order: -1;
+  justify-self: start;
+  margin-right: 4px;
+  font-size: 14px;
+}
+
+@container (max-width: 740px) {
+  .inlark-calendar.inbox-notched .cal-top {
+    grid-template-columns: auto 1fr;
+  }
 }
 
 .inbox-notched .notch-tab {

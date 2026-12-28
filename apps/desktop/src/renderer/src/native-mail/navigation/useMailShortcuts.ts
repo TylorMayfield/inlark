@@ -1,5 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react'
 
+const organizeKeys: Record<string, 'archive' | 'star' | 'read'> = {
+  e: 'archive',
+  s: 'star',
+  u: 'read',
+}
+const replyKeys: Record<string, 'reply' | 'replyAll'> = { r: 'reply', a: 'replyAll' }
+
 export function useMailShortcuts(options: {
   calendarOpen: boolean
   settingsOpen: boolean
@@ -13,8 +20,17 @@ export function useMailShortcuts(options: {
   compose: () => void
   closeReader?: () => void
   trash?: (focusedId?: string) => void
+  /** Archives, stars or toggles read on the focused row, or the open message without one. */
+  organize?: (action: 'archive' | 'star' | 'read', focusedId?: string) => void
+  reply?: (mode: 'reply' | 'replyAll', focusedId?: string) => void
+  /** Tracks the focused row, the selection or the open message. */
+  track?: (focusedId?: string) => void
+  /** Opens the newsletters waiting to be read, from the list that offers them. */
+  catchUp?: () => void
   codex?: () => void
   undo?: () => void
+  /** Moves to the next or previous message while an open one covers the list. */
+  step?: (direction: 1 | -1) => void
 }) {
   const current = useRef(options)
   useLayoutEffect(() => {
@@ -88,6 +104,24 @@ export function useMailShortcuts(options: {
         state.undo()
         return
       }
+      if (
+        event.key === '/' &&
+        !modified &&
+        !event.altKey &&
+        !event.repeat &&
+        !event.defaultPrevented &&
+        state.canSearch &&
+        !state.settingsOpen &&
+        !state.calendarOpen &&
+        !(
+          event.target instanceof Element &&
+          event.target.closest('input, textarea, select, [contenteditable], [role="menu"], dialog')
+        )
+      ) {
+        event.preventDefault()
+        state.search()
+        return
+      }
       if (!state.canNavigateList || modified || event.altKey || event.shiftKey) return
       const key = event.key.toLowerCase()
       if (
@@ -95,20 +129,39 @@ export function useMailShortcuts(options: {
         event.target.closest('input, textarea, select, [contenteditable]')
       )
         return
-      if (key === 'delete' || key === 'backspace') {
-        if (event.repeat || !state.trash) return
+      const act =
+        key === 'delete' || key === 'backspace'
+          ? state.trash
+          : key in organizeKeys
+            ? state.organize?.bind(null, organizeKeys[key])
+            : key in replyKeys
+              ? state.reply?.bind(null, replyKeys[key])
+              : key === 't'
+                ? state.track
+                : key === 'c'
+                  ? state.catchUp
+                  : undefined
+      if (act) {
+        if (event.repeat) return
         const focusedRow = document.activeElement?.closest('.native-mail-row')
         const focusedId =
           focusedRow && state.list.current?.contains(focusedRow)
             ? focusedRow.querySelector<HTMLElement>('[data-mail-row]')?.dataset.mailRow
             : undefined
         event.preventDefault()
-        state.trash(focusedId)
+        act(focusedId)
         return
       }
       if (key !== 'j' && key !== 'k') return
+      if (state.step) {
+        event.preventDefault()
+        state.step(key === 'j' ? 1 : -1)
+        return
+      }
       const rows = Array.from(
-        state.list.current?.querySelectorAll<HTMLButtonElement>('[data-mail-row]') ?? [],
+        state.list.current?.querySelectorAll<HTMLButtonElement>(
+          '[data-mail-row], [data-mail-bundle]',
+        ) ?? [],
       )
       if (!rows.length) return
       const focusedRow = document.activeElement

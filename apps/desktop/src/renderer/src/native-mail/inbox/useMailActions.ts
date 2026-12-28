@@ -1,6 +1,6 @@
-import type { Dispatch, RefObject, SetStateAction } from 'react'
+import { useRef, type Dispatch, type RefObject, type SetStateAction } from 'react'
 import type { MessageAction } from '../../NativeMessageRow'
-import { nativeMailScope } from '../../native-mail-cache'
+import { nativeMailScope, recordOpenedMessage } from '../../native-mail-cache'
 import type { NativeMessageChange } from '../../native-mail-changes'
 import {
   bulkMailResult,
@@ -61,6 +61,42 @@ export function useMailActions({
   const { checkedEntries } = selection
   const selectedItem = entries.find((item) => item.id === selected)
   const message = { value: body }
+  const reading = useRef(new Map<string, Promise<void>>())
+  /** Later changes to a message wait for it to be marked as read, so Gmail gets them in order. */
+  const afterReading = <T>(threadId: string, run: () => Promise<T>) => {
+    const pending = reading.current.get(threadId)
+    return pending ? pending.then(run) : run()
+  }
+
+  /** Marks a message as read because it was opened. Failing only leaves it unread. */
+  function markOpened(
+    source: NativeBody,
+    /** The row it was opened from, when that is not in the folder on screen. */
+    origin?: { row: NativeMessage; folderId: string },
+  ) {
+    if (provider !== 'gmail' || !writable || disconnectingNow.current) return
+    const row = entries.find((item) => item.id === source.id) ?? origin?.row
+    const unread = [source, row].some((item) => item?.keywords && !item.keywords.$seen)
+    if (!unread) return
+    const folderId = row && row === origin?.row ? origin.folderId : queryFolder
+    const target = nativeMessageTarget(source, folderId, row)
+    const pendingId = mailCache.changes.begin({
+      accountId,
+      ...target,
+      change: { read: true },
+      quiet: true,
+    })
+    if (pendingId === undefined) return
+    const done = gmail
+      .setRead(accountId, target.emailId, true, !!target.conversation)
+      .then(() => recordOpenedMessage(mailCache, accountId, target.emailId, target.conversation))
+      .catch(() => {})
+      .finally(() => {
+        mailCache.changes.end(pendingId)
+        if (reading.current.get(target.threadId) === done) reading.current.delete(target.threadId)
+      })
+    reading.current.set(target.threadId, done)
+  }
   /**
    * Offers Undo as soon as the user acts. Pressing it before Gmail confirms waits for the
    * confirmation, then restores whatever actually moved.
@@ -91,9 +127,10 @@ export function useMailActions({
     }
   }
 
-  async function changeSelection(action: BulkMailAction) {
+  /** Changes the checked conversations, or the given ones, such as a whole group. */
+  async function changeSelection(action: BulkMailAction, items?: readonly NativeMessage[]) {
     if (
-      !checkedEntries.length ||
+      !(items ?? checkedEntries).length ||
       provider !== 'gmail' ||
       !writable ||
       disconnectingNow.current ||
@@ -101,7 +138,7 @@ export function useMailActions({
       (action === 'trash' && activeFolder?.role === 'trash')
     )
       return
-    const transaction = selection.beginBulk()
+    const transaction = selection.beginBulk(items)
     if (!transaction) return
     const { targets } = transaction
     const verbs: Record<BulkMailAction, string> = {
@@ -152,13 +189,15 @@ export function useMailActions({
           if (pendingId === undefined) throw new Error('Conversation is already updating')
           try {
             receipts.push(
-              await commitNativeMailChange(mailCache, gmail, {
-                accountId,
-                emailId: item.id,
-                threadId: item.threadId,
-                change,
-                conversation: group,
-              }),
+              await afterReading(item.threadId, () =>
+                commitNativeMailChange(mailCache, gmail, {
+                  accountId,
+                  emailId: item.id,
+                  threadId: item.threadId,
+                  change,
+                  conversation: group,
+                }),
+              ),
             )
           } finally {
             mailCache.changes.end(pendingId)
@@ -280,7 +319,9 @@ export function useMailActions({
       setSelected((current) =>
         current === id || (group && selectedItem?.threadId === target.threadId) ? '' : current,
       )
-    const commit = commitNativeMailChange(mailCache, gmail, { accountId, ...target, change })
+    const commit = afterReading(target.threadId, () =>
+      commitNativeMailChange(mailCache, gmail, { accountId, ...target, change }),
+    )
     if (action === 'archive' || action === 'trash')
       mailCache.activity.offerUndo(
         activityId,
@@ -322,5 +363,5 @@ export function useMailActions({
       void mailCache.client.invalidateQueries({ queryKey: nativeMailScope(provider, accountId) })
     }
   }
-  return { changeSelection, changeMessage }
+  return { changeSelection, changeMessage, markOpened }
 }

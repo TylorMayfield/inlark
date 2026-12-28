@@ -38,6 +38,11 @@ export class MailActivity {
     this.publish([...this.entries.filter((entry) => entry.id !== id), { ...entry, ...result }])
   }
 
+  /** Removes work that was called off, so no record claims it happened. */
+  discard(id: number) {
+    this.publish(this.entries.filter((entry) => entry.id !== id))
+  }
+
   offerUndo(id: number, undo: () => void) {
     this.publish(this.entries.map((entry) => (entry.id === id ? { ...entry, undo } : entry)))
   }

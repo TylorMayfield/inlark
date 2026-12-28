@@ -78,6 +78,21 @@ describe('native mail delete shortcut', () => {
     expect(trash).toHaveBeenCalledExactlyOnceWith(undefined)
   })
 
+  it('opens the newsletters with C, and only from the list that offers them', () => {
+    const catchUp = vi.fn()
+    mount({ catchUp })
+    expect(press('c').preventDefault).toHaveBeenCalledOnce()
+    expect(catchUp).toHaveBeenCalledOnce()
+    press('c', { target: new ElementStub('input') })
+    press('c', { metaKey: true })
+    expect(catchUp).toHaveBeenCalledOnce()
+  })
+
+  it('leaves C alone when there is nothing to catch up on', () => {
+    mount()
+    expect(press('c').preventDefault).not.toHaveBeenCalled()
+  })
+
   it('closes the open email with Escape, including from a focused field', () => {
     const closeReader = vi.fn()
     mount({ closeReader })
@@ -120,6 +135,56 @@ describe('native mail delete shortcut', () => {
       mount({ closeReader })
       press('Escape', { target: new ElementStub(selector) })
       expect(closeReader).not.toHaveBeenCalled()
+    },
+  )
+
+  it('moves between messages with J and K while an open one covers the list', () => {
+    const step = vi.fn()
+    mount({ step })
+    press('j')
+    press('k')
+    expect(step.mock.calls).toEqual([[1], [-1]])
+  })
+
+  it.each([
+    ['e', 'archive'],
+    ['s', 'star'],
+    ['u', 'read'],
+  ])('organizes the focused or open message with %s', (key, action) => {
+    const organize = vi.fn()
+    mount({ organize })
+    press(key)
+    vi.stubGlobal('document', { activeElement: focusedRow })
+    press(key)
+    expect(organize.mock.calls).toEqual([
+      [action, undefined],
+      [action, 'focused-email'],
+    ])
+  })
+
+  it('replies with R and replies to everyone with A', () => {
+    const reply = vi.fn()
+    mount({ reply })
+    press('r')
+    press('a')
+    expect(reply.mock.calls).toEqual([
+      ['reply', undefined],
+      ['replyAll', undefined],
+    ])
+  })
+
+  it.each([{ metaKey: true }, { ctrlKey: true }, { repeat: true }])(
+    'leaves letters alone while typing, held down, or pressed with %j',
+    (flags) => {
+      const organize = vi.fn()
+      const reply = vi.fn()
+      mount({ organize, reply })
+      for (const key of ['e', 's', 'u', 'r', 'a']) {
+        press(key, flags)
+        press(key, { target: new ElementStub('textarea') })
+      }
+      expect(organize).not.toHaveBeenCalled()
+      expect(reply).not.toHaveBeenCalled()
     },
   )
 

@@ -29,6 +29,15 @@ export const nativeMailKeys = {
     [...nativeMailScope('gmail', accountId), 'conversation', emailId] as const,
   identities: (provider: Provider, accountId: string) =>
     [...nativeMailScope(provider, accountId), 'identities'] as const,
+  /** Outside the account's scope: changing a message says nothing about who the user writes to. */
+  correspondents: (accountId: string) =>
+    ['native-mail-correspondents', 'gmail', accountId] as const,
+  /** Outside the account's scope: an email's invites never change, whatever happens to the email. */
+  invites: (accountId: string, emailId?: string) =>
+    ['native-mail-invites', 'gmail', accountId, ...(emailId ? [emailId] : [])] as const,
+  /** Outside the account's scope too: archiving mail must not look every sender up again. */
+  senderHistory: (accountId: string, sender?: string) =>
+    ['native-mail-sender-history', 'gmail', accountId, ...(sender ? [sender] : [])] as const,
 }
 
 /** Conversations one mailbox page shows. */
@@ -47,6 +56,21 @@ const maxAge = 7 * 86400_000
 const maxQueries = 80
 const queryLimit = () => maxQueries + Math.max(0, mailPreloadCount() - defaultMailPreloadCount)
 const maxBytes = 25_000_000
+/** Writing copies the whole snapshot, so a burst of replies shares one save. */
+const saveDelay = 1_500
+/** Preloading can keep mail arriving for minutes; save this often regardless. */
+const maxSaveDelay = 10_000
+const measured = new WeakMap<object, number>()
+/** Characters saved for one query. Data is never edited in place, so each result is measured once. */
+function savedSize(data: unknown) {
+  if (typeof data !== 'object' || data === null) return JSON.stringify(data)?.length ?? 0
+  let size = measured.get(data)
+  if (size === undefined) {
+    size = JSON.stringify(data).length
+    measured.set(data, size)
+  }
+  return size
+}
 type Snapshot = { version: 1; state: DehydratedState }
 export interface NativeMailStorage {
   read(accountId: string): Promise<unknown>
@@ -69,10 +93,10 @@ function browserStorage(): NativeMailStorage {
 }
 
 function persistable(key: readonly unknown[], accountId: string): boolean {
+  if (key[1] !== 'gmail' || key[2] !== accountId) return false
+  if (key[0] === 'native-mail-correspondents') return true
   return (
     key[0] === 'native-mail' &&
-    key[1] === 'gmail' &&
-    key[2] === accountId &&
     ['folders', 'list', 'message', 'conversation', 'identities'].includes(String(key[3]))
   )
 }
@@ -94,6 +118,8 @@ export class NativeMailCache {
   })
   private storage?: NativeMailStorage
   private pending = new Map<string, ReturnType<typeof setTimeout>>()
+  /** When each account's oldest unsaved change must be written. */
+  private deadlines = new Map<string, number>()
   private writes = new Map<string, Promise<unknown>>()
   private generations = new Map<string, number>()
 
@@ -109,12 +135,17 @@ export class NativeMailCache {
       const accountId = String(event.query.queryKey[2])
       const timer = this.pending.get(accountId)
       if (timer) clearTimeout(timer)
+      const deadline = this.deadlines.get(accountId) ?? Date.now() + maxSaveDelay
+      this.deadlines.set(accountId, deadline)
       this.pending.set(
         accountId,
-        setTimeout(() => {
-          this.pending.delete(accountId)
-          void this.save(accountId)
-        }, 250),
+        setTimeout(
+          () => {
+            this.pending.delete(accountId)
+            void this.save(accountId)
+          },
+          Math.max(0, Math.min(saveDelay, deadline - Date.now())),
+        ),
       )
     })
   }
@@ -190,6 +221,8 @@ export class NativeMailCache {
     const priority = (key: readonly unknown[]) => {
       // Folder metadata unlocks every cached view; the first Inbox page unlocks startup.
       if (key[3] === 'folders') return 0
+      // Without this, the important-first inbox would rearrange itself after opening.
+      if (key[0] === 'native-mail-correspondents') return 1
       if (key[3] === 'list') {
         if (key[4] === inboxId && key[5] === 0 && key[7] === '') return 1
         return 3
@@ -207,7 +240,13 @@ export class NativeMailCache {
       // A failed refresh must not make the last good messages disappear after restart.
       state: { ...query.state, error: null, status: 'success', fetchStatus: 'idle' },
     }))
-    while (JSON.stringify(state).length > maxBytes && state.queries.length) state.queries.pop()
+    // Keys and status add little beside the mail itself; allow for them without encoding it all.
+    let size = 0
+    const fits = state.queries.findIndex(
+      (query) =>
+        (size += savedSize(query.state.data) + query.queryHash.length * 2 + 500) > maxBytes,
+    )
+    if (fits !== -1) state.queries.length = fits
     return { version: 1, state }
   }
 
@@ -218,6 +257,7 @@ export class NativeMailCache {
   }
 
   private save(accountId: string) {
+    this.deadlines.delete(accountId)
     const snapshot = this.snapshot(accountId)
     return this.enqueue(accountId, () => this.store().write(accountId, snapshot))
   }
@@ -236,9 +276,19 @@ export class NativeMailCache {
       this.generations.set(accountId, (this.generations.get(accountId) ?? 0) + 1)
       await this.client.cancelQueries({ queryKey: nativeMailScope(provider, accountId) })
       this.client.removeQueries({ queryKey: nativeMailScope(provider, accountId) })
+      if (provider === 'gmail')
+        for (const queryKey of [
+          nativeMailKeys.correspondents(accountId),
+          nativeMailKeys.senderHistory(accountId),
+          nativeMailKeys.invites(accountId),
+        ]) {
+          await this.client.cancelQueries({ queryKey })
+          this.client.removeQueries({ queryKey })
+        }
       const timer = this.pending.get(accountId)
       if (timer) clearTimeout(timer)
       this.pending.delete(accountId)
+      this.deadlines.delete(accountId)
       if (provider === 'gmail') await this.enqueue(accountId, () => this.store().remove(accountId))
     }
   }
@@ -280,4 +330,50 @@ export async function updateNativeMessage(
       )
   }
   await cache.client.invalidateQueries({ queryKey: scope, refetchType: 'none' })
+}
+
+/**
+ * Records that Gmail marked an opened message as read. Unlike other changes this keeps the
+ * conversation on screen, and everything still loading for it, in place.
+ */
+export async function recordOpenedMessage(
+  cache: NativeMailCache,
+  accountId: string,
+  emailId: string,
+  conversation?: { threadId: string; folderId: string },
+) {
+  const scope = nativeMailScope('gmail', accountId)
+  const change = { read: true }
+  // A list requested before the change would bring the unread mark back, so ask for it again.
+  const loading = cache.client
+    .getQueryCache()
+    .findAll({ queryKey: scope, fetchStatus: 'fetching' })
+    .filter((query) => query.queryKey[3] === 'list')
+    .map((query) => query.queryKey)
+  await Promise.all(
+    loading.map((queryKey) => cache.client.cancelQueries({ queryKey, exact: true })),
+  )
+  for (const { queryKey } of cache.client.getQueryCache().findAll({ queryKey: scope })) {
+    if (!['message', 'conversation', 'list'].includes(String(queryKey[3]))) continue
+    cache.client.setQueryData(queryKey, (data: unknown) => {
+      const history = data as NativeConversation | undefined
+      if (
+        conversation &&
+        queryKey[3] === 'conversation' &&
+        history?.messages.some((message) => message.id === emailId)
+      )
+        return {
+          ...history,
+          messages: history.messages.map((message) => ({
+            ...message,
+            keywords: { ...message.keywords, $seen: true },
+          })),
+        }
+      return projectNativeChange(queryKey, data, { accountId, emailId, change, conversation })
+    })
+  }
+  await Promise.all([
+    ...loading.map((queryKey) => cache.client.invalidateQueries({ queryKey, exact: true })),
+    cache.client.invalidateQueries({ queryKey: nativeMailKeys.folders('gmail', accountId) }),
+  ])
 }

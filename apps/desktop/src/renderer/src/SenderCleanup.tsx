@@ -1,4 +1,4 @@
-import { Button, Modal } from '@inlark/ui'
+import { Button, Modal, Notice } from '@inlark/ui'
 import { ArrowLeft, Plus, Star, Trash2 } from '@inlark/ui/icons'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useSenderCleanup } from './use-sender-cleanup'
@@ -135,18 +135,15 @@ export function SenderCleanupDialog({
           </p>
         )}
         {cleanup.error && (
-          <p role="alert" className="text-xs text-danger">
-            {cleanup.error}
-          </p>
-        )}
-        {cleanup.rules === null && cleanup.error && (
-          <button
-            type="button"
-            className={btn + ' justify-self-start'}
-            onClick={() => void cleanup.refetch()}
+          <Notice
+            action={
+              cleanup.rules === null
+                ? { label: 'Try again', run: () => void cleanup.refetch() }
+                : undefined
+            }
           >
-            Retry loading rules
-          </button>
+            {cleanup.error}
+          </Notice>
         )}
         <div className="flex justify-end gap-2 border-t border-border pt-4">
           <button type="button" className={btn} disabled={cleanup.busy} onClick={close}>
@@ -227,9 +224,16 @@ export function SenderCleanupPanel({
           </div>
         </div>
         {cleanup.error && (
-          <p role="alert" className="mt-2 text-xs text-muted">
+          <Notice
+            className="mt-2"
+            action={
+              cleanup.rules === null
+                ? { label: 'Try again', run: () => void cleanup.refetch() }
+                : undefined
+            }
+          >
             {cleanup.error}
-          </p>
+          </Notice>
         )}
         {cleanup.status && (
           <p role="status" className="mt-2 text-xs text-muted">
@@ -237,13 +241,7 @@ export function SenderCleanupPanel({
           </p>
         )}
         {cleanup.rules === null ? (
-          !cleanup.error ? (
-            <p className="mt-2 text-xs text-muted">Loading rules…</p>
-          ) : (
-            <button type="button" className={btn + ' mt-2'} onClick={() => void cleanup.refetch()}>
-              Retry loading rules
-            </button>
-          )
+          !cleanup.error && <p className="mt-2 text-xs text-muted">Loading rules…</p>
         ) : cleanup.rules.length === 0 ? (
           <div className={embedded ? 'native-settings-cleanup-empty' : 'mt-2'}>
             <p className="text-[13px] font-medium text-secondary">No sender rules yet</p>
