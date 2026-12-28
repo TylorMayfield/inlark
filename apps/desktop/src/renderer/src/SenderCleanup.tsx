@@ -1,6 +1,6 @@
 import { Button, Modal, Notice } from '@inlark/ui'
 import { ArrowLeft, Plus, Star, Trash2 } from '@inlark/ui/icons'
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { useSenderCleanup } from './use-sender-cleanup'
 export { useSenderCleanup } from './use-sender-cleanup'
 
@@ -165,11 +165,14 @@ export function SenderCleanupDialog({
 export function SenderCleanupPanel({
   cleanup,
   accountName,
+  accountPicker,
   close,
   embedded = false,
 }: {
   cleanup: Cleanup
   accountName: string
+  /** Chooses the account whose rules show, when there are several. */
+  accountPicker?: ReactNode
   close?: () => void
   embedded?: boolean
 }) {
@@ -202,8 +205,13 @@ export function SenderCleanupPanel({
         <div className="flex flex-wrap items-center justify-between gap-2">
           {embedded ? (
             <p className="native-settings-footnote flex-1">
-              Move older mail from chosen senders to Trash. Rules for{' '}
-              <span className="break-all">{accountName}</span>.
+              Move older mail from chosen senders to Trash.
+              {!accountPicker && (
+                <>
+                  {' '}
+                  Rules for <span className="break-all">{accountName}</span>.
+                </>
+              )}
             </p>
           ) : (
             <h3 className="text-sm font-semibold">
@@ -211,6 +219,7 @@ export function SenderCleanupPanel({
             </h3>
           )}
           <div className="flex gap-2">
+            {accountPicker}
             {!!cleanup.rules?.length && (
               <Button size="small" disabled={cleanup.busy} onClick={() => void cleanup.run(true)}>
                 {cleanup.busy ? 'Working…' : 'Check now'}

@@ -8,6 +8,7 @@ import {
 import { ChevronDown, ChevronRight, MoreHorizontal } from '@inlark/ui/icons'
 import type { ReactNode } from 'react'
 import { NativeMessageRow } from '../../NativeMessageRow'
+import { AccountBadge } from '../accounts/AccountBadge'
 import type { ImportanceReason } from '../inbox/importance'
 import { ReasonIcon } from '../inbox/ReasonIcon'
 import type { NativeMessage } from '../contracts'
@@ -187,6 +188,7 @@ export function TrackingSection({
                     <NativeMessageRow
                       key={entry.message.id}
                       item={entry.message}
+                      account={<AccountBadge of={entry.message.id} />}
                       picked={view.selected === entry.message.id}
                       choose={() => view.openRow(topic, entry)}
                       menu={() => view.rowMenu(topic, entry)}

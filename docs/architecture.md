@@ -47,10 +47,31 @@ in `native-mail/contracts.ts`, and recipient parsing, folder choice, grouping an
 status formatting live in the pure `native-mail/model.ts`. New feature code imports those
 modules directly, rather than importing the adapter facade.
 
+## Several Gmail accounts
+
+Two or more Gmail accounts are one mailbox. `native-mail/accounts/combined-accounts.ts` wraps
+the injected services and answers for all of them under the account id `gmail:all`; with one
+account it is not used. JMAP accounts stay separate mailboxes.
+
+Every email, conversation, identity, reminder, queue and project conversation id that comes
+out of the combined services ends in `~` and the account it belongs to (`combined-ids.ts`).
+Calls going in are sent to that account, and an id without a connected account is refused
+rather than guessed. The suffix never reaches the native side. `accountOf(id)` tells a feature
+which account an email is in.
+
+- Lists wait for every account, but only for four seconds after the first answers. A failed or
+  late account keeps the rows it had, and is named in the list's `failed` or `missing`.
+- Drafts, cleanup rules and subscriptions stay with one account, so those calls name a real one.
+  A reply is written in the account that has the conversation. A new message can move its draft
+  to another account by changing From.
+- `combined-preferences.ts` carries sender rules, tracked topics and read newsletters over when
+  the accounts change.
+
 ## Feature ownership
 
 | Module                     | Owns                                                                                                            |
 | -------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `native-mail/accounts`     | Connecting accounts, and combining several Gmail accounts into one mailbox                                      |
 | `native-mail/compose`      | Compose state, recipient review, attachments, draft autosave and recovery, submission and schedule handoff      |
 | `native-mail/reader`       | Reader presentation, thread expansion controls, lazy message bodies, attachment downloads and unsubscribe state |
 | `native-mail/inbox`        | Inbox presentation, scoped selection transactions, mutation/activity lifecycles and row focus restoration       |

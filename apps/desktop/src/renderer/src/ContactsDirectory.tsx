@@ -938,12 +938,15 @@ export function ContactsDirectory({
   compose,
   gmailAccountId,
   accountName,
+  accountPicker,
   cleanup,
 }: {
   close: () => void
   compose?: (email: string) => void
   gmailAccountId?: string
   accountName?: string
+  /** Chooses the account whose subscriptions show, when there are several. */
+  accountPicker?: ReactNode
   cleanup?: ReturnType<typeof useSenderCleanup>
 }) {
   const [subscriptions, selectSubscriptions] = useState(false)
@@ -982,6 +985,7 @@ export function ContactsDirectory({
           key={gmailAccountId ?? 'offline'}
           accountId={gmailAccountId}
           accountName={accountName}
+          accountPicker={accountPicker}
           cleanup={cleanup}
           close={close}
           views={views}

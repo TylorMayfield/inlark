@@ -1,5 +1,5 @@
 import { WorkspaceSidebar, SidebarItem, SidebarFooter } from './WorkspaceSidebar'
-import { ContextMenuTarget, Select } from '@inlark/ui'
+import { ContextMenuTarget, Select, type ContextMenuEntry } from '@inlark/ui'
 import {
   Archive,
   Calendar,
@@ -24,7 +24,8 @@ import { useEffect, useState, type RefObject } from 'react'
 import { copyContextText } from '../../ContextMenus'
 import { CodexSidebarControl } from '../../CodexControls'
 import { LoadingState } from '../../LoadingStates'
-import type { NativeFolder, NativeMailProvider, NativeSession } from '../contracts'
+import { AccountBadge } from '../accounts/AccountBadge'
+import type { NativeAccount, NativeFolder, NativeMailProvider, NativeSession } from '../contracts'
 import { muted } from '../controls'
 import type { CachedRemoteResult } from '../queries'
 import type { MailPanel } from './navigation-state'
@@ -45,6 +46,7 @@ const roleIcons = new Map<string, IconComponent>([
 
 export function MailSidebar({
   session,
+  members,
   provider,
   view,
   folderResult,
@@ -53,13 +55,16 @@ export function MailSidebar({
   disabled,
   disconnectDisabled,
   refreshDisabled,
-  hasDraft,
+  draftCount,
   settingsTrigger,
   pinned,
   togglePinned,
   close,
 }: {
+  /** The mailboxes to choose between. */
   session: NativeSession
+  /** The accounts in the open mailbox. */
+  members: readonly NativeAccount[]
   provider: NativeMailProvider
   view: {
     accountId: string
@@ -77,14 +82,15 @@ export function MailSidebar({
     calendar: () => void
     settings: () => void
     refresh: () => void
-    disconnect: () => void
+    disconnect: (accountId: string) => void
     addAccount?: () => void
   }
   canCompose: boolean
   disabled: boolean
   disconnectDisabled: boolean
   refreshDisabled: boolean
-  hasDraft: boolean
+  /** Drafts on this device. */
+  draftCount: number
   /** Kept open beside the mail, rather than sliding over it. */
   pinned: boolean
   togglePinned: () => void
@@ -175,16 +181,37 @@ export function MailSidebar({
       onClick={() => openPanel('drafts')}
     >
       <FileText size={16} strokeWidth={1.65} className="shrink-0" aria-hidden /> Drafts
-      {hasDraft && (
+      {draftCount > 0 && (
         <span
           className="ml-auto rounded-full bg-raised px-1.5 text-[11px]"
-          title="1 draft on this device"
+          title={`${draftCount} ${draftCount === 1 ? 'draft' : 'drafts'} on this device`}
         >
-          1
+          {draftCount}
         </span>
       )}
     </SidebarItem>
   )
+
+  const accountMenu = (member: NativeAccount): ContextMenuEntry[] => [
+    {
+      label: 'Copy account name',
+      onSelect: () => copyContextText(member.name),
+    },
+    {
+      label: 'Refresh mail',
+      icon: <RefreshCw size={14} />,
+      disabled: refreshDisabled,
+      onSelect: () => actions.refresh(),
+    },
+    { separator: true },
+    {
+      label: 'Disconnect account',
+      icon: <MailMinus size={14} />,
+      danger: true,
+      disabled: disconnectDisabled,
+      onSelect: () => disconnect(member.id),
+    },
+  ]
 
   return (
     <div className="flex min-h-0 min-w-0">
@@ -365,71 +392,64 @@ export function MailSidebar({
               </nav>
             </>
           )}
-          <ContextMenuTarget
-            label="Account actions"
-            items={[
-              {
-                label: 'Copy account name',
-                onSelect: () => copyContextText(account?.name ?? ''),
-              },
-              {
-                label: 'Refresh mail',
-                icon: <RefreshCw size={14} />,
-                disabled: refreshDisabled,
-                onSelect: () => actions.refresh(),
-              },
-              { separator: true },
-              {
-                label: 'Disconnect account',
-                icon: <MailMinus size={14} />,
-                danger: true,
-                disabled: disconnectDisabled,
-                onSelect: () => disconnect(),
-              },
-            ]}
-          >
-            <div className="mt-4 grid gap-1.5 px-2 pt-1">
-              <div className="flex items-center justify-between">
-                <h2 className="text-[10px] font-medium text-faint">Accounts</h2>
-                {actions.addAccount && (
-                  <button
-                    type="button"
-                    className="rounded p-1 text-muted hover:bg-hover hover:text-strong focus-visible:outline-2 disabled:opacity-40"
-                    aria-label="Add email account"
-                    title="Add email account"
-                    disabled={disabled || disconnectDisabled}
-                    onClick={actions.addAccount}
-                  >
-                    <Plus size={13} aria-hidden />
-                  </button>
-                )}
-              </div>
-              <div className="flex min-w-0 items-center gap-2 py-1">
-                <span
-                  aria-hidden
-                  className="size-3.5 shrink-0 rounded-full bg-gradient-to-br from-sky-300 via-indigo-400 to-violet-600 shadow-sm"
-                />
-                {session.accounts.length > 1 ? (
-                  <label className="min-w-0 flex-1">
-                    <span className="sr-only">Account</span>
-                    <Select
-                      aria-label="Account"
-                      className="h-8 border-transparent bg-sidebar px-1.5 text-xs"
-                      value={accountId}
-                      disabled={disabled}
-                      onValueChange={switchAccount}
-                      options={session.accounts.map((a) => ({ value: a.id, label: a.name }))}
-                    />
-                  </label>
-                ) : (
-                  <span className="truncate text-xs text-foreground" title={account?.name}>
-                    {account?.name || 'Account'}
-                  </span>
-                )}
-              </div>
-              {account?.isReadOnly && <p className="text-[10px] text-muted">Read-only</p>}
+          <div className="mt-4 grid gap-1.5 px-2 pt-1">
+            <div className="flex items-center justify-between">
+              <h2 className="text-[10px] font-medium text-faint">Accounts</h2>
+              {actions.addAccount && (
+                <button
+                  type="button"
+                  className="rounded p-1 text-muted hover:bg-hover hover:text-strong focus-visible:outline-2 disabled:opacity-40"
+                  aria-label="Add email account"
+                  title="Add email account"
+                  disabled={disabled || disconnectDisabled}
+                  onClick={actions.addAccount}
+                >
+                  <Plus size={13} aria-hidden />
+                </button>
+              )}
             </div>
-          </ContextMenuTarget>
+            {session.accounts.length > 1 && (
+              <ContextMenuTarget
+                label="Account actions"
+                items={members.length === 1 ? accountMenu(members[0]!) : []}
+              >
+                <div>
+                  <Select
+                    aria-label="Mailbox"
+                    className="h-8 border-transparent bg-sidebar px-1.5 text-xs"
+                    value={accountId}
+                    disabled={disabled}
+                    onValueChange={switchAccount}
+                    options={session.accounts.map((a) => ({ value: a.id, label: a.name }))}
+                  />
+                </div>
+              </ContextMenuTarget>
+            )}
+            {(members.length > 1 || session.accounts.length === 1) && (
+              <ul className="grid">
+                {members.map((member) => (
+                  <li key={member.id}>
+                    <ContextMenuTarget label="Account actions" items={accountMenu(member)}>
+                      <div className="flex min-w-0 items-center gap-2 py-1">
+                        {members.length > 1 ? (
+                          <AccountBadge accountId={member.id} size="large" />
+                        ) : (
+                          <span
+                            aria-hidden
+                            className="size-3.5 shrink-0 rounded-full bg-gradient-to-br from-sky-300 via-indigo-400 to-violet-600 shadow-sm"
+                          />
+                        )}
+                        <span className="truncate text-xs text-foreground" title={member.name}>
+                          {member.name || 'Account'}
+                        </span>
+                      </div>
+                    </ContextMenuTarget>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {account?.isReadOnly && <p className="text-[10px] text-muted">Read-only</p>}
+          </div>
         </div>
         <SidebarFooter>
           <CodexSidebarControl disabled={disabled} />

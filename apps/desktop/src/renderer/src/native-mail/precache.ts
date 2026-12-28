@@ -4,12 +4,13 @@ import { mailPreloadCount, validMailPreloadCount } from './preload-count'
 
 /** Providers accept at most 100 summaries per request. */
 export async function queryRecentNativeMessages(
-  client: Pick<NativeMailClient, 'query'>,
+  client: Pick<NativeMailClient, 'query' | 'recent'>,
   accountId: string,
   folderId: string,
   limit: number,
   search?: string,
 ): Promise<NativeList> {
+  if (client.recent) return client.recent(accountId, folderId, limit, search)
   let result: NativeList | undefined
   for (let position = 0; position < limit;) {
     const pageSize = Math.min(100, limit - position)

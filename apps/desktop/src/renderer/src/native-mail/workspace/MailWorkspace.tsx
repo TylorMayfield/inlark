@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { IconButton, useContextMenuTrigger, type ContextMenuEntry } from '@inlark/ui'
+import { IconButton, Select, useContextMenuTrigger, type ContextMenuEntry } from '@inlark/ui'
 import {
   Archive,
   ArrowDown,
@@ -44,6 +44,7 @@ import { nativeMessageMenu, type MessageRowActions } from '../../NativeMessageRo
 import { ProjectLinkDialog, ProjectsPanel, projectCommands } from '../../Projects'
 import { forgetSavedPreference, useSavedPreference } from '../../saved-preference'
 import { SenderCleanupDialog, SenderCleanupPanel, useSenderCleanup } from '../../SenderCleanup'
+import { cleanupIn } from '../../use-sender-cleanup'
 import { CodexEmailBridge, makeCodexEmailContext } from '../../codex-email'
 import { useCodexControls } from '../../CodexControls'
 import { gmailSearchFolder } from '../../gmail-search'
@@ -72,7 +73,15 @@ import {
   type NativeSession,
 } from '../contracts'
 import { CatchUp, catchUpPreference } from '../catch-up/CatchUp'
+import { AccountLine } from '../accounts/AccountBadge'
 import { AddAccountForm } from '../accounts/AddAccountForm'
+import {
+  accountOf,
+  combinedAccountId,
+  gmailAccounts,
+  mailboxSession,
+} from '../accounts/combined-ids'
+import { composeFromPreference } from '../accounts/combined-preferences'
 import { mergeMailSession, removeMailAccount } from '../accounts/sessions'
 import { useFollowUps } from '../follow-ups/useFollowUps'
 import { useHeldUnread } from '../inbox/useHeldUnread'
@@ -182,8 +191,9 @@ const searchPreload = 10
 /** What a composer was opened with. A message on its way out keeps it wherever the user goes. */
 type ComposerSource = Pick<
   ComponentProps<typeof Composer>,
-  'client' | 'accountId' | 'identities' | 'gmailMode' | 'seed' | 'loadedDraft'
+  'client' | 'accountId' | 'draftAccount' | 'identities' | 'gmailMode' | 'seed' | 'loadedDraft'
 >
+type SavedDraft = { accountId: string; draft: GmailDraft }
 export function MailWorkspace({
   client: defaultClient,
   session,
@@ -211,12 +221,25 @@ export function MailWorkspace({
   const mailCache = useNativeMailCache()
   const services = useNativeMailServices()
   const { gmail, drafts: gmailDrafts, followUp: gmailFollowUp } = services
-  const navigation = useMailNavigation(session)
+  const projects = services.projects ?? projectCommands
+  // What is on screen can be several accounts at once. Connecting and removing still go by one.
+  const mailboxes = useMemo(() => mailboxSession(session), [session])
+  const navigation = useMailNavigation(mailboxes)
   const selectedAccount =
-    session.accounts.find((item) => item.id === navigation.state.accountId) ??
-    session.accounts.find((item) => item.id === session.primaryAccountId) ??
-    session.accounts[0]!
+    mailboxes.accounts.find((item) => item.id === navigation.state.accountId) ??
+    mailboxes.accounts.find((item) => item.id === mailboxes.primaryAccountId) ??
+    mailboxes.accounts[0]!
   const accountId = selectedAccount.id
+  const combined = accountId === combinedAccountId
+  /** The accounts whose mail is on screen. */
+  const members = useMemo(
+    () => (combined ? gmailAccounts(session) : [selectedAccount]),
+    [combined, session, selectedAccount],
+  )
+  const ownAddresses = useMemo(() => members.map(({ name }) => name), [members])
+  /** The account an email is in, by its id. */
+  const memberFor = (id: string) =>
+    combined ? members.find((member) => member.id === accountOf(id)) : selectedAccount
   const { folder, page, selected, panel } = navigation.state
   const provider = selectedAccount.provider ?? defaultProvider
   const client = clientForProvider?.(provider) ?? defaultClient
@@ -243,6 +266,15 @@ export function MailWorkspace({
   const [searchDepth, setSearchDepth] = useState(importantWindow)
   const [compose, setCompose] = useState(false)
   const [composeSeed, setComposeSeed] = useState<ComposeSeed>()
+  const [composeAccount, setComposeAccount] = useState('')
+  /** Whose draft the composer opens. A new message can move to another account from there. */
+  const draftAccount = combined ? composeAccount || members[0]!.id : accountId
+  const [lastFrom, setLastFrom] = useSavedPreference(
+    combinedAccountId,
+    composeFromPreference,
+    '',
+    (value): value is string => typeof value === 'string',
+  )
   const mailSearch = useMailSearch({
     provider,
     list: messageList,
@@ -266,7 +298,7 @@ export function MailWorkspace({
   const [outgoing, setOutgoing] = useState<{ source: ComposerSource; leaving: boolean }>()
   const held = useRef<{ message: HeldMessage; activityId: number } | null>(null)
   /** A composer asked for while the last message was still going out. */
-  const composeNext = useRef<{ accountId: string; seed?: ComposeSeed } | null>(null)
+  const composeNext = useRef<{ accountId: string; seed?: ComposeSeed; from?: string } | null>(null)
   const [sendBusy, setSendBusy] = useState(false)
   /** The room under an open email for the reply being written to it. */
   const [replySlot, setReplySlot] = useState<HTMLElement | null>(null)
@@ -309,7 +341,7 @@ export function MailWorkspace({
   const [draftSupportRevision, setDraftSupportRevision] = useState(0)
   const [editingFollowUp, setEditingFollowUp] = useState('')
   const [activeFollowUp, setActiveFollowUp] = useState('')
-  const account = session.accounts.find((a) => a.id === accountId)
+  const account = mailboxes.accounts.find((a) => a.id === accountId)
   const folderResult = useCachedRemote<NativeFolder[]>(
     nativeMailKeys.folders(provider, accountId),
     async () =>
@@ -535,6 +567,10 @@ export function MailWorkspace({
     inboxFolder?.id,
     inboxWindow,
   ])
+  /** Accounts whose mail on screen is the last that was saved. */
+  const unreachable = members
+    .filter(({ id }) => fetchedPage?.failed?.includes(id))
+    .map(({ name }) => name)
   const refreshingMail = useDelayedPending(
     list.fetching,
     JSON.stringify([provider, accountId, queryFolder, page, listSearch]),
@@ -604,18 +640,28 @@ export function MailWorkspace({
     JSON.stringify([accountId, 'draft-support']),
   )
   const draftResult = useRemote<GmailDraft | null>(
-    draftSupport.value === true && (compose || !account?.isReadOnly)
-      ? compose
-        ? JSON.stringify([accountId, 'edit', composeEpoch])
-        : JSON.stringify([accountId, 'summary', draftRevision, refresh])
+    draftSupport.value === true && compose
+      ? JSON.stringify([draftAccount, 'edit', composeEpoch])
       : '',
-    () => gmailDrafts.load(accountId),
-    compose
-      ? JSON.stringify([accountId, 'edit', composeEpoch])
-      : JSON.stringify([accountId, 'summary']),
+    () => gmailDrafts.load(draftAccount),
+  )
+  /** The draft each account has on this device. */
+  const draftScope = JSON.stringify([ownAddresses, 'summary'])
+  const savedDrafts = useRemote<SavedDraft[]>(
+    draftSupport.value === true && !compose && !account?.isReadOnly
+      ? JSON.stringify([draftScope, draftRevision, refresh])
+      : '',
+    async () =>
+      (
+        await Promise.all(
+          members.map(async ({ id }) => ({ accountId: id, draft: await gmailDrafts.load(id) })),
+        )
+      ).filter((saved): saved is SavedDraft => !!saved.draft),
+    draftScope,
   )
   const scheduledMail = useScheduledMail({
     accountId,
+    senders: members.map(({ id }) => id),
     enabled: provider === 'gmail' && draftSupport.value === true,
     sendBusy,
     disconnectingNow,
@@ -657,7 +703,21 @@ export function MailWorkspace({
     cleanupEnabled,
     !disconnecting && !compose && (!selected || split || settingsOpen),
     (count) => setNotice(`${count} ${count === 1 ? 'message' : 'messages'} moved to Trash.`),
+    services.cleanup,
   )
+  // Subscriptions and cleanup rules belong to one account, so their screens show one at a time.
+  const [managedAccount, setManagedAccount] = useState('')
+  const managed = members.find(({ id }) => id === managedAccount) ?? members[0]!
+  const managedCleanup = cleanupIn(cleanup, combined ? managed.id : undefined)
+  const accountPicker = combined ? (
+    <Select
+      aria-label="Account"
+      className="h-8 max-w-64 text-xs"
+      value={managed.id}
+      onValueChange={setManagedAccount}
+      options={members.map(({ id, name }) => ({ value: id, label: name }))}
+    />
+  ) : undefined
   const cleanedVersion = useRef(0)
   useEffect(() => {
     if (cleanup.revision !== cleanedVersion.current) {
@@ -708,9 +768,9 @@ export function MailWorkspace({
   const entries = useMemo(
     () =>
       peopleSearch
-        ? (windowed ?? []).filter((item) => fromPerson(item, known, account?.name))
+        ? (windowed ?? []).filter((item) => fromPerson(item, known, ownAddresses))
         : (windowed ?? []),
-    [windowed, peopleSearch, known, account?.name],
+    [windowed, peopleSearch, known, ownAddresses],
   )
   const due = dueFollowUps(followUps, followUpNow)
   const dueInInbox = provider === 'gmail' && activeFolder?.role === 'inbox' && !search ? due : []
@@ -725,7 +785,7 @@ export function MailWorkspace({
   const allMailId = gmailScope.all ? gmailScope.id : undefined
   const tracking = useTracking({
     enabled: provider === 'gmail' && !disconnecting,
-    store: projectCommands,
+    store: projects,
     client,
     accountId,
     allMailId,
@@ -776,7 +836,7 @@ export function MailWorkspace({
     enabled: importantFirst,
     client,
     accountId,
-    ownAddress: account?.name,
+    ownAddresses,
     sentFolderId: folders.find((item) => item.role === 'sent')?.id,
     messages: tracked.size
       ? regularEntries.filter((item) => !tracked.has(item.threadId))
@@ -1114,7 +1174,7 @@ export function MailWorkspace({
     if (place !== 'linked') return chooseMessage(message.id)
     const from = accountId
     try {
-      const id = await projectCommands.open(from, topic.id, threadKeyOf(message.threadId) ?? '')
+      const id = await projects.open(from, topic.id, threadKeyOf(message.threadId) ?? '')
       if (readerIdentity.current.accountId === from && !readerIdentity.current.selected)
         chooseMessage(id)
     } catch {
@@ -1183,6 +1243,7 @@ export function MailWorkspace({
       ? {
           client,
           accountId,
+          draftAccount,
           identities: identities.value,
           gmailMode: provider === 'gmail',
           seed: composeSeed,
@@ -1218,7 +1279,7 @@ export function MailWorkspace({
     client,
     provider,
     accountId,
-    account: account?.name ?? 'Mail account',
+    account: ownAddresses.join(', '),
     mailboxId: codexFolder,
     folder: folders.find((item) => item.id === codexFolder)?.name ?? 'Mail',
     available: !disconnecting,
@@ -1525,16 +1586,29 @@ export function MailWorkspace({
     setSettingsSection(null)
     openComposer(seed)
   }
-  function openComposer(seed?: ComposeSeed) {
+  /** The account to write from: where the answered email is, or where there is room to write. */
+  function startingAccount(seed?: ComposeSeed) {
+    const source = seed?.mode !== 'new' && seed?.source && memberFor(seed.source.id)
+    if (source) return source.id
+    const drafts = savedDrafts.value ?? []
+    const usual = [lastFrom, ...members.map(({ id }) => id)].filter((id) =>
+      members.some((member) => member.id === id),
+    )
+    const holdsDraft = (id: string) => drafts.some((saved) => saved.accountId === id)
+    // Compose on its own picks up the saved draft. A message to someone starts beside it.
+    return (seed ? usual.find((id) => !holdsDraft(id)) : usual.find(holdsDraft)) ?? usual[0]!
+  }
+  function openComposer(seed?: ComposeSeed, from?: string) {
     setNotice('')
     if (held.current) {
       // There is one draft at a time, so the last message goes now and this one opens after it.
-      composeNext.current = { accountId, seed }
+      composeNext.current = { accountId, seed, from }
       held.current.message.sendNow()
       return
     }
     setOutgoing(undefined)
     setComposeSeed(seed)
+    setComposeAccount(from ?? startingAccount(seed))
     setComposeEpoch((epoch) => epoch + 1)
     setCompose(true)
   }
@@ -1588,7 +1662,8 @@ export function MailWorkspace({
       setRefresh((value) => value + 1)
       const next = composeNext.current
       composeNext.current = null
-      if (next && readerIdentity.current.accountId === next.accountId) openComposer(next.seed)
+      if (next && readerIdentity.current.accountId === next.accountId)
+        openComposer(next.seed, next.from)
     },
   })
   const responseRequest = useRef(0)
@@ -1648,7 +1723,7 @@ export function MailWorkspace({
               if (draftSupport.value === undefined)
                 throw new Error('Draft storage is unavailable. Try again in a moment.')
               if (draftSupport.value) {
-                const saved = await gmailDrafts.load(accountId)
+                const saved = await gmailDrafts.load(memberFor(source.id)?.id ?? accountId)
                 if (saved)
                   throw new Error(
                     'You already have a saved draft. Finish or discard it before using this reply.',
@@ -1669,7 +1744,7 @@ export function MailWorkspace({
     })
   }
 
-  async function disconnect() {
+  async function disconnect(target: string) {
     if (selection.isBusy()) return
     if (disconnectingNow.current || sendBusy || compose || mailCache.changes.getSnapshot().length)
       return
@@ -1680,16 +1755,16 @@ export function MailWorkspace({
     disconnectingNow.current = true
     setDisconnecting(true)
     try {
-      await client.disconnect(accountId)
-      await mailCache.remove(provider, [accountId])
-      forgetSavedPreference(accountId, senderRulesPreference)
-      forgetSavedPreference(accountId, trackingPreference)
-      forgetSavedPreference(accountId, catchUpPreference)
-      const remaining = removeMailAccount(session, accountId)
+      await client.disconnect(target)
+      // The combined lists hold this account's mail too, and load again for the others.
+      await mailCache.remove(provider, combined ? [target, accountId] : [target])
+      for (const name of [senderRulesPreference, trackingPreference, catchUpPreference])
+        forgetSavedPreference(target, name)
+      const remaining = removeMailAccount(session, target)
       if (updateSession) updateSession(remaining)
       else leave()
       if (remaining) {
-        navigation.switchAccount(remaining.primaryAccountId)
+        navigation.switchAccount(mailboxSession(remaining).primaryAccountId)
         setDisconnecting(false)
         disconnectingNow.current = false
       }
@@ -2054,7 +2129,7 @@ export function MailWorkspace({
           navigate={setSettingsSection}
           close={closeSettings}
           session={session}
-          accountId={accountId}
+          openAccounts={members.map(({ id }) => id)}
           provider={provider}
           connectingAccount={connectingAccount}
           selectAccount={(id) => {
@@ -2080,7 +2155,7 @@ export function MailWorkspace({
             ) : undefined
           }
           cancelAccountSetup={() => setAddingAccount(false)}
-          disconnect={() => void disconnect()}
+          disconnect={(id) => void disconnect(id)}
           disconnectDisabled={
             sendBusy || disconnecting || compose || scheduleBusy || mailActionBusy || cleanup.busy
           }
@@ -2088,9 +2163,10 @@ export function MailWorkspace({
           cleanup={
             cleanupEnabled ? (
               <SenderCleanupPanel
-                key={accountId}
-                cleanup={cleanup}
-                accountName={account?.name || 'this account'}
+                key={managed.id}
+                cleanup={managedCleanup}
+                accountName={managed.name || 'this account'}
+                accountPicker={accountPicker}
                 embedded
               />
             ) : undefined
@@ -2125,7 +2201,8 @@ export function MailWorkspace({
           }
         >
           <MailSidebar
-            session={session}
+            session={mailboxes}
+            members={members}
             provider={provider}
             pinned={sidebar.pinned}
             togglePinned={sidebar.togglePinned}
@@ -2150,13 +2227,13 @@ export function MailWorkspace({
                   })
                 : undefined,
               refresh: () => setRefresh((value) => value + 1),
-              disconnect: thenClose(() => void disconnect()),
+              disconnect: thenClose((id: string) => void disconnect(id)),
             }}
             canCompose={canCompose}
             disabled={compose || disconnecting}
             disconnectDisabled={compose || sendBusy || mailActionBusy || disconnecting}
             refreshDisabled={disconnecting}
-            hasDraft={!compose && !!draftResult.value}
+            draftCount={savedDrafts.value?.length ?? 0}
             settingsTrigger={settingsTrigger}
           />
         </div>
@@ -2196,16 +2273,17 @@ export function MailWorkspace({
             {showDrafts && !compose ? (
               <GmailDraftsPanel
                 support={draftSupport.value}
-                failed={!!(draftSupport.error || draftResult.error)}
-                draft={draftResult.value}
+                failed={!!(draftSupport.error || savedDrafts.error)}
+                drafts={savedDrafts.value}
                 canCompose={canCompose}
                 server={
                   gmailDraftFolder ? { open: () => switchFolder(gmailDraftFolder.id) } : undefined
                 }
-                reopen={() => {
+                reopen={(from) => {
                   if (!canCompose) return
-                  // The draft on its way out is this one, so reopening it calls it back.
-                  if (!held.current?.message.undo()) openComposer()
+                  // Reopening the draft on its way out calls it back.
+                  const leaving = !from || !combined || held.current?.message.from === from
+                  if (!leaving || !held.current?.message.undo()) openComposer(undefined, from)
                 }}
                 retry={() => {
                   if (draftSupport.error) setDraftSupportRevision((value) => value + 1)
@@ -2215,9 +2293,10 @@ export function MailWorkspace({
               />
             ) : showContacts ? (
               <ContactsDirectory
-                gmailAccountId={provider === 'gmail' ? accountId : undefined}
-                accountName={account?.name || 'this account'}
-                cleanup={cleanupEnabled ? cleanup : undefined}
+                gmailAccountId={provider === 'gmail' ? managed.id : undefined}
+                accountName={managed.name || 'this account'}
+                accountPicker={accountPicker}
+                cleanup={cleanupEnabled ? managedCleanup : undefined}
                 close={() => navigation.closePanel()}
                 compose={
                   canCompose
@@ -2244,13 +2323,14 @@ export function MailWorkspace({
                       setActiveProject(id)
                     }}
                     onOpen={chooseMessage}
+                    commands={projects}
                   />
                 )}
                 <MailboxPane
                   provider={provider}
                   accountId={accountId}
                   // The sidebar beside it already names the account.
-                  accountName={split && sidebar.pinned ? undefined : account?.name}
+                  accountName={combined || (split && sidebar.pinned) ? undefined : account?.name}
                   title={title}
                   folderId={folderId}
                   activeFolder={activeFolder}
@@ -2258,7 +2338,7 @@ export function MailWorkspace({
                   covered={catchUpOpen || (readerOpen && !split)}
                   bar={split ? listBar : undefined}
                   results={results}
-                  own={account?.name}
+                  own={(id) => memberFor(id)?.name}
                   list={list}
                   loading={mailListPending}
                   refreshingMail={refreshingMail}
@@ -2433,6 +2513,7 @@ export function MailWorkspace({
                   >
                     {message.value && (
                       <>
+                        <AccountLine of={selected} to={message.value.to} />
                         {openedTopic && (
                           <TrackedLine
                             name={openedTopic.name}
@@ -2510,6 +2591,7 @@ export function MailWorkspace({
                   setDraftRevision((value) => value + 1)
                 }}
                 busyChange={setSendBusy}
+                fromChanged={setLastFrom}
               />
             )}
           </div>
@@ -2532,17 +2614,19 @@ export function MailWorkspace({
           accountId={accountId}
           notice={notice}
           dismissNotice={() => setNotice('')}
-          failed={!!(folderResult.error || list.error)}
+          failed={!!(folderResult.error || list.error || unreachable.length)}
           fallback={
             folderResult.error || list.error
               ? list.value
                 ? 'Couldn’t refresh your mail. Showing saved messages.'
                 : 'Your mail couldn’t be loaded.'
-              : refreshingMail
-                ? list.value
-                  ? 'Refreshing mail…'
-                  : 'Loading mail…'
-                : ''
+              : unreachable.length
+                ? `Couldn’t refresh ${unreachable.join(' or ')}. Showing saved messages.`
+                : refreshingMail
+                  ? list.value
+                    ? 'Refreshing mail…'
+                    : 'Loading mail…'
+                  : ''
           }
           refresh={() => setRefresh((value) => value + 1)}
           refreshing={list.fetching}
@@ -2605,7 +2689,7 @@ export function MailWorkspace({
             tracking={tracking}
             messages={trackDialog.messages}
             inbox={canUseSmart ? regularEntries : []}
-            ownAddress={account?.name}
+            ownAddresses={ownAddresses}
             close={closeTrackDialog}
             onTracked={(name) => {
               clearSelection()
@@ -2644,16 +2728,20 @@ export function MailWorkspace({
               setProjectRevision((value) => value + 1)
               tracking.reload()
             }}
+            commands={projects}
           />
         ) : cleanupEnabled ? (
           <SenderCleanupDialog
             key={accountId + ':' + selected}
-            cleanup={cleanup}
+            cleanup={cleanupIn(cleanup, combined ? accountOf(selected) : undefined)}
             initialSender={message.value.from?.[0]?.email ?? ''}
-            accountName={account?.name || 'this account'}
+            accountName={memberFor(selected)?.name || 'this account'}
             close={closeMessageDialog}
             onSaved={(sender) => setNotice('Sender cleanup rule created for ' + sender + '.')}
-            manage={openCleanupSettings}
+            manage={() => {
+              setManagedAccount(memberFor(selected)?.id ?? '')
+              openCleanupSettings()
+            }}
           />
         ) : null)}
     </main>

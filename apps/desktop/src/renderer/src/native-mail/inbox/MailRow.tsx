@@ -5,6 +5,7 @@ import {
   type MessageRowSelection,
 } from '../../NativeMessageRow'
 import type { NativeMessage } from '../contracts'
+import { AccountBadge } from '../accounts/AccountBadge'
 import { Marked, MatchLine } from '../search/MatchLine'
 import type { ImportanceReason } from './importance'
 import { ImportanceLine } from './ImportantInbox'
@@ -64,6 +65,7 @@ export const MailRow = memo(function MailRow({
     <NativeMessageRow
       item={item}
       own={own}
+      account={<AccountBadge of={item.id} />}
       mark={wordList.length ? (text) => <Marked text={text} words={wordList} /> : undefined}
       picked={picked}
       choose={() => commands.current.choose(item.id)}

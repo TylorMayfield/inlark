@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import { NativeMailBody } from '../../NativeMailBody'
 import { nativeMailKeys } from '../../native-mail-cache'
 import { useSavedPreference } from '../../saved-preference'
+import { AccountBadge } from '../accounts/AccountBadge'
 import type { NativeBody, NativeMailClient, NativeMessage } from '../contracts'
 import { messageText } from '../formatting'
 import type { SenderBundle } from '../inbox/importance'
@@ -118,6 +119,7 @@ function Issue({
             {sender?.name || sender?.email || 'Unknown sender'}
           </span>
           <span>{day(message.receivedAt)}</span>
+          <AccountBadge of={message.id} />
           {kept && (
             <span className="ml-auto inline-flex items-center gap-1 text-star">
               <Star size={13} aria-hidden /> Kept

@@ -29,7 +29,7 @@ export function TrackDialog({
   tracking,
   messages,
   inbox,
-  ownAddress,
+  ownAddresses,
   close,
   onTracked,
 }: {
@@ -37,12 +37,12 @@ export function TrackDialog({
   messages: readonly NativeMessage[]
   /** The loaded inbox, to say what else will be included. */
   inbox: readonly NativeMessage[]
-  ownAddress?: string
+  ownAddresses: readonly string[]
   close: () => void
   onTracked: (name: string) => void
 }) {
   const { projects, rules } = tracking
-  const [choices] = useState(() => followChoices(messages, ownAddress))
+  const [choices] = useState(() => followChoices(messages, ownAddresses))
   const [follow, setFollow] = useState<Record<string, string>>(() =>
     Object.fromEntries(choices.map((choice) => [choice.address, choice.suggested])),
   )

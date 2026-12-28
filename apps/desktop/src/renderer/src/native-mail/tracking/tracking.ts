@@ -98,13 +98,13 @@ export function organizationDomain(address: string): string | undefined {
 export type FollowChoice = { address: string; domain?: string; suggested: string }
 export function followChoices(
   messages: readonly NativeMessage[],
-  ownAddress?: string,
+  ownAddresses: string | readonly string[] = [],
 ): FollowChoice[] {
-  const own = ownAddress?.trim().toLowerCase()
+  const own = [ownAddresses].flat().map((address) => address.trim().toLowerCase())
   const choices = new Map<string, FollowChoice>()
   for (const message of messages) {
     const address = parseSender(smartSender(message))
-    if (!address?.includes('@') || address === own || choices.has(address)) continue
+    if (!address?.includes('@') || own.includes(address) || choices.has(address)) continue
     const domain = organizationDomain(address)
     // A person writes for their organization. A service's address often sends for many others.
     const person = (message.smartCategory ?? 'people') === 'people'

@@ -61,6 +61,10 @@ export type NativeList = {
   emails: NativeMessage[]
   /** When the app asked for this list; local edits to saved data leave it unchanged. */
   requestedAt?: number
+  /** For combined accounts: the ones that failed, whose rows are the last ones saved. */
+  failed?: string[]
+  /** For combined accounts: every one whose rows are not from this request, failed or slow. */
+  missing?: string[]
 }
 export type CopyRecipients = { cc: NativeAddress[]; bcc: NativeAddress[] }
 export type GmailSendOptions = Partial<CopyRecipients> & {
@@ -71,6 +75,8 @@ export type GmailRecipients = CopyRecipients & { to: NativeAddress[] }
 export type NativeIdentity = Required<Pick<NativeAddress, 'email'>> & {
   id: string
   name?: string | null
+  /** The account this address sends from, when several are combined. */
+  accountId?: string
 }
 export type NativeSend =
   | { status: 'submitted'; emailId: string | null; sentCopy: 'filed' | 'unknown' }
@@ -134,6 +140,13 @@ export interface NativeMailClient {
     limit: number,
     searchText?: string,
   ): Promise<NativeList>
+  /** The newest mail in one request, for clients that can do better than reading page by page. */
+  recent?(
+    accountId: string,
+    mailboxId: string,
+    limit: number,
+    searchText?: string,
+  ): Promise<NativeList>
   message(accountId: string, emailId: string): Promise<NativeBody>
   identities(accountId: string): Promise<NativeIdentity[]>
   send(
@@ -147,7 +160,13 @@ export interface NativeMailClient {
 }
 
 /** Opaque to the UI: handed back to the provider to reverse an archive or Trash. */
-export type UndoReceipt = { trashed: boolean; folder: string; messageIds: string[] }
+export type UndoReceipt = {
+  trashed: boolean
+  folder: string
+  messageIds: string[]
+  /** The account the mail moved in, when several are combined. */
+  accountId?: string
+}
 
 /** Optional Gmail operations are explicit; a JMAP client need not pretend to support them. */
 export interface NativeGmailClient extends NativeMailClient {
@@ -205,6 +224,26 @@ export interface NativePeople {
   list(): Promise<NativeAddress[]>
 }
 
+export type ProjectItem = { kind: 'conversation'; threadKey: string; subject: string }
+export type Project = { id: string; name: string; items: ProjectItem[] }
+export type ProjectDirectory = { projects: Project[] }
+export type ProjectEdit =
+  | { kind: 'create'; id: string; name: string }
+  | { kind: 'rename'; projectId: string; name: string }
+  | { kind: 'delete'; projectId: string }
+  | { kind: 'unlink'; projectId: string; threadKey: string }
+export interface NativeProjectStore {
+  list(accountId: string): Promise<ProjectDirectory>
+  edit(accountId: string, edit: ProjectEdit): Promise<ProjectDirectory>
+  link(
+    accountId: string,
+    projectId: string,
+    emailId: string,
+    subject: string,
+  ): Promise<ProjectDirectory>
+  open(accountId: string, projectId: string, threadKey: string): Promise<string>
+}
+
 export interface NativeMailServices {
   jmap: NativeMailClient
   gmail: NativeGmailClient
@@ -212,6 +251,11 @@ export interface NativeMailServices {
   schedule: NativeScheduleStore
   followUp: NativeFollowUpStore
   people?: NativePeople
+  /** These two fall back to the desktop's own commands. */
+  projects?: NativeProjectStore
+  cleanup?: Invoke
+  /** The accounts behind a combined mailbox. */
+  accounts?: readonly NativeAccount[]
 }
 
 export type NativeMailProvider = 'gmail' | 'jmap'

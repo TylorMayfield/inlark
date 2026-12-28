@@ -330,6 +330,21 @@ describe('sending answers', () => {
     sentCopy: 'unknown',
   })
 
+  it('answers from one account while showing progress in the mailbox on screen', async () => {
+    const { answers, activity, answerInvite } = setup(submitted)
+    answers.send({
+      gmail: { answerInvite },
+      activity,
+      accountId: 'a',
+      mailbox: 'all',
+      invite: invite(),
+      answer: 'accepted',
+    })
+    expect(activity.getSnapshot()[0]).toMatchObject({ accountId: 'all' })
+    await vi.runAllTimersAsync()
+    expect((answerInvite.mock.calls[0] as unknown[])[0]).toBe('a')
+  })
+
   it('waits, sends once, and remembers the answer until the organizer asks again', async () => {
     const { answers, answerInvite, send, storage, activity } = setup(submitted)
     send()

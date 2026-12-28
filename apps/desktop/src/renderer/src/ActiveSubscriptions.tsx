@@ -54,12 +54,15 @@ const days = (n: number) => `${n} ${n === 1 ? 'day' : 'days'}`
 export function ActiveSubscriptions({
   accountId,
   accountName = 'this account',
+  accountPicker,
   cleanup,
   close,
   views,
 }: {
   accountId?: string
   accountName?: string
+  /** Chooses the account whose lists show, when there are several. */
+  accountPicker?: ReactNode
   cleanup?: ReturnType<typeof useSenderCleanup>
   close: () => void
   /** The contacts directory's view switch, placed under the header. */
@@ -173,7 +176,7 @@ export function ActiveSubscriptions({
         </p>
       ) : (
         <>
-          <div className="px-4 py-2.5">
+          <div className="flex flex-wrap items-center gap-2 px-4 py-2.5">
             <input
               type="search"
               aria-label="Find a mailing list"
@@ -182,6 +185,7 @@ export function ActiveSubscriptions({
               onChange={(e) => setQuery(e.currentTarget.value)}
               className="w-full max-w-72 rounded-md border border-border-strong bg-raised px-3 py-1.5 text-xs focus-visible:outline-2"
             />
+            {accountPicker}
           </div>
           {visible.length === 0 && (
             <p role="status" className="px-4 py-4 text-xs text-muted">

@@ -108,6 +108,7 @@ export function NativeMessageRow({
   menu,
   own,
   mark,
+  account,
 }: {
   item: NativeMessage
   picked: boolean
@@ -123,6 +124,8 @@ export function NativeMessageRow({
   own?: string
   /** Picks out searched words in the sender and subject. */
   mark?: (text: string) => ReactNode
+  /** Which account the mail is in, when the list mixes several. */
+  account?: ReactNode
 }) {
   const unread = item.keywords !== undefined && !item.keywords.$seen
   const starred = item.keywords?.$flagged === true
@@ -260,6 +263,7 @@ export function NativeMessageRow({
           </>
         )}
         <span className="native-mail-meta flex shrink-0 items-center justify-end gap-2 text-[10px] tabular-nums text-muted">
+          {account}
           {item.hasAttachment && <Paperclip size={12} aria-label="Has attachments" />}
           <span className="native-mail-date min-w-12 shrink-0 text-right">
             {dateChip(item.receivedAt)}

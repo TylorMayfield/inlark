@@ -4,29 +4,23 @@ import { useEffect, useRef, useState } from 'react'
 import { ContextMenuTarget, Modal, Notice } from '@inlark/ui'
 import { copyContextText } from './ContextMenus'
 import { ScreenHeader } from './ScreenHeader'
-
-export type ProjectItem = { kind: 'conversation'; threadKey: string; subject: string }
-export type Project = {
-  id: string
-  name: string
-  items: ProjectItem[]
-}
-export type Directory = { projects: Project[] }
-type Edit =
-  | { kind: 'create'; id: string; name: string }
-  | { kind: 'rename'; projectId: string; name: string }
-  | { kind: 'delete'; projectId: string }
-  | { kind: 'unlink'; projectId: string; threadKey: string }
+import type {
+  NativeProjectStore,
+  Project,
+  ProjectDirectory as Directory,
+  ProjectEdit as Edit,
+  ProjectItem,
+} from './native-mail/contracts'
 
 const errorText = (error: unknown, fallback: string) =>
   typeof error === 'string' && error.length < 240 ? error : fallback
 
-export const projectCommands = {
-  list: (accountId: string) => invoke<Directory>('projects_list', { accountId }),
-  edit: (accountId: string, edit: Edit) => invoke<Directory>('projects_edit', { accountId, edit }),
-  link: (accountId: string, projectId: string, emailId: string, subject: string) =>
+export const projectCommands: NativeProjectStore = {
+  list: (accountId) => invoke<Directory>('projects_list', { accountId }),
+  edit: (accountId, edit) => invoke<Directory>('projects_edit', { accountId, edit }),
+  link: (accountId, projectId, emailId, subject) =>
     invoke<Directory>('projects_link', { accountId, projectId, emailId, subject }),
-  open: (accountId: string, projectId: string, threadKey: string) =>
+  open: (accountId, projectId, threadKey) =>
     invoke<string>('projects_open', { accountId, projectId, threadKey }),
 }
 
@@ -48,7 +42,7 @@ export function ProjectsPanel({
   activeId: string
   onSelect: (id: string) => void
   onOpen: (emailId: string) => void
-  commands?: typeof projectCommands
+  commands?: NativeProjectStore
 }) {
   const [directory, setDirectory] = useState<Directory>()
   const [mode, setMode] = useState<'create' | 'rename' | 'delete'>()
@@ -399,12 +393,14 @@ export function ProjectLinkDialog({
   subject,
   onLinked,
   close,
+  commands = projectCommands,
 }: {
   accountId: string
   emailId: string
   subject: string
   onLinked: (name: string) => void
   close: () => void
+  commands?: NativeProjectStore
 }) {
   const [projects, setProjects] = useState<Project[]>()
   const [busy, setBusy] = useState(false)
@@ -415,7 +411,7 @@ export function ProjectLinkDialog({
     let active = true
     setProjects(undefined)
     setError('')
-    void projectCommands.list(accountId).then(
+    void commands.list(accountId).then(
       (directory) => {
         if (active) setProjects(directory.projects)
       },
@@ -426,13 +422,13 @@ export function ProjectLinkDialog({
     return () => {
       active = false
     }
-  }, [accountId, revision])
+  }, [accountId, revision, commands])
 
   async function link(project: Project) {
     setBusy(true)
     setError('')
     try {
-      await projectCommands.link(accountId, project.id, emailId, subject)
+      await commands.link(accountId, project.id, emailId, subject)
       onLinked(project.name)
       close()
     } catch (err) {

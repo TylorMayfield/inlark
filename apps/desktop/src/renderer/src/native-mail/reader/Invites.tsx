@@ -19,6 +19,7 @@ import {
 import { readCalendarInvites } from '../../calendar-parser'
 import { nativeMailKeys } from '../../native-mail-cache'
 import { useLocalCalendar } from '../../use-local-calendar'
+import { accountOf } from '../accounts/combined-ids'
 import { attachmentData } from '../attachment-data'
 import type { NativeAttachment, NativeBody } from '../contracts'
 import { button, primary } from '../controls'
@@ -50,7 +51,7 @@ function useInvites(accountId: string, emailId: string, attachments: NativeAttac
       let failure: unknown
       let read = false
       // Without the address the event can still be added, only not answered.
-      const account = await gmail.identities(accountId).then(
+      const account = await gmail.identities(accountOf(emailId) ?? accountId).then(
         (identities) => identities[0]?.email ?? '',
         () => '',
       )
@@ -108,10 +109,13 @@ function repeatText(invite: CalendarInvite, adding: boolean): string {
 
 function InviteCard({
   accountId,
+  mailbox,
   invite,
   viewDay,
 }: {
+  /** The account that was invited. */
   accountId: string
+  mailbox: string
   invite: CalendarInvite
   viewDay?: (date: string) => void
 }) {
@@ -198,7 +202,7 @@ function InviteCard({
       return
     }
     moveFocus.current = true
-    inviteAnswers.send({ gmail, activity, accountId, invite, answer: choice, restore })
+    inviteAnswers.send({ gmail, activity, accountId, mailbox, invite, answer: choice, restore })
   }
 
   const status =
@@ -408,7 +412,8 @@ export function MessageInvites({
       {shown.map((invite) => (
         <InviteCard
           key={invite.key + invite.occurrenceIds.join()}
-          accountId={accountId}
+          accountId={accountOf(emailId) ?? accountId}
+          mailbox={accountId}
           invite={invite}
           viewDay={viewDay}
         />

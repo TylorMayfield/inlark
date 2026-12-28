@@ -33,6 +33,7 @@ import { input, label, muted } from '../controls'
 import { addresses } from '../formatting'
 import { blankGmailDraft, parseGmailRecipients, parseRecipients, sendStatus } from '../model'
 import { useNativeMailServices } from '../runtime'
+import { AccountBadge } from '../accounts/AccountBadge'
 import { ComposeQuote } from '../../ComposeQuote'
 import { quotedBodySuffix, splitQuotedBody } from '../../compose-quote-format'
 import { RecipientField } from '../../RecipientField'
@@ -50,6 +51,8 @@ const undoSendDelay = 5000
 /** A message on its way out. Until it goes, it can be called back exactly as it was. */
 export type HeldMessage = {
   subject: string
+  /** The account it goes out from. */
+  from: string
   saved: boolean
   files: number
   sendNow: () => void
@@ -68,6 +71,7 @@ const isMac = navigator.platform.startsWith('Mac')
 export function NativeComposer({
   client,
   accountId,
+  draftAccount,
   identities,
   close,
   hidden,
@@ -81,13 +85,17 @@ export function NativeComposer({
   onReturn,
   onSent,
   busyChange,
+  fromChanged,
   loadedDraft,
   seed,
   gmailMode,
   scheduleMessage,
 }: {
   client: NativeJmap
+  /** The mailbox on screen, which can be several accounts. */
   accountId: string
+  /** The one account the message starts in: its draft is saved there and it sends from there. */
+  draftAccount: string
   identities: NativeIdentity[]
   close: () => void
   /** The message is on its way out. It stays mounted, so undo or a failure brings it back whole. */
@@ -107,13 +115,18 @@ export function NativeComposer({
   onReturn: () => void
   onSent: (text: string) => void
   busyChange: (busy: boolean) => void
+  /** Another account was chosen to write from. */
+  fromChanged: (accountId: string) => void
   loadedDraft?: GmailDraft | null
   seed?: ComposeSeed
   gmailMode: boolean
   scheduleMessage?: (value: ScheduledMessage, expectedDraft?: GmailDraft) => Promise<boolean>
 }) {
   const { gmail, drafts: gmailDrafts } = useNativeMailServices()
-  const [identity, setIdentity] = useState(identities[0]?.id || '')
+  const [owner, setOwner] = useState(draftAccount)
+  const [identity, setIdentity] = useState(
+    () => identities.find((item) => (item.accountId ?? accountId) === draftAccount)?.id ?? '',
+  )
   const [draft, setDraft] = useState<GmailDraft>(() => ({
     ...blankGmailDraft(),
     ...(loadedDraft ?? seed?.draft),
@@ -214,7 +227,7 @@ export function NativeComposer({
     queue.current = queue.current.then(async () => {
       if (revision !== sequence.current) return
       try {
-        await gmailDrafts.save(accountId, value)
+        await gmailDrafts.save(owner, value)
         if (revision === sequence.current) setSaveState(hasDraft(value) ? 'saved' : 'idle')
       } catch {
         if (revision === sequence.current) setSaveState('error')
@@ -317,9 +330,8 @@ export function NativeComposer({
       await queue.current
       if (local) {
         const stored = !empty || !!loadedDraft || sequence.current > 0
-        if (discard && stored && hasDraft(latest.current))
-          await gmailDrafts.clear(accountId, uncertain)
-        else if (!uncertain && !discard) await gmailDrafts.save(accountId, latest.current)
+        if (discard && stored && hasDraft(latest.current)) await gmailDrafts.clear(owner, uncertain)
+        else if (!uncertain && !discard) await gmailDrafts.save(owner, latest.current)
       }
       leave.current = null
       close()
@@ -447,7 +459,7 @@ export function NativeComposer({
       // Problems with a file or the saved copy show here, before the message leaves the screen.
       for (const file of files) staged.push(await encodeAttachment(file))
       await queue.current
-      if (local) await gmailDrafts.save(accountId, latest.current)
+      if (local) await gmailDrafts.save(owner, latest.current)
     } catch {
       if (staged.length === files.length) setSaveState('error')
       setStatus(
@@ -469,6 +481,7 @@ export function NativeComposer({
     const timer = setTimeout(deliverNow, undoSendDelay)
     onHold({
       subject,
+      from: owner,
       saved: local,
       files: files.length,
       sendNow: deliverNow,
@@ -486,7 +499,7 @@ export function NativeComposer({
   async function deliver(to: GmailRecipients, staged: NativeAttachmentBytes[]) {
     try {
       const result = await client.send(
-        accountId,
+        owner,
         identity,
         to.to,
         subject,
@@ -510,7 +523,7 @@ export function NativeComposer({
       let canRetry = result.status === 'rejected'
       if (local && canRetry) {
         try {
-          const recovery = await gmailDrafts.load(accountId)
+          const recovery = await gmailDrafts.load(owner)
           canRetry = recovery !== null && !recovery.submissionPending
         } catch {
           canRetry = false
@@ -555,7 +568,7 @@ export function NativeComposer({
     try {
       await queue.current
       const queued = await scheduleMessage(
-        { accountId, identityId: identity, recipients, subject, body, sendAt },
+        { accountId: owner, identityId: identity, recipients, subject, body, sendAt },
         local ? latest.current : undefined,
       )
       if (!queued)
@@ -653,19 +666,60 @@ export function NativeComposer({
       {part === 'to' && from}
     </RecipientField>
   )
+  /** Chooses the sender. A new message takes its draft along to the other account. */
+  async function chooseFrom(id: string) {
+    const next = identities.find((item) => item.id === id)?.accountId ?? owner
+    if (next === owner) return setIdentity(id)
+    if (sending.current) return
+    sending.current = true
+    setBusy(true)
+    busyChange(true)
+    try {
+      await queue.current
+      if (local) {
+        if (await gmailDrafts.load(next)) {
+          setStatus('That account already has a draft. Finish it or discard it first.')
+          return
+        }
+        if (hasDraft(latest.current)) {
+          await gmailDrafts.save(next, latest.current)
+          try {
+            await gmailDrafts.clear(owner, false)
+          } catch (cause) {
+            // One copy, so the same message can't be sent from both.
+            await gmailDrafts.clear(next, false)
+            throw cause
+          }
+        }
+      }
+      setOwner(next)
+      setIdentity(id)
+      setStatus('')
+      fromChanged(next)
+    } catch {
+      setStatus('Could not change the sender. The draft is still in the first account.')
+    } finally {
+      release()
+    }
+  }
+  // An answer has to come from the account that has the conversation.
+  const senders =
+    draft.replySourceId || draft.threading
+      ? identities.filter((item) => (item.accountId ?? owner) === owner)
+      : identities
   const from =
-    identities.length > 1 ? (
+    senders.length > 1 ? (
       <Select
         aria-label="From"
         className="compose-from"
         value={identity}
         disabled={locked}
-        options={identities.map(({ id, email }) => ({ value: id, label: `from ${email}` }))}
-        onValueChange={setIdentity}
+        options={senders.map(({ id, email }) => ({ value: id, label: `from ${email}` }))}
+        onValueChange={(id) => void chooseFrom(id)}
       />
     ) : (
       <span className="compose-from">
-        {identities[0] ? `from ${identities[0].email}` : 'No sending address'}
+        {senders[0] ? `from ${senders[0].email}` : 'No sending address'}
       </span>
     )
   const addressing = (
@@ -719,6 +773,7 @@ export function NativeComposer({
               onClick={() => setDetails((open) => !open)}
             >
               <span>{answering ? `Replying to ${answering}` : 'Add someone to reply to'}</span>
+              <AccountBadge accountId={owner} />
               <ChevronDown size={14} aria-hidden />
             </button>
           </h2>
@@ -861,7 +916,7 @@ export function NativeComposer({
               variant="primary"
               type="submit"
               className="compose-send"
-              disabled={!identities.length || busy || uncertain}
+              disabled={!senders.length || busy || uncertain}
             >
               Send <span aria-hidden>{isMac ? '⌘↵' : 'Ctrl ↵'}</span>
             </Button>
@@ -877,7 +932,7 @@ export function NativeComposer({
             {scheduleMessage && !files.length && !draft.threading && (
               <IconButton
                 label="Schedule send"
-                disabled={!identities.length || busy || uncertain}
+                disabled={!senders.length || busy || uncertain}
                 onClick={chooseTime}
               >
                 <Calendar size={16} aria-hidden />
