@@ -36,12 +36,17 @@ export function useSenderHistories({
     {
       queries: checked.map((sender) => ({
         queryKey: key(sender),
-        queryFn: async () =>
-          senderHistory(
-            sender,
-            (await client.query(accountId, allMailId!, 0, historyLimit, historySearch(sender)))
-              .emails,
-          ),
+        queryFn: async () => {
+          const found = await client.query(
+            accountId,
+            allMailId!,
+            0,
+            historyLimit,
+            historySearch(sender),
+          )
+          // The mail that is missing could be the mail that was opened.
+          return found.missing ? null : senderHistory(sender, found.emails)
+        },
         enabled: !waiting.has(sender),
         staleTime: historyAge,
         retry: false,

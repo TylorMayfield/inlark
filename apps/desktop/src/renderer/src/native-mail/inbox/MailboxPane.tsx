@@ -74,8 +74,8 @@ export function MailboxPane({
     end?: ReactNode
     empty?: ReactNode
   }
-  /** The account's own address. */
-  own?: string
+  /** The address of the account an email is in. */
+  own: (id: string) => string | undefined
   inbox: {
     enabled: boolean
     selectedMode: SmartMode
@@ -196,7 +196,7 @@ export function MailboxPane({
         commands={commands}
         reason={reason}
         words={words}
-        own={own}
+        own={own(item.id)}
         accountId={accountId}
         scope={scope}
         day={day}

@@ -19,6 +19,7 @@ import {
 import { readCalendarInvites } from '../../calendar-parser'
 import { nativeMailKeys } from '../../native-mail-cache'
 import { useLocalCalendar } from '../../use-local-calendar'
+import { accountOf } from '../accounts/combined-ids'
 import { attachmentData } from '../attachment-data'
 import type { NativeAttachment, NativeBody } from '../contracts'
 import { button, primary } from '../controls'
@@ -48,7 +49,7 @@ function useInvites(accountId: string, emailId: string, attachments: NativeAttac
       let failure: unknown
       let read = false
       // Without the address the event can still be added, only not answered.
-      const account = await gmail.identities(accountId).then(
+      const account = await gmail.identities(accountOf(emailId) ?? accountId).then(
         (identities) => identities[0]?.email ?? '',
         () => '',
       )
@@ -406,7 +407,7 @@ export function MessageInvites({
       {shown.map((invite) => (
         <InviteCard
           key={invite.key + invite.occurrenceIds.join()}
-          accountId={accountId}
+          accountId={accountOf(emailId) ?? accountId}
           invite={invite}
           viewDay={viewDay}
         />

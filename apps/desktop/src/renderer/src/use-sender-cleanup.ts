@@ -1,7 +1,15 @@
 import { invoke } from '@tauri-apps/api/core'
+import type { Invoke } from './native-mail/contracts'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-type Rule = { sender: string; days: number; keepUnread: boolean; createdAt: number }
+type Rule = {
+  sender: string
+  days: number
+  keepUnread: boolean
+  createdAt: number
+  /** Whose mail it clears, when several accounts are combined. */
+  accountId?: string
+}
 const cadence = 15 * 60_000
 
 export function useSenderCleanup(
@@ -9,6 +17,7 @@ export function useSenderCleanup(
   enabled: boolean,
   idle: boolean,
   onMoved?: (count: number) => void,
+  call: Invoke = invoke,
 ) {
   const movedFeedback = useRef(onMoved)
   movedFeedback.current = onMoved
@@ -29,12 +38,12 @@ export function useSenderCleanup(
     if (!enabled || !accountId) return
     setError('')
     try {
-      const result = await invoke<Rule[]>('gmail_cleanup_list', { accountId })
+      const result = await call<Rule[]>('gmail_cleanup_list', { accountId })
       if (scope.current === accountId) setRules(result)
     } catch {
       if (scope.current === accountId) setError('Could not load saved sender rules.')
     }
-  }, [accountId, enabled])
+  }, [accountId, enabled, call])
 
   useEffect(() => {
     nextCheck.current = 0
@@ -59,7 +68,7 @@ export function useSenderCleanup(
       setBusy(true)
       setError('')
       try {
-        const moved = await invoke<number>('gmail_cleanup_tick', { accountId })
+        const moved = await call<number>('gmail_cleanup_tick', { accountId })
         if (scope.current !== accountId) return
         if (moved) {
           setRevision((n) => n + 1)
@@ -74,7 +83,7 @@ export function useSenderCleanup(
         setBusy(false)
       }
     },
-    [accountId, enabled, idle, rules],
+    [accountId, enabled, idle, rules, call],
   )
 
   useEffect(() => {
@@ -99,7 +108,7 @@ export function useSenderCleanup(
     setError('')
     setStatus('')
     try {
-      const next = await invoke<Rule[]>(command, { accountId, ...args })
+      const next = await call<Rule[]>(command, { accountId, ...args })
       if (scope.current !== accountId) return false
       // Saving a rule should check existing mail immediately, even when a
       // previous check has already started the normal background cadence.
@@ -117,4 +126,16 @@ export function useSenderCleanup(
     }
   }
   return { rules, busy, status, error, revision, run, modify, refetch, clearFeedback }
+}
+export type SenderCleanup = ReturnType<typeof useSenderCleanup>
+
+/** One account's rules out of several. New ones are only for that account. */
+export function cleanupIn(cleanup: SenderCleanup, accountId?: string): SenderCleanup {
+  return accountId
+    ? {
+        ...cleanup,
+        rules: cleanup.rules?.filter((rule) => rule.accountId === accountId) ?? null,
+        modify: (command, args) => cleanup.modify(command, { ...args, account: accountId }),
+      }
+    : cleanup
 }

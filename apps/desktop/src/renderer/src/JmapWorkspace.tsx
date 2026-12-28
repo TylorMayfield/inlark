@@ -1,5 +1,5 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AccountOnboarding } from './AccountOnboarding'
 import { useCalendarSubscriptions } from './CalendarSubscriptions'
 import { lazyScreen } from './lazy-screen'
@@ -11,10 +11,14 @@ import type {
   NativeMailServices,
   NativeSession,
 } from './native-mail/contracts'
+import { combineMailAccounts } from './native-mail/accounts/combined-accounts'
+import { combinedAccountId, gmailAccounts } from './native-mail/accounts/combined-ids'
+import { carryPreferences } from './native-mail/accounts/combined-preferences'
 import { mergeMailSession } from './native-mail/accounts/sessions'
 import { NativeMailProvider } from './native-mail/runtime'
 import { createNativeMailServices } from './native-mail/services'
 import { MailWorkspace } from './native-mail/workspace/MailWorkspace'
+import { projectCommands } from './Projects'
 import { WorkspacePlannerProvider } from './planning/runtime'
 import type { CalendarRequest } from './calendar'
 
@@ -35,14 +39,37 @@ export function JmapWorkspace({
   client?: NativeJmap
   services?: NativeMailServices
 }) {
-  const services = useMemo(
+  const ownServices = useMemo(
     () => (client ? { ...suppliedServices, jmap: client } : suppliedServices),
     [client, suppliedServices],
   )
-  const { gmail, jmap } = services
+  const { gmail, jmap } = ownServices
   const [mailCache] = useState(() => new NativeMailCache())
   const [cacheReady, setCacheReady] = useState(false)
-  const [session, setSession] = useState<NativeSession | null>(null)
+  const [session, showSession] = useState<NativeSession | null>(null)
+  const setSession = useCallback((next: NativeSession | null) => {
+    if (next) carryPreferences(next)
+    showSession(next)
+  }, [])
+  // Several Gmail accounts are one mailbox. The list only changes when an account does.
+  const members = session ? gmailAccounts(session) : []
+  const memberScope = JSON.stringify(members)
+  const services = useMemo(
+    () =>
+      members.length > 1
+        ? combineMailAccounts(
+            {
+              ...ownServices,
+              projects: ownServices.projects ?? projectCommands,
+              cleanup: ownServices.cleanup ?? invoke,
+            },
+            members,
+            mailCache,
+          )
+        : ownServices,
+    // The scope stands for the members.
+    [ownServices, mailCache, memberScope],
+  )
   const [restoring, setRestoring] = useState(!client && isTauri())
   const [restoreError, setRestoreError] = useState('')
   const [restoreRevision, setRestoreRevision] = useState(0)
@@ -74,7 +101,7 @@ export function JmapWorkspace({
     return () => {
       canceled = true
     }
-  }, [client, gmail, restoreRevision])
+  }, [client, gmail, restoreRevision, setSession])
   const [offlineContacts, setOfflineContacts] = useState(false)
   const [calendarOpen, setCalendarOpen] = useState(false)
   const [calendarVisited, setCalendarVisited] = useState(false)
@@ -87,12 +114,12 @@ export function JmapWorkspace({
     if (session)
       void Promise.all(
         (['gmail', 'jmap'] as const).map((kind) =>
-          mailCache.restore(
-            kind,
-            session.accounts
+          mailCache.restore(kind, [
+            ...session.accounts
               .filter((account) => (account.provider ?? provider) === kind)
               .map((account) => account.id),
-          ),
+            ...(kind === 'gmail' && gmailAccounts(session).length > 1 ? [combinedAccountId] : []),
+          ]),
         ),
       ).then(() => {
         if (active) setCacheReady(true)

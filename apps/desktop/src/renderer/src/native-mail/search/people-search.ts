@@ -25,10 +25,10 @@ const roleAddress =
 export function fromPerson(
   message: NativeMessage,
   context: Pick<ImportanceContext, 'rules' | 'addresses' | 'threads'>,
-  own?: string,
+  own: string | readonly string[] = [],
 ): boolean {
   const sender = smartSender(message)
-  if (own && sender === own.trim().toLowerCase()) return true
+  if ([own].flat().some((address) => sender === address.trim().toLowerCase())) return true
   if (context.threads.has(message.threadId) || context.addresses.has(sender)) return true
   const chosen = context.rules.get(sender)?.category
   if (chosen) return chosen === 'people'

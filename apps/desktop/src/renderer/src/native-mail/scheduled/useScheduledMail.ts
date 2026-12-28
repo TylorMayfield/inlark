@@ -6,6 +6,7 @@ import { useNativeMailServices } from '../runtime'
 /** Owns queue polling, serialization and draft handoff; navigation stays with the workspace. */
 export function useScheduledMail({
   accountId,
+  senders = [accountId],
   enabled,
   sendBusy,
   disconnectingNow,
@@ -15,6 +16,8 @@ export function useScheduledMail({
   onQueued,
 }: {
   accountId: string
+  /** The accounts a message can be sent from, when several are combined. */
+  senders?: readonly string[]
   enabled: boolean
   sendBusy: boolean
   disconnectingNow: RefObject<boolean>
@@ -140,7 +143,7 @@ export function useScheduledMail({
   async function addScheduled(value: ScheduledMessage, expectedDraft?: GmailDraft) {
     const now = Date.now()
     if (
-      value.accountId !== accountId ||
+      !senders.includes(value.accountId) ||
       value.sendAt < now + 5000 ||
       value.sendAt > now + scheduleHorizon ||
       disconnectingNow.current ||
@@ -155,7 +158,7 @@ export function useScheduledMail({
       callbacks.current.notify('Message saved in Scheduled.')
       if (expectedDraft) {
         try {
-          await gmailDrafts.clear(accountId, false, expectedDraft)
+          await gmailDrafts.clear(value.accountId, false, expectedDraft)
         } catch {
           callbacks.current.fail(
             'Message saved in Scheduled, but the compose draft was kept. Do not send the same copy twice.',

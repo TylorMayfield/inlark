@@ -1,9 +1,10 @@
 import { useQuery } from '@tanstack/react-query'
 import { useCallback, useMemo, useState } from 'react'
-import { nativeMailKeys } from '../../native-mail-cache'
+import { nativeMailKeys, nativeMailRefreshInterval } from '../../native-mail-cache'
 import { useSavedPreference } from '../../saved-preference'
 import { smartCategories, type SenderRule } from '../../smart-inbox'
 import type { NativeMailClient, NativeMessage } from '../contracts'
+import { queryRecentNativeMessages } from '../precache'
 import { rankCorrespondents } from '../compose/recipients'
 import { useNativeMailCache } from '../runtime'
 import { importantInbox, visibleMessages, type Correspondents } from './importance'
@@ -54,34 +55,49 @@ const correspondentsAge = 30 * 60_000
  * conversation ids, which plain Sent pages do not.
  */
 async function loadCorrespondents(
-  client: Pick<NativeMailClient, 'query'>,
+  client: Pick<NativeMailClient, 'query' | 'recent'>,
   accountId: string,
   sentFolderId: string,
-): Promise<Correspondents> {
-  const sent = await client.query(accountId, sentFolderId, 0, 100, 'newer_than:180d')
+  known: boolean,
+): Promise<Correspondents & { partial?: boolean }> {
+  const sent = await queryRecentNativeMessages(
+    client,
+    accountId,
+    sentFolderId,
+    100,
+    'newer_than:180d',
+  )
+  // Forgetting half of the people would rearrange the inbox until the account is back.
+  if (sent.missing && known) throw new Error('An account’s sent mail couldn’t be read.')
   const people = rankCorrespondents(sent.emails)
   return {
     people,
     addresses: people.map(({ email }) => email),
     threads: sent.emails.map((message) => [message.threadId, message.receivedAt ?? null]),
+    ...(sent.missing ? { partial: true } : {}),
   }
 }
 
 /** Who the user writes to. Everything that asks shares one request. */
 export function useCorrespondents(
-  client: Pick<NativeMailClient, 'query'>,
+  client: Pick<NativeMailClient, 'query' | 'recent'>,
   accountId: string,
   sentFolderId: string | undefined,
   enabled: boolean,
 ) {
+  const { client: queries } = useNativeMailCache()
+  const queryKey = nativeMailKeys.correspondents(accountId)
   return useQuery(
     {
-      queryKey: nativeMailKeys.correspondents(accountId),
-      queryFn: () => loadCorrespondents(client, accountId, sentFolderId!),
+      queryKey,
+      queryFn: () =>
+        loadCorrespondents(client, accountId, sentFolderId!, !!queries.getQueryData(queryKey)),
       enabled: enabled && !!sentFolderId,
-      staleTime: correspondentsAge,
+      staleTime: ({ state }) =>
+        state.data?.partial ? nativeMailRefreshInterval : correspondentsAge,
+      refetchInterval: ({ state }) => (state.data?.partial ? nativeMailRefreshInterval : false),
     },
-    useNativeMailCache().client,
+    queries,
   ).data
 }
 
@@ -89,7 +105,7 @@ export function useImportantInbox({
   enabled,
   client,
   accountId,
-  ownAddress,
+  ownAddresses,
   sentFolderId,
   messages,
   rules,
@@ -97,9 +113,9 @@ export function useImportantInbox({
   now,
 }: {
   enabled: boolean
-  client: Pick<NativeMailClient, 'query'>
+  client: Pick<NativeMailClient, 'query' | 'recent'>
   accountId: string
-  ownAddress?: string
+  ownAddresses: readonly string[]
   sentFolderId?: string
   messages: readonly NativeMessage[]
   rules: ReadonlyMap<string, SenderRule>
@@ -111,9 +127,9 @@ export function useImportantInbox({
   const context = useMemo(() => {
     const addresses = new Set(people?.addresses)
     // Notes to self are not mail from someone else.
-    if (ownAddress) addresses.delete(ownAddress.trim().toLowerCase())
+    for (const own of ownAddresses) addresses.delete(own.trim().toLowerCase())
     return { rules, addresses, threads: new Map(people?.threads), now }
-  }, [people, ownAddress, rules, now])
+  }, [people, ownAddresses, rules, now])
   const inbox = useMemo(
     () => (enabled ? importantInbox(messages, context, held) : undefined),
     [enabled, messages, context, held],

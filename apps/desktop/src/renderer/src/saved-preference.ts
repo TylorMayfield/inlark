@@ -12,6 +12,27 @@ export function forgetSavedPreference(scope: string, name: string) {
   }
 }
 
+/** For moving a preference between scopes; screens use the hook below. */
+export function readSavedPreference<T>(
+  scope: string,
+  name: string,
+  valid: (value: unknown) => value is T,
+): T | undefined {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(storageKey(scope, name)) ?? 'null')
+    return valid(value) ? value : undefined
+  } catch {
+    return undefined
+  }
+}
+export function writeSavedPreference(scope: string, name: string, value: unknown) {
+  try {
+    localStorage.setItem(storageKey(scope, name), JSON.stringify(value))
+  } catch {
+    /* Session use still works without persistent browser storage. */
+  }
+}
+
 /** View preferences kept in browser storage, grouped by the account or feature that owns them. */
 export function useSavedPreference<T>(
   scope: string,

@@ -71,7 +71,7 @@ export function SettingsScreen({
   navigate,
   close,
   session,
-  accountId,
+  openAccounts,
   provider,
   cleanup,
   disconnect,
@@ -88,10 +88,11 @@ export function SettingsScreen({
   navigate: (section: SettingsSection) => void
   close: () => void
   session: NativeSession
-  accountId: string
+  /** The accounts whose mail is on screen. */
+  openAccounts: readonly string[]
   provider: NativeMailProvider
   cleanup?: ReactNode
-  disconnect: () => void
+  disconnect: (accountId: string) => void
   disconnectDisabled: boolean
   disconnecting: boolean
   addAccount?: () => void
@@ -105,6 +106,8 @@ export function SettingsScreen({
   const [dockerStatus, setDockerStatus] = useState<boolean | null>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   const content = useRef<HTMLDivElement>(null)
+  /** Kept while the question closes, so its text doesn’t change on the way out. */
+  const [leaving, setLeaving] = useState<{ id: string; name: string }>()
   const [confirmingDisconnect, setConfirmingDisconnect] = useState(false)
   const showingAccountSetup = Boolean(accountSetup) && section === 'accounts'
   const emailSettings = section === 'accounts' || section === 'reading' || section === 'cleanup'
@@ -114,13 +117,15 @@ export function SettingsScreen({
     { id: 'reading', label: 'Reading' },
     ...(cleanup ? [{ id: 'cleanup', label: 'Sender cleanup' }] : []),
   ]
+  const openScope = openAccounts.join()
   useLayoutEffect(() => {
     if (content.current) content.current.scrollTop = 0
     if (!showingAccountSetup) heading.current?.focus({ preventScroll: true })
-  }, [page, showingAccountSetup, accountId])
+  }, [page, showingAccountSetup, openScope])
   const modifier = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl'
   const providerName = provider === 'gmail' ? 'Gmail' : 'JMAP'
-  const account = session.accounts.find((item) => item.id === accountId)
+  const open = session.accounts.filter((item) => openAccounts.includes(item.id))
+  const accountName = open.length > 1 ? `${open.length} accounts` : open[0]?.name
   const current = sections.find((item) => item.id === page)
   const shortcutGroups = [
     {
@@ -177,10 +182,10 @@ export function SettingsScreen({
         <SidebarFooter>
           <div className="native-settings-identity">
             <span className="native-settings-identity-mark" aria-hidden>
-              {(account?.name.trim()[0] || providerName[0]).toUpperCase()}
+              {((open.length === 1 && accountName?.trim()[0]) || providerName[0]).toUpperCase()}
             </span>
             <div>
-              <p title={account?.name}>{account?.name}</p>
+              <p title={open.map(({ name }) => name).join('\n')}>{accountName}</p>
               <span>{providerName}</span>
             </div>
           </div>
@@ -247,14 +252,14 @@ export function SettingsScreen({
                 <ul className="native-settings-list" aria-label="Your accounts">
                   {session.accounts.map((item) => {
                     const kind = item.provider ?? provider
-                    const active = item.id === accountId
+                    const active = openAccounts.includes(item.id)
                     return (
                       <li key={item.id} className="native-settings-row">
                         <ProviderMark provider={kind} />
                         <div>
                           <h4>
                             {item.name}
-                            {active && session.accounts.length > 1 && (
+                            {active && session.accounts.length > open.length && (
                               <span className="native-settings-current-account">Current</span>
                             )}
                           </h4>
@@ -269,9 +274,15 @@ export function SettingsScreen({
                             variant="ghost"
                             className="native-settings-remove"
                             disabled={disconnectDisabled}
-                            onClick={() => setConfirmingDisconnect(true)}
+                            aria-label={`Disconnect ${item.name}`}
+                            onClick={() => {
+                              setLeaving(item)
+                              setConfirmingDisconnect(true)
+                            }}
                           >
-                            {disconnecting ? 'Disconnecting…' : 'Disconnect'}
+                            {disconnecting && leaving?.id === item.id
+                              ? 'Disconnecting…'
+                              : 'Disconnect'}
                           </Button>
                         ) : (
                           selectAccount && (
@@ -307,7 +318,7 @@ export function SettingsScreen({
                 <Modal
                   open={confirmingDisconnect}
                   onOpenChange={setConfirmingDisconnect}
-                  title={`Disconnect ${account?.name || 'this account'}?`}
+                  title={`Disconnect ${leaving?.name || 'this account'}?`}
                   description="This removes the account and its saved mail from this device. Your mail stays on the server, and you can reconnect at any time."
                 >
                   <div className="flex justify-end gap-2">
@@ -317,7 +328,7 @@ export function SettingsScreen({
                       disabled={disconnectDisabled}
                       onClick={() => {
                         setConfirmingDisconnect(false)
-                        disconnect()
+                        if (leaving) disconnect(leaving.id)
                       }}
                     >
                       Disconnect
