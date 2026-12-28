@@ -60,7 +60,8 @@ pub use mailbox::{email_get, email_query, identities, mailboxes};
 mod submission;
 use submission::*;
 pub use submission::{
-    find_in_sent, send, send_with_id, validate_submission, Recipients, SubmissionOptions, Threading,
+    answer_invite, find_in_sent, send, send_with_id, validate_submission, Recipients,
+    SubmissionOptions, Threading,
 };
 
 #[cfg(test)]

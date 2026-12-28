@@ -171,6 +171,7 @@ fn main() {
             gmail_commands::gmail_attachment_get,
             gmail_commands::gmail_identities,
             gmail_commands::gmail_send,
+            gmail_commands::gmail_invite_answer,
             gmail_commands::gmail_schedule_list,
             gmail_commands::gmail_schedule_add,
             gmail_commands::gmail_schedule_cancel,

@@ -4,8 +4,11 @@ import { expandEvents, short, uidOf, withZones } from './calendar-feed-parser'
 import {
   feedEventId,
   inviteEventId,
+  sameMailbox,
+  unansweredStamp,
   inviteKey,
   type CalendarInvite,
+  type InviteReply,
   type InviteVersion,
 } from './calendar-invite'
 
@@ -51,6 +54,64 @@ function organizerOf(component: ICAL.Component): string {
     short(Array.isArray(name) ? name[0] : name, 120) ||
     short(String(property.getFirstValue() ?? '').replace(/^mailto:/i, ''), 120)
   )
+}
+
+const addressOf = (property: ICAL.Property | null) => {
+  const value = String(property?.getFirstValue() ?? '')
+  const address = value.replace(/^mailto:/i, '').trim()
+  return /^mailto:/i.test(value) && /^[^@\s<>,;]+@[^@\s<>,;]+$/.test(address) ? address : ''
+}
+
+/** The answer the organizer's calendar understands: the same event, with one guest and a decision. */
+function replyTo(
+  root: ICAL.Component,
+  component: ICAL.Component,
+  account: string,
+): InviteReply | undefined {
+  const organizer = component.getFirstProperty('organizer')
+  const to = addressOf(organizer)
+  const guest = component
+    .getAllProperties('attendee')
+    .find((attendee) => sameMailbox(addressOf(attendee), account))
+  if (!organizer || !to || !guest || !account || sameMailbox(to, account)) return undefined
+  const file = (decision: string) => {
+    const calendar = new ICAL.Component('vcalendar')
+    calendar.addPropertyWithValue('prodid', '-//inlark//Mail//EN')
+    calendar.addPropertyWithValue('version', '2.0')
+    calendar.addPropertyWithValue('method', 'REPLY')
+    for (const zone of root.getAllSubcomponents('vtimezone'))
+      calendar.addSubcomponent(new ICAL.Component(zone.toJSON()))
+    const event = new ICAL.Component('vevent')
+    const copy = (property: ICAL.Property) => {
+      const added = new ICAL.Property(structuredClone(property.toJSON()))
+      event.addProperty(added)
+      return added
+    }
+    event.addPropertyWithValue('dtstamp', ICAL.Time.fromDateTimeString('1970-01-01T00:00:00Z'))
+    for (const name of [
+      'uid',
+      'sequence',
+      'recurrence-id',
+      'dtstart',
+      'dtend',
+      'duration',
+      'rrule',
+      'summary',
+      'location',
+    ]) {
+      const property = component.getFirstProperty(name)
+      if (property) copy(property)
+    }
+    copy(organizer)
+    const answer = copy(guest)
+    answer.setParameter('partstat', decision)
+    answer.removeParameter('rsvp')
+    calendar.addSubcomponent(event)
+    const text = calendar.toString()
+    if (!text.includes(unansweredStamp)) throw new Error('Could not prepare an answer.')
+    return text + '\r\n'
+  }
+  return { to, from: account, accepted: file('ACCEPTED'), declined: file('DECLINED') }
 }
 
 const units: Record<string, [string, string]> = {
@@ -152,7 +213,7 @@ function addMissingZones(root: ICAL.Component, components: ICAL.Component[], tod
 }
 
 /** Reads the events an email offers. Answers from guests carry .ics files too, and are left out. */
-export function parseInvites(data: string, today = dateKey()): CalendarInvite[] {
+export function parseInvites(data: string, today = dateKey(), account = ''): CalendarInvite[] {
   if (data.length > 2 * 1024 * 1024) throw new Error('This invite is too large.')
   const source = new ICAL.Component(ICAL.parse(data))
   if (source.name !== 'vcalendar') throw new Error('Expected an iCalendar file.')
@@ -209,6 +270,7 @@ export function parseInvites(data: string, today = dateKey()): CalendarInvite[] 
         organizer: organizerOf(main),
         cancelled,
         asksForReply: method === 'REQUEST',
+        reply: method === 'REQUEST' && !cancelled ? replyTo(root, main, account) : undefined,
         repeats,
         occurrenceIds: series
           ? []

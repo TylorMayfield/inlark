@@ -292,6 +292,7 @@ pub async fn gmail_send(
         let options = mail::SubmissionOptions {
             attachments: attachments.unwrap_or_default(),
             threading,
+            ..Default::default()
         };
         #[cfg(unix)]
         {
@@ -341,6 +342,21 @@ pub async fn gmail_send(
         }
     })
     .await
+}
+
+/// Answers an invite. Unlike `gmail_send`, it never touches the account's one saved draft.
+#[tauri::command]
+pub async fn gmail_invite_answer(
+    state: State<'_, GmailState>,
+    account_id: String,
+    to: String,
+    subject: String,
+    text_body: String,
+    calendar: String,
+) -> Result<SendOutcome> {
+    let state = state.inner().clone();
+    blocking(move || mail::answer_invite(&state, &account_id, to, subject, text_body, calendar))
+        .await
 }
 
 #[tauri::command]

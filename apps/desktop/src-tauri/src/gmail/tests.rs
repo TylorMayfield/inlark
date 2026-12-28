@@ -664,6 +664,39 @@ fn multipart_alternatives_keep_html_and_plain_text_with_bounded_separate_fetches
 }
 
 #[test]
+fn invite_answers_carry_a_calendar_reply_and_reject_anything_else() {
+    let credentials = CredentialsOnly {
+        account_id: account_key("fixture@example.test"),
+        username: "fixture@example.test".into(),
+        password: "fixture-only".into(),
+        google: None,
+    };
+    let compose = |calendar: &str| {
+        message(
+            &credentials,
+            serde_json::from_str(r#"{"to":[{"email":"organizer@example.test"}]}"#).unwrap(),
+            "Accepted: Café".into(),
+            "Accepted.".into(),
+            None,
+            SubmissionOptions {
+                calendar_reply: Some(calendar.into()),
+                ..Default::default()
+            },
+        )
+    };
+    let calendar = "BEGIN:VCALENDAR\r\nMETHOD:REPLY\r\nBEGIN:VEVENT\r\nUID:1\r\nSUMMARY:Café\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    let mime = compose(calendar).unwrap().formatted();
+    let parsed = mailparse::parse_mail(&mime).unwrap();
+    assert_eq!(parsed.ctype.mimetype, "multipart/alternative");
+    let part = &parsed.subparts[1];
+    assert_eq!(part.ctype.mimetype, "text/calendar");
+    assert_eq!(part.ctype.params["method"], "REPLY");
+    assert_eq!(part.get_body().unwrap(), calendar);
+    assert!(compose(&calendar.replace("REPLY", "CANCEL")).is_err());
+    assert!(compose("Hello").is_err());
+}
+
+#[test]
 fn outgoing_binary_attachment_and_reply_headers_do_not_expose_bcc() {
     let credentials = CredentialsOnly {
         account_id: account_key("fixture@example.test"),
@@ -691,6 +724,7 @@ fn outgoing_binary_attachment_and_reply_headers_do_not_expose_bcc() {
                 in_reply_to: "<test@example.test>".into(),
                 references: vec!["<older@example.test>".into(), "<test@example.test>".into()],
             }),
+            ..Default::default()
         },
     )
     .unwrap();

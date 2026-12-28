@@ -2,7 +2,7 @@ import { friendlyError } from '@inlark/core'
 import { Notice } from '@inlark/ui'
 import { Check } from '@inlark/ui/icons'
 import { useQuery } from '@tanstack/react-query'
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { isSubscribedEvent } from '../../CalendarSubscriptions'
 import { dateKey, localDate, type CalendarEvent } from '../../calendar'
 import {
@@ -14,6 +14,7 @@ import {
   removeInvite,
   savedFromInvite,
   type CalendarInvite,
+  type InviteAnswer,
 } from '../../calendar-invite'
 import { readCalendarInvites } from '../../calendar-parser'
 import { nativeMailKeys } from '../../native-mail-cache'
@@ -21,8 +22,9 @@ import { useLocalCalendar } from '../../use-local-calendar'
 import { attachmentData } from '../attachment-data'
 import type { NativeAttachment } from '../contracts'
 import { button, primary } from '../controls'
-import { useNativeMailServices } from '../runtime'
+import { useNativeMailCache, useNativeMailServices } from '../runtime'
 import { FileDownload } from './FileDownload'
+import { inviteAnswers } from './invite-answers'
 import './invites.css'
 
 const maxInviteBytes = 1024 * 1024
@@ -44,10 +46,15 @@ function useInvites(accountId: string, emailId: string, attachments: NativeAttac
       const found: CalendarInvite[] = []
       let failure: unknown
       let read = false
+      // Without the address the event can still be added, only not answered.
+      const account = await gmail.identities(accountId).then(
+        (identities) => identities[0]?.email ?? '',
+        () => '',
+      )
       for (const file of files)
         try {
           const data = attachmentData(await gmail.attachment(accountId, emailId, file.id))
-          found.push(...(await readCalendarInvites(new TextDecoder().decode(data))))
+          found.push(...(await readCalendarInvites(new TextDecoder().decode(data), account)))
           read = true
         } catch (cause) {
           failure = cause
@@ -97,13 +104,18 @@ function repeatText(invite: CalendarInvite, adding: boolean): string {
 }
 
 function InviteCard({
+  accountId,
   invite,
   viewDay,
 }: {
+  accountId: string
   invite: CalendarInvite
   viewDay?: (date: string) => void
 }) {
   const { calendar, events, blocked } = useLocalCalendar()
+  const { gmail } = useNativeMailServices()
+  const { activity } = useNativeMailCache()
+  useSyncExternalStore(inviteAnswers.subscribe, inviteAnswers.getSnapshot)
   const [undo, setUndo] = useState<{ label: string; run: () => void } | null>(null)
   const [error, setError] = useState('')
   const actions = useRef<HTMLDivElement>(null)
@@ -157,6 +169,35 @@ function InviteCard({
   const remove = () =>
     run('Removed from your calendar.', () => removeInvite(calendar, invite, today))
 
+  const given = inviteAnswers.state(accountId, invite)
+  const answered = given?.current ? given : undefined
+  const sending = answered?.sending
+  const undoable = useSyncExternalStore(
+    activity.subscribe,
+    () => !!activity.getSnapshot().find((entry) => entry.id === sending)?.undo,
+  )
+  const canAnswer = !!invite.reply && ['new', 'added', 'update'].includes(state)
+  const asking = canAnswer && !answered
+  /** Accepting puts the event in the calendar and declining takes it out; undo reverses both. */
+  function answer(choice: InviteAnswer) {
+    setError('')
+    setUndo(null)
+    let restore: (() => void) | undefined
+    try {
+      if (blocked) restore = undefined
+      else if (choice === 'accepted') {
+        if (!inOther && state !== 'added') restore = addInvite(calendar, invite, today)
+      } else if (saved.length)
+        // Dates of a series that already took place stay.
+        restore = removeInvite(calendar, { ...invite, cancelled: true }, today)
+    } catch (cause) {
+      setError(friendlyError(cause, 'Could not save to your calendar. Your answer wasn’t sent.'))
+      return
+    }
+    moveFocus.current = true
+    inviteAnswers.send({ gmail, activity, accountId, invite, answer: choice, restore })
+  }
+
   const status =
     state === 'cancelled'
       ? 'The organizer canceled this.'
@@ -172,10 +213,15 @@ function InviteCard({
               ? 'inlark couldn’t read when this happens. You can download the invite to open it elsewhere.'
               : inOther
                 ? 'Already in a calendar you subscribe to.'
-                : state === 'new' && invite.asksForReply
+                : state === 'new' && invite.asksForReply && !invite.reply
                   ? 'Adding this doesn’t reply to the organizer.'
                   : ''
-  const canView = viewDay && event && (saved.length > 0 || inOther) && state !== 'cancelled'
+  const answerNote = !asking
+    ? ''
+    : (given ? `You ${given.answer} an earlier version. ` : '') +
+      `Your answer goes to ${invite.reply!.to}.`
+  const canView =
+    !sending && viewDay && event && (saved.length > 0 || inOther) && state !== 'cancelled'
   return (
     <section className="invite" aria-label={`Event: ${invite.title}`}>
       {event && (
@@ -191,33 +237,81 @@ function InviteCard({
         </h3>
         {event && <p className="invite-when">{when(event)}</p>}
         {invite.repeats && state !== 'cancelled' && (
-          <p>{repeatText(invite, state === 'new' && !inOther)}</p>
+          <p>{repeatText(invite, state === 'new' && !inOther && !answered)}</p>
         )}
         {event?.location && <p>{event.location}</p>}
         {invite.organizer && <p>Organized by {invite.organizer}</p>}
         {status && <p className="invite-status">{status}</p>}
+        {answerNote && <p className="invite-status">{answerNote}</p>}
         {error && <Notice className="mt-2">{error}</Notice>}
         <div className="invite-actions" ref={actions}>
-          {state === 'new' && !inOther && (
+          {asking && (
+            <>
+              <button
+                type="button"
+                className={primary + ' text-xs'}
+                onClick={() => answer('accepted')}
+              >
+                Accept
+              </button>
+              <button
+                type="button"
+                className={button + ' text-xs'}
+                onClick={() => answer('declined')}
+              >
+                Decline
+              </button>
+            </>
+          )}
+          {answered && (
+            <span className="invite-added" role="status">
+              {sending ? (
+                answered.answer === 'accepted' ? (
+                  'Accepting…'
+                ) : (
+                  'Declining…'
+                )
+              ) : answered.answer === 'accepted' ? (
+                <>
+                  <Check size={14} aria-hidden /> Accepted
+                </>
+              ) : (
+                'Declined'
+              )}
+            </span>
+          )}
+          {sending && undoable && (
             <button
               type="button"
-              className={primary + ' text-xs'}
+              className={button + ' text-xs'}
+              onClick={() => {
+                moveFocus.current = true
+                activity.takeUndo(sending)?.()
+              }}
+            >
+              Undo
+            </button>
+          )}
+          {state === 'new' && !inOther && !sending && answered?.answer !== 'declined' && (
+            <button
+              type="button"
+              className={(asking ? 'invite-quiet' : primary) + ' text-xs'}
               disabled={blocked}
               onClick={() => add('')}
             >
-              Add to calendar
+              {asking ? 'Add without replying' : 'Add to calendar'}
             </button>
           )}
-          {state === 'update' && (
+          {state === 'update' && !sending && (
             <button
               type="button"
-              className={primary + ' text-xs'}
+              className={(asking ? 'invite-quiet' : primary) + ' text-xs'}
               onClick={() => add('Updated in your calendar.')}
             >
-              Update calendar
+              {asking ? 'Update without replying' : 'Update calendar'}
             </button>
           )}
-          {state === 'added' && (
+          {state === 'added' && !answered && (
             <span className="invite-added">
               <Check size={14} aria-hidden /> In your calendar
             </span>
@@ -231,13 +325,22 @@ function InviteCard({
               View in calendar
             </button>
           )}
-          {(state === 'added' || state === 'cancelled') && removable.length > 0 && (
+          {((state === 'added' && !answered) || state === 'cancelled') && removable.length > 0 && (
             <button
               type="button"
               className={(state === 'cancelled' ? button : 'invite-quiet') + ' text-xs'}
               onClick={remove}
             >
               {state === 'cancelled' ? 'Remove from calendar' : 'Remove'}
+            </button>
+          )}
+          {canAnswer && answered && !sending && (
+            <button
+              type="button"
+              className="invite-quiet text-xs"
+              onClick={() => answer(answered.answer === 'accepted' ? 'declined' : 'accepted')}
+            >
+              {answered.answer === 'accepted' ? 'Decline instead' : 'Accept instead'}
             </button>
           )}
           {undo?.label && (
@@ -302,6 +405,7 @@ export function MessageInvites({
       {shown.map((invite) => (
         <InviteCard
           key={invite.key + invite.occurrenceIds.join()}
+          accountId={accountId}
           invite={invite}
           viewDay={viewDay}
         />

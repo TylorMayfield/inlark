@@ -153,6 +153,14 @@ export interface NativeGmailClient extends NativeMailClient {
   restore(): Promise<NativeSession | null>
   conversation(accountId: string, emailId: string): Promise<NativeConversation>
   attachment(accountId: string, emailId: string, partId: string): Promise<NativeAttachmentBytes>
+  /** Sends an answer the organizer's calendar can read. Leaves the account's draft alone. */
+  answerInvite(
+    accountId: string,
+    to: string,
+    subject: string,
+    textBody: string,
+    calendar: string,
+  ): Promise<NativeSend>
   setRead(accountId: string, emailId: string, read: boolean, conversation?: boolean): Promise<void>
   setStarred(
     accountId: string,

@@ -1,8 +1,9 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { calendarKey, decodeCalendar } from '../apps/desktop/src/renderer/src/calendar'
 import { parseFeed } from '../apps/desktop/src/renderer/src/calendar-feed-parser'
 import {
   addInvite,
+  answerFile,
   inviteState,
   mergeInvites,
   removeInvite,
@@ -10,6 +11,12 @@ import {
 } from '../apps/desktop/src/renderer/src/calendar-invite'
 import { parseInvites } from '../apps/desktop/src/renderer/src/calendar-invite-parser'
 import { LocalCalendarStore } from '../apps/desktop/src/renderer/src/calendar-store'
+import { MailActivity } from '../apps/desktop/src/renderer/src/mail-activity'
+import type { NativeSend } from '../apps/desktop/src/renderer/src/native-mail/contracts'
+import {
+  answerDelay,
+  InviteAnswers,
+} from '../apps/desktop/src/renderer/src/native-mail/reader/invite-answers'
 
 const today = '2026-12-02'
 const file = (method: string, ...events: string[]) =>
@@ -239,5 +246,132 @@ describe('saving emailed invites', () => {
   it('does not offer events that are over', () => {
     const invite = read(file('REQUEST', lunch()), '2027-01-05')
     expect(state(calendar(), invite, '2027-01-05')).toBe('ended')
+  })
+})
+
+describe('answering emailed invites', () => {
+  const account = 'jamie.example@gmail.com'
+  const guests =
+    'SEQUENCE:3\nATTENDEE;CN=Someone Else;RSVP=TRUE:mailto:else@example.test\nATTENDEE;CN=Jamie;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:jamieexample@gmail.com'
+  const asked = (method = 'REQUEST', extra = guests) =>
+    parseInvites(file(method, lunch(extra)), today, account)[0]!
+
+  it('writes an answer with only this guest and the organizer’s event', () => {
+    const { reply } = asked()
+    expect(reply).toMatchObject({ to: 'robin@example.test', from: account })
+    const text = answerFile(reply!, 'accepted', new Date('2026-12-02T10:20:30.456Z'))
+    const lines = text.replace(/\r\n[ \t]/g, '').split('\r\n')
+    expect(lines).toEqual(
+      expect.arrayContaining([
+        'METHOD:REPLY',
+        'UID:lunch@example.test',
+        'SEQUENCE:3',
+        'DTSTAMP:20261202T102030Z',
+        'DTSTART:20261210T120000',
+      ]),
+    )
+    const people = lines.filter((line) => line.startsWith('ATTENDEE'))
+    expect(people).toHaveLength(1)
+    expect(people[0]).toContain('PARTSTAT=ACCEPTED')
+    expect(people[0]).toContain('mailto:jamieexample@gmail.com')
+    expect(people[0]).not.toContain('RSVP')
+    expect(answerFile(reply!, 'declined')).toContain('PARTSTAT=DECLINED')
+  })
+
+  it('names the date when only one date of a series is asked about', () => {
+    const { reply } = asked('REQUEST', guests + '\nRECURRENCE-ID:20261210T120000')
+    expect(reply!.accepted).toContain('RECURRENCE-ID:20261210T120000')
+  })
+
+  it('offers no answer when there is nobody to answer or nothing to answer', () => {
+    expect(asked('PUBLISH').reply).toBeUndefined()
+    expect(asked('CANCEL').reply).toBeUndefined()
+    expect(asked('REQUEST', 'ATTENDEE:mailto:else@example.test').reply).toBeUndefined()
+    expect(parseInvites(file('REQUEST', lunch(guests)), today)[0]!.reply).toBeUndefined()
+    const own = lunch(guests).replace('robin@example.test', 'jamieexample@gmail.com')
+    expect(parseInvites(file('REQUEST', own), today, account)[0]!.reply).toBeUndefined()
+  })
+})
+
+describe('sending answers', () => {
+  const account = 'jamie@example.test'
+  const invite = (sequence = 0) =>
+    parseInvites(
+      file('REQUEST', lunch(`SEQUENCE:${sequence}\nATTENDEE:mailto:${account}`)),
+      today,
+      account,
+    )[0]!
+  function setup(result: () => Promise<NativeSend>) {
+    vi.useFakeTimers()
+    const values = new Map<string, string>()
+    const storage = {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => void values.set(key, value),
+    }
+    const answerInvite = vi.fn(result)
+    const activity = new MailActivity()
+    const answers = new InviteAnswers(() => storage)
+    const restore = vi.fn()
+    const send = () =>
+      answers.send({
+        gmail: { answerInvite },
+        activity,
+        accountId: 'a',
+        invite: invite(),
+        answer: 'accepted',
+        restore,
+      })
+    return { answers, activity, answerInvite, restore, send, storage }
+  }
+  afterEach(() => void vi.useRealTimers())
+  const submitted = async (): Promise<NativeSend> => ({
+    status: 'submitted',
+    emailId: null,
+    sentCopy: 'unknown',
+  })
+
+  it('waits, sends once, and remembers the answer until the organizer asks again', async () => {
+    const { answers, answerInvite, send, storage, activity } = setup(submitted)
+    send()
+    send()
+    expect(answerInvite).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(answerDelay)
+    expect(answerInvite).toHaveBeenCalledTimes(1)
+    expect(answerInvite.mock.calls[0]!.slice(0, 3)).toEqual([
+      'a',
+      'robin@example.test',
+      'Accepted: Lunch',
+    ])
+    expect(activity.getSnapshot()[0]).toMatchObject({ state: 'success' })
+    const later = new InviteAnswers(() => storage)
+    expect(later.state('a', invite())).toMatchObject({ answer: 'accepted', current: true })
+    expect(later.state('a', invite(1))).toMatchObject({ current: false })
+    expect(later.state('b', invite())).toBeUndefined()
+    expect(answers.state('a', invite())?.sending).toBeUndefined()
+  })
+
+  it('sends nothing after undo and puts the calendar back', async () => {
+    const { answers, activity, answerInvite, restore, send } = setup(submitted)
+    send()
+    activity.undoLatest('a')
+    await vi.advanceTimersByTimeAsync(answerDelay * 2)
+    expect(answerInvite).not.toHaveBeenCalled()
+    expect(restore).toHaveBeenCalledTimes(1)
+    expect(answers.state('a', invite())).toBeUndefined()
+    expect(activity.getSnapshot()).toEqual([])
+  })
+
+  it.each([
+    ['rejected', async () => ({ status: 'rejected', reason: '' }) as NativeSend, 'wasn’t sent'],
+    ['uncertain', async () => ({ status: 'uncertain', reason: '' }) as NativeSend, 'may not have'],
+    ['failed', () => Promise.reject(new Error('offline')), 'wasn’t sent'],
+  ])('never records a %s answer as given', async (_name, result, text) => {
+    const { answers, activity, answerInvite, send } = setup(result)
+    send()
+    await vi.advanceTimersByTimeAsync(answerDelay * 3)
+    expect(answerInvite).toHaveBeenCalledTimes(1)
+    expect(answers.state('a', invite())).toBeUndefined()
+    expect(activity.getSnapshot()[0]).toMatchObject({ state: 'error' })
+    expect(activity.getSnapshot()[0]!.text).toContain(text)
   })
 })

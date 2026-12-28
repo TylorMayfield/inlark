@@ -21,22 +21,11 @@ import {
   type NativeJmap,
   type NativeSession,
 } from './jmap-native'
+import { GmailMark } from './native-mail/accounts/ProviderMark'
 import './onboarding.css'
 
 export type MailProvider = 'gmail' | 'jmap'
 type Step = 'welcome' | 'connect' | 'ready'
-
-function GmailMark() {
-  return (
-    <svg width="23" height="19" viewBox="0 0 24 20" fill="none" aria-hidden="true">
-      <path d="M2 18V4l10 8L22 4v14" stroke="#4285F4" strokeWidth="4" strokeLinejoin="round" />
-      <path d="M2 4l10 8L22 4" stroke="#EA4335" strokeWidth="4" strokeLinejoin="round" />
-      <path d="M2 10V4" stroke="#C5221F" strokeWidth="4" />
-      <path d="M22 10V4" stroke="#FBBC04" strokeWidth="4" />
-      <path d="M22 10v8" stroke="#34A853" strokeWidth="4" />
-    </svg>
-  )
-}
 
 function InboxPreview() {
   return (
