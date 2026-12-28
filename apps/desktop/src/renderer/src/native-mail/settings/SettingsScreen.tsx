@@ -4,25 +4,16 @@ import {
   SidebarItem,
   SidebarFooter,
 } from '../navigation/WorkspaceSidebar'
-import { Button } from '@inlark/ui'
+import { Button, Modal } from '@inlark/ui'
 import { Tabs } from '@base-ui/react/tabs'
-import {
-  ArrowLeft,
-  Box,
-  Keyboard,
-  Link2,
-  Mail,
-  MailMinus,
-  Monitor,
-  Plus,
-  Terminal,
-} from '@inlark/ui/icons'
-import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { ArrowLeft, Box, Keyboard, Link2, Mail, Monitor, Plus, Terminal } from '@inlark/ui/icons'
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { AssistantSettings } from '../../AssistantSettings'
 import { useCodexControls } from '../../CodexControls'
 import { LocalToolsSettings } from '../../local-tools/LocalToolsSettings'
 import { DockerManager } from '../../docker/DockerManager'
 import { StorageSettings } from '../../storage/StorageSettings'
+import { ProviderMark } from '../accounts/ProviderMark'
 import type { NativeMailProvider, NativeSession } from '../contracts'
 import './settings.css'
 import { ReadingSettings } from './ReadingSettings'
@@ -43,7 +34,7 @@ const sections = [
     group: 'General',
     label: 'Email',
     icon: Mail,
-    description: 'Manage your accounts and how you read and organize mail.',
+    description: '',
   },
   {
     id: 'integrations',
@@ -89,6 +80,7 @@ export function SettingsScreen({
   addAccount,
   addAccountDisabled,
   accountSetup,
+  cancelAccountSetup,
   selectAccount,
   connectingAccount = false,
 }: {
@@ -105,6 +97,7 @@ export function SettingsScreen({
   addAccount?: () => void
   addAccountDisabled?: boolean
   accountSetup?: ReactNode
+  cancelAccountSetup?: () => void
   selectAccount?: (id: string) => void
   connectingAccount?: boolean
 }) {
@@ -112,8 +105,8 @@ export function SettingsScreen({
   const [dockerStatus, setDockerStatus] = useState<boolean | null>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   const content = useRef<HTMLDivElement>(null)
-  const accountsHeading = useId()
-  const showingAccountSetup = Boolean(accountSetup)
+  const [confirmingDisconnect, setConfirmingDisconnect] = useState(false)
+  const showingAccountSetup = Boolean(accountSetup) && section === 'accounts'
   const emailSettings = section === 'accounts' || section === 'reading' || section === 'cleanup'
   const page = emailSettings ? 'accounts' : section
   const emailTabs = [
@@ -195,7 +188,7 @@ export function SettingsScreen({
       </WorkspaceSidebar>
       <div ref={content} className="native-settings-content">
         <Tabs.Root
-          className="native-settings-page"
+          className={`native-settings-page${emailSettings ? ' native-settings-email' : ''}`}
           value={section}
           onValueChange={(value) => {
             if (!connectingAccount && emailTabs.some((tab) => tab.id === value))
@@ -203,8 +196,18 @@ export function SettingsScreen({
           }}
         >
           <header className="native-settings-heading">
+            {showingAccountSetup && (
+              <button
+                type="button"
+                className="native-settings-back"
+                disabled={connectingAccount}
+                onClick={cancelAccountSetup}
+              >
+                <ArrowLeft size={14} aria-hidden /> Accounts
+              </button>
+            )}
             <h2 ref={heading} tabIndex={-1}>
-              {current?.label}
+              {showingAccountSetup ? 'Add an account' : current?.label}
               {section === 'docker' && (
                 <span
                   role="img"
@@ -226,9 +229,9 @@ export function SettingsScreen({
                 />
               )}
             </h2>
-            <p>{current?.description}</p>
+            {current?.description && <p>{current.description}</p>}
           </header>
-          {emailSettings && (
+          {emailSettings && !showingAccountSetup && (
             <Tabs.List aria-label="Email settings" activateOnFocus className="native-settings-tabs">
               {emailTabs.map(({ id, label }) => (
                 <Tabs.Tab key={id} value={id} disabled={connectingAccount}>
@@ -241,42 +244,41 @@ export function SettingsScreen({
           <Tabs.Panel value="accounts">
             {accountSetup || (
               <>
-                <section
-                  aria-labelledby={accountsHeading}
-                  className="native-settings-account-section"
-                >
-                  <div className="native-settings-section-title">
-                    <h3 id={accountsHeading}>Your accounts</h3>
-                    <span>
-                      {session.accounts.length}{' '}
-                      {session.accounts.length === 1 ? 'account' : 'accounts'}
-                    </span>
-                    {addAccount && (
-                      <Button size="small" disabled={addAccountDisabled} onClick={addAccount}>
-                        <Plus size={14} aria-hidden /> Add account
-                      </Button>
-                    )}
-                  </div>
-                  <ul className="native-settings-accounts">
-                    {session.accounts.map((item) => (
-                      <li key={item.id} className="native-settings-account">
-                        <span className="native-settings-account-icon" aria-hidden>
-                          <Mail size={20} strokeWidth={1.6} />
-                        </span>
-                        <div className="native-settings-account-name">
-                          <p>{item.name}</p>
-                          <span>{(item.provider ?? provider) === 'gmail' ? 'Gmail' : 'JMAP'}</span>
+                <ul className="native-settings-list" aria-label="Your accounts">
+                  {session.accounts.map((item) => {
+                    const kind = item.provider ?? provider
+                    const active = item.id === accountId
+                    return (
+                      <li key={item.id} className="native-settings-row">
+                        <ProviderMark provider={kind} />
+                        <div>
+                          <h4>
+                            {item.name}
+                            {active && session.accounts.length > 1 && (
+                              <span className="native-settings-current-account">Current</span>
+                            )}
+                          </h4>
+                          <p>
+                            {kind === 'gmail' ? 'Gmail' : 'JMAP'}
+                            {item.isReadOnly && ' · Read-only'}
+                          </p>
                         </div>
-                        <span className="native-settings-account-access">
-                          {item.isReadOnly ? 'Read-only access' : 'Read and send mail'}
-                        </span>
-                        {item.id === accountId ? (
-                          <span className="native-settings-current-account">Current</span>
+                        {active ? (
+                          <Button
+                            size="small"
+                            variant="ghost"
+                            className="native-settings-remove"
+                            disabled={disconnectDisabled}
+                            onClick={() => setConfirmingDisconnect(true)}
+                          >
+                            {disconnecting ? 'Disconnecting…' : 'Disconnect'}
+                          </Button>
                         ) : (
                           selectAccount && (
                             <Button
                               size="small"
                               disabled={disconnectDisabled}
+                              aria-label={`Switch to ${item.name}`}
                               onClick={() => selectAccount(item.id)}
                             >
                               Switch
@@ -284,27 +286,44 @@ export function SettingsScreen({
                           )
                         )}
                       </li>
-                    ))}
-                  </ul>
-                </section>
-                <section className="native-settings-disconnect">
-                  <div>
-                    <h3>Disconnect account</h3>
-                    <p>
-                      Remove {account?.name || 'this account'} and its cached mail from this device.
-                      Your mail stays on the server. You can reconnect at any time.
-                    </p>
+                    )
+                  })}
+                  {addAccount && (
+                    <li>
+                      <button
+                        type="button"
+                        className="native-settings-add"
+                        disabled={addAccountDisabled}
+                        onClick={addAccount}
+                      >
+                        <span className="native-provider-mark" aria-hidden>
+                          <Plus size={16} />
+                        </span>
+                        Add account
+                      </button>
+                    </li>
+                  )}
+                </ul>
+                <Modal
+                  open={confirmingDisconnect}
+                  onOpenChange={setConfirmingDisconnect}
+                  title={`Disconnect ${account?.name || 'this account'}?`}
+                  description="This removes the account and its saved mail from this device. Your mail stays on the server, and you can reconnect at any time."
+                >
+                  <div className="flex justify-end gap-2">
+                    <Button onClick={() => setConfirmingDisconnect(false)}>Cancel</Button>
+                    <Button
+                      variant="danger"
+                      disabled={disconnectDisabled}
+                      onClick={() => {
+                        setConfirmingDisconnect(false)
+                        disconnect()
+                      }}
+                    >
+                      Disconnect
+                    </Button>
                   </div>
-                  <Button
-                    size="small"
-                    disabled={disconnectDisabled}
-                    onClick={disconnect}
-                    className="native-settings-disconnect-button"
-                  >
-                    <MailMinus size={14} aria-hidden />
-                    {disconnecting ? 'Disconnecting…' : 'Disconnect account'}
-                  </Button>
-                </section>
+                </Modal>
               </>
             )}
           </Tabs.Panel>

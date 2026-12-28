@@ -19,87 +19,61 @@ export function ReadingSettings() {
   const preloadCount = useMailPreloadCount()
   const style = useInboxStyle()
   const [styleSaveError, setStyleSaveError] = useState(false)
-  const styleHeading = useId()
-  const styleLabel = useId()
   const [saveError, setSaveError] = useState(false)
   const [preloadSaveError, setPreloadSaveError] = useState(false)
-  const heading = useId()
-  const preloadHeading = useId()
+  const styleLabel = useId()
   const preloadLabel = useId()
   return (
     <div className="native-settings-reading">
-      <section aria-labelledby={styleHeading}>
-        <div className="native-settings-section-title">
-          <h3 id={styleHeading}>Appearance</h3>
-          <span>All accounts · This device</span>
-        </div>
-        <div className="native-settings-reading-row">
+      <div className="native-settings-list">
+        <div className="native-settings-row">
           <div>
             <h4 id={styleLabel}>Screen style</h4>
             <p>Notched sets each screen’s title into a tab cut into its corner.</p>
           </div>
           <Select
             aria-labelledby={styleLabel}
-            className="native-settings-preload-count"
+            className="native-settings-select"
             value={style}
             options={inboxStyleOptions}
             onValueChange={(value) => setStyleSaveError(!setInboxStyle(value as InboxStyle))}
           />
         </div>
-        {styleSaveError && (
-          <Notice className="mt-4">{'Couldn’t save the screen style. Try again.'}</Notice>
-        )}
-      </section>
-      <section aria-labelledby={heading}>
-        <div className="native-settings-section-title">
-          <h3 id={heading}>Images</h3>
-          <span>All accounts · This device</span>
-        </div>
-        <div className="native-settings-reading-row">
+        <div className="native-settings-row">
           <div>
-            <h4>Load remote images by default</h4>
-            <p>Automatically show linked images when you open an email.</p>
+            <h4>Load remote images</h4>
+            <p>
+              Show linked images when you open an email. Senders may be able to tell that you opened
+              it. Images inside the email itself can appear either way.
+            </p>
           </div>
           <Switch
-            aria-label="Load remote images by default"
+            aria-label="Load remote images"
             checked={allowed}
             onCheckedChange={(next) => setSaveError(!setRemoteImagesAllowed(next))}
           />
         </div>
-        <p className="native-settings-reading-note">
-          Remote images load directly from the sender’s servers and may let them know when you open
-          their email. Images included in the email itself can still appear with this setting off.
-        </p>
-        {saveError && (
-          <Notice className="mt-4">{'Couldn’t save this preference. Try again.'}</Notice>
-        )}
-      </section>
-      <section aria-labelledby={preloadHeading}>
-        <div className="native-settings-section-title">
-          <h3 id={preloadHeading}>Preloading</h3>
-          <span>All accounts · This device</span>
-        </div>
-        <div className="native-settings-reading-row">
+        <div className="native-settings-row">
           <div>
             <h4 id={preloadLabel}>Emails to preload</h4>
-            <p>Keep recent inbox emails ready to open.</p>
+            <p>
+              Keep recent inbox emails ready to open. They stay unread, and remote images aren’t
+              loaded. Higher counts use more storage and data.
+            </p>
           </div>
           <Select
             aria-labelledby={preloadLabel}
-            className="native-settings-preload-count"
+            className="native-settings-select"
             value={String(preloadCount)}
             options={preloadOptions}
             onValueChange={(value) => setPreloadSaveError(!setMailPreloadCount(Number(value)))}
           />
         </div>
-        <p className="native-settings-reading-note">
-          Downloads email content in the background as your inbox updates. Higher counts use more
-          storage and data. Preloading leaves emails unread and doesn’t load remote images.
-        </p>
-        {preloadSaveError && (
-          <Notice className="mt-4">{'Couldn’t save the preload count. Try again.'}</Notice>
-        )}
-      </section>
+      </div>
+      {styleSaveError && <Notice>{'Couldn’t save the screen style. Try again.'}</Notice>}
+      {saveError && <Notice>{'Couldn’t save the image setting. Try again.'}</Notice>}
+      {preloadSaveError && <Notice>{'Couldn’t save the preload count. Try again.'}</Notice>}
+      <p className="native-settings-footnote">These apply to all your accounts on this device.</p>
     </div>
   )
 }
