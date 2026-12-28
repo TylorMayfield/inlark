@@ -96,6 +96,11 @@
   font-size: 16px;
 }
 
+/* The reason already shows the star. */
+.calm-mail .native-mail-open:has([data-reason='Starred']) .native-mail-star > * {
+  display: none;
+}
+
 .calm-mail .native-mail-open-detailed .native-mail-reason {
   margin-top: 3px;
   font-size: 13.5px;
@@ -245,7 +250,8 @@
     font-size: 11.5px;
   }
 
-  .calm-mail .native-mail-star:empty {
+  .calm-mail .native-mail-star:empty,
+  .calm-mail .native-mail-open:has([data-reason='Starred']) .native-mail-star {
     display: none;
   }
 

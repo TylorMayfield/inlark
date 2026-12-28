@@ -15,11 +15,16 @@ export type ImportanceContext = {
   threads: ReadonlyMap<string, string | null>
   now: number
 }
-/** These two are shown as icons rather than in words. */
-export const gmailImportant = 'Important in Gmail'
-export const emailedBefore = 'You’ve emailed before'
-/** Why a message is shown first. `urgent` ones ask for something to be done. */
-export type ImportanceReason = { label: string; urgent?: boolean }
+/** Why a message is shown first. Each has an icon, with these words as its name. */
+export type ImportanceReason =
+  | 'Always important'
+  | 'Starred'
+  | 'Replied to you'
+  | 'You replied'
+  | 'Sign-in code'
+  | 'Needs action'
+  | 'You’ve emailed before'
+  | 'Important in Gmail'
 export type ImportantMessage = { message: NativeMessage; reason: ImportanceReason }
 /** Mail from one service or newsletter, newest first. */
 export type SenderBundle = { key: string; name: string; messages: NativeMessage[]; unread: number }
@@ -61,15 +66,14 @@ export function actionReason(
   // "[owner/repo] Fix payment failed page" is about the words, not a payment.
   if (/^\s*(?:\[|(?:re|fwd?):)/i.test(subject)) return undefined
   const age = now - (received(message) || now)
-  if (signInCode.test(subject))
-    return age <= codeAge ? { label: 'Sign-in code', urgent: true } : undefined
+  if (signInCode.test(subject)) return age <= codeAge ? 'Sign-in code' : undefined
   if (age > actionAge) return undefined
   // Marketing borrows "action required" and "expires", so newsletters need the clearer wording.
   if (
     paymentProblem.test(subject) ||
     (category !== 'newsletters' && (expiry.test(subject) || request.test(subject)))
   )
-    return { label: 'Needs action', urgent: true }
+    return 'Needs action'
   return undefined
 }
 
@@ -91,22 +95,20 @@ export function placeMessage(
   const sender = smartSender(message)
   const rule = context.rules.get(sender)
   const category = messageCategory(message, rule)
-  if (rule?.priority === true) return { reason: { label: 'Always important' } }
+  if (rule?.priority === true) return { reason: 'Always important' }
   if (rule?.priority === false) return { category }
-  if (message.keywords?.$flagged) return { reason: { label: 'Starred' } }
+  if (message.keywords?.$flagged) return { reason: 'Starred' }
   const wroteAt = context.threads.get(message.threadId)
   if (wroteAt !== undefined)
     return {
-      reason: {
-        label:
-          (Date.parse(wroteAt ?? '') || 0) < received(message) ? 'Replied to you' : 'You replied',
-      },
+      reason:
+        (Date.parse(wroteAt ?? '') || 0) < received(message) ? 'Replied to you' : 'You replied',
     }
   const action = actionReason(message, category, context.now)
   if (action) return { reason: action }
   if (category === 'people' && context.addresses.has(sender))
-    return { reason: { label: emailedBefore } }
-  if (markedImportant(message)) return { reason: { label: gmailImportant } }
+    return { reason: 'You’ve emailed before' }
+  if (markedImportant(message)) return { reason: 'Important in Gmail' }
   return { category }
 }
 

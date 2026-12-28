@@ -28,7 +28,7 @@ const context = (props: Partial<ImportanceContext> = {}): ImportanceContext => (
 })
 const why = (message: NativeMessage, props?: Partial<ImportanceContext>) => {
   const place = placeMessage(message, context(props))
-  return 'reason' in place ? place.reason.label : place.category
+  return 'reason' in place ? place.reason : place.category
 }
 
 describe('what counts as important', () => {

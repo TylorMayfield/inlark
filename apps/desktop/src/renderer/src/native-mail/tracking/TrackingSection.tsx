@@ -8,6 +8,8 @@ import {
 import { ChevronDown, ChevronRight, MoreHorizontal } from '@inlark/ui/icons'
 import type { ReactNode } from 'react'
 import { NativeMessageRow } from '../../NativeMessageRow'
+import type { ImportanceReason } from '../inbox/importance'
+import { ReasonIcon } from '../inbox/ReasonIcon'
 import type { NativeMessage } from '../contracts'
 import { isUnread, topicLimit, topicPart, type TrackedRow, type TrackedTopic } from './tracking'
 import './tracking.css'
@@ -25,7 +27,7 @@ export type TrackingView = {
   problem?: 'all' | 'older'
   retry: () => void
   /** What an unread message asks for, such as a sign-in code or an action. */
-  attention: (message: NativeMessage) => string | undefined
+  attention: (message: NativeMessage) => ImportanceReason | undefined
   topicMenu: (topic: TrackedTopic) => ContextMenuEntry[]
   /** For mail that isn't in the inbox list, so its usual actions don't apply. */
   rowMenu: (topic: TrackedTopic, row: TrackedRow) => ContextMenuEntry[]
@@ -46,7 +48,7 @@ function TopicRow({
   toggle: () => void
   menu: ContextMenuEntry[]
   /** The newest unread message that asks for something, shown ahead of newer mail. */
-  attention?: { label: string; message: NativeMessage }
+  attention?: { reason: ImportanceReason; message: NativeMessage }
   children: ReactNode
 }) {
   const contextMenu = useContextMenuTrigger(menu, `Actions for ${topic.name}`)
@@ -86,7 +88,7 @@ function TopicRow({
               </span>
             </span>
             <span className="mail-topic-latest flex min-w-0 gap-2.5">
-              {attention && <span className="shrink-0 text-star">{attention.label}</span>}
+              {attention && <ReasonIcon reason={attention.reason} />}
               <span className="min-w-0 truncate text-muted">
                 {latest
                   ? [sender, latest.subject || '(No subject)'].filter(Boolean).join(': ')
@@ -131,8 +133,8 @@ function TopicRow({
 
 function topicAttention(topic: TrackedTopic, view: TrackingView) {
   for (const { message } of topic.rows) {
-    const label = isUnread(message) && view.attention(message)
-    if (label) return { label, message }
+    const reason = isUnread(message) && view.attention(message)
+    if (reason) return { reason, message }
   }
   return undefined
 }

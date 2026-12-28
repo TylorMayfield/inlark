@@ -10,6 +10,7 @@ import {
   ArrowUp as ArrowUpGlyph,
   ArrowUpRight as ArrowUpRightGlyph,
   AtIcon as AtSignGlyph,
+  BubbleChatIncomeIcon as MessageReceivedGlyph,
   Bold as BoldGlyph,
   Box as BoxGlyph,
   CheckmarkBadge01Icon as BadgeCheckGlyph,
@@ -69,6 +70,7 @@ import {
   Paperclip as PaperclipGlyph,
   PenLine as PenLineGlyph,
   PencilEdit02Icon as PencilEditGlyph,
+  PinIcon as PinGlyph,
   Play as PlayGlyph,
   Plus as PlusGlyph,
   RotateCw as RotateCwGlyph,
@@ -115,6 +117,7 @@ export const ArrowLeft = icon(ArrowLeftGlyph)
 export const ArrowUp = icon(ArrowUpGlyph)
 export const ArrowUpRight = icon(ArrowUpRightGlyph)
 export const AtSign = icon(AtSignGlyph)
+export const MessageReceived = icon(MessageReceivedGlyph)
 export const Bold = icon(BoldGlyph)
 export const Box = icon(BoxGlyph)
 export const BadgeCheck = icon(BadgeCheckGlyph)
@@ -175,6 +178,7 @@ export const BulletList = icon(BulletListGlyph)
 export const Paperclip = icon(PaperclipGlyph)
 export const PenLine = icon(PenLineGlyph)
 export const PencilEdit = icon(PencilEditGlyph)
+export const Pin = icon(PinGlyph)
 export const Play = icon(PlayGlyph)
 export const Plus = icon(PlusGlyph)
 export const RotateCw = icon(RotateCwGlyph)

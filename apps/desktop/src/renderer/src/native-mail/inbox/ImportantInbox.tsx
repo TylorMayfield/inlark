@@ -1,15 +1,14 @@
-import { Archive, ChevronDown, ChevronRight, LabelImportant, UserCheck } from '@inlark/ui/icons'
+import { Archive, ChevronDown, ChevronRight } from '@inlark/ui/icons'
 import { IconButton } from '@inlark/ui'
 import type { ReactNode } from 'react'
 import { CatchUpEntry } from '../catch-up/CatchUpEntry'
 import type { NativeMessage } from '../contracts'
 import { messageSnippet } from '../formatting'
+import { ReasonIcon } from './ReasonIcon'
 import { useSavedBody } from './useSavedBody'
 import {
   bundleLimit,
   bundlePart,
-  emailedBefore,
-  gmailImportant,
   importantLimit,
   placeMessage,
   type ImportanceReason,
@@ -30,30 +29,6 @@ function shortDate(value?: string | null): string {
     : date.toLocaleDateString([], { month: 'short', day: 'numeric' })
 }
 
-function Reason({ reason }: { reason: ImportanceReason }) {
-  const gmail = reason.label === gmailImportant
-  if (gmail || reason.label === emailedBefore)
-    return (
-      <span
-        role="img"
-        aria-label={reason.label}
-        title={reason.label}
-        className={`shrink-0 self-center ${gmail ? 'text-star' : 'text-success'}`}
-      >
-        {gmail ? (
-          <LabelImportant size={15} fill="currentColor" aria-hidden />
-        ) : (
-          <UserCheck size={15} strokeWidth={2} aria-hidden />
-        )}
-      </span>
-    )
-  return (
-    <span className={`shrink-0 ${reason.urgent ? 'text-star' : 'text-success'}`}>
-      {reason.label}
-    </span>
-  )
-}
-
 /** Why the message is here, and its opening words once its text is saved on this device. */
 export function ImportanceLine({
   accountId,
@@ -68,7 +43,7 @@ export function ImportanceLine({
   const preview = message.preview || (data ? messageSnippet(data) : '')
   return (
     <>
-      <Reason reason={reason} />
+      <ReasonIcon reason={reason} />
       {preview && <span className="min-w-0 truncate text-muted">{preview}</span>}
     </>
   )
@@ -87,7 +62,11 @@ export function SortingLine({
   const important = 'reason' in place
   return (
     <p className="flex flex-wrap items-center gap-x-2 text-xs text-muted">
-      {important ? <Reason reason={place.reason} /> : <span>In {groupNames[place.category]}</span>}
+      {important ? (
+        <ReasonIcon reason={place.reason} />
+      ) : (
+        <span>In {groupNames[place.category]}</span>
+      )}
       <button
         type="button"
         className="rounded px-1 py-0.5 hover:bg-hover hover:text-foreground focus-visible:outline-2"
