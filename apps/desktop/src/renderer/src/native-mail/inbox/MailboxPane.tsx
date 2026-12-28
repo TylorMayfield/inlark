@@ -25,11 +25,14 @@ export function MailboxPane({
   folderId,
   activeFolder,
   showProjects,
-  readerOpen,
+  covered,
+  bar,
   list,
   loading,
   refreshingMail,
   search,
+  results,
+  own,
   inbox,
   selection,
   actions: listRowActions,
@@ -52,12 +55,27 @@ export function MailboxPane({
   folderId: string
   activeFolder?: NativeFolder
   showProjects: boolean
-  readerOpen: boolean
+  /** Something else has the screen, so the list waits behind it. */
+  covered: boolean
+  /** The search field and its tools, when the list has a column of its own. */
+  bar?: ReactNode
   list: CachedRemoteResult<NativeList>
   loading: boolean
   refreshingMail: boolean
   /** The search the list is showing. */
   search: string
+  /** How search results are narrowed and marked. */
+  results?: {
+    views: MailboxView[]
+    active: string
+    groups: [string, NativeMessage[]][]
+    words: string[]
+    /** Follows the last result, such as a way to look further back. */
+    end?: ReactNode
+    empty?: ReactNode
+  }
+  /** The account's own address. */
+  own?: string
   inbox: {
     enabled: boolean
     selectedMode: SmartMode
@@ -159,6 +177,7 @@ export function MailboxPane({
     selection: rowSelection,
     unsubscribe: rowUnsubscribe,
   }
+  const words = results?.words.join('\n')
   const day = new Date().toDateString()
   const row = (item: NativeMessage, reason?: ImportanceReason) => {
     const { checked, active, busy } = rowSelection(item)
@@ -177,6 +196,8 @@ export function MailboxPane({
         commands={commands}
         reason={reason?.label}
         urgent={reason?.urgent}
+        words={words}
+        own={own}
         accountId={accountId}
         scope={scope}
         day={day}
@@ -188,20 +209,22 @@ export function MailboxPane({
       aria-label={title}
       onKeyDown={selectionKeys}
       // Covered rather than removed, so it keeps its scroll position.
-      inert={readerOpen && !showProjects}
+      inert={covered && !showProjects}
       className={
         showProjects
           ? 'hidden'
-          : `calm-mail @container flex min-h-0 min-w-0 flex-col ${readerOpen ? 'invisible' : ''}`
+          : `calm-mail @container flex min-h-0 min-w-0 flex-col ${covered ? 'invisible' : ''}`
       }
     >
+      {bar}
       <div className="calm-column">
         <MailboxHeading
           title={title}
           account={accountName}
-          views={canUseSmart ? views : []}
-          active={activeTab}
-          disabled={auxiliary?.disabled}
+          views={results?.views ?? (canUseSmart ? views : [])}
+          active={results?.active ?? activeTab}
+          label={results ? 'Search in' : undefined}
+          disabled={!results && auxiliary?.disabled}
           selectAll={
             listRowActions && !inboxPanel && selection.total > 0 && !checkedEntries.length
               ? togglePageSelection
@@ -270,11 +293,11 @@ export function MailboxPane({
                   row={(item) => row(item)}
                 />
               ))}
-              {inboxGroups.map(([heading, items]) => (
+              {(results?.groups ?? inboxGroups).map(([heading, items]) => (
                 <section key={heading} aria-label={heading}>
                   <h3
                     data-mail-motion={'heading-' + heading}
-                    className="sticky top-0 z-10 bg-background px-5 pt-5 pb-1.5 text-[13px] font-semibold text-strong"
+                    className="sticky top-0 z-10 bg-background px-5 pt-5 pb-1.5 text-[13px] font-semibold text-strong @max-[560px]:px-4 @max-[560px]:pt-3 @max-[560px]:text-[12px] @max-[560px]:text-muted"
                   >
                     {heading}
                   </h3>
@@ -289,6 +312,7 @@ export function MailboxPane({
                     Showing individual messages. Inbox grouping is unavailable.
                   </p>
                 )}
+              {entries.length > 0 && results?.end}
               {loading && (
                 <MailListLoading label={search ? 'Searching mail' : 'Loading messages'} />
               )}
@@ -322,9 +346,11 @@ export function MailboxPane({
                 </Notice>
               )}
               {folderId && !list.value?.emails.length && list.value && !list.error && !tracking && (
-                <p role={search ? 'status' : undefined} className={muted + ' p-3'}>
-                  {search ? 'No matching messages.' : 'No messages on this page.'}
-                </p>
+                <div role={search ? 'status' : undefined} className={muted + ' px-5 py-4'}>
+                  {search
+                    ? (results?.empty ?? 'No matching messages.')
+                    : 'No messages on this page.'}
+                </div>
               )}
             </div>
           </div>

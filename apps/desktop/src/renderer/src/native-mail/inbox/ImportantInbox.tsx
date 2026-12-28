@@ -1,11 +1,10 @@
 import { Archive, ChevronDown, ChevronRight } from '@inlark/ui/icons'
 import { IconButton } from '@inlark/ui'
-import { useCallback, useSyncExternalStore, type ReactNode } from 'react'
-import { nativeMailKeys } from '../../native-mail-cache'
+import type { ReactNode } from 'react'
 import { CatchUpEntry } from '../catch-up/CatchUpEntry'
-import type { NativeBody, NativeMessage } from '../contracts'
+import type { NativeMessage } from '../contracts'
 import { messageSnippet } from '../formatting'
-import { useNativeMailCache } from '../runtime'
+import { useSavedBody } from './useSavedBody'
 import {
   bundleLimit,
   bundlePart,
@@ -39,13 +38,7 @@ export function ImportanceLine({
   message: NativeMessage
   reason: ImportanceReason
 }) {
-  const cache = useNativeMailCache()
-  // Watches the saved message without ever asking for it.
-  const data = useSyncExternalStore(
-    useCallback((changed) => cache.client.getQueryCache().subscribe(changed), [cache]),
-    () =>
-      cache.client.getQueryData<NativeBody>(nativeMailKeys.message('gmail', accountId, message.id)),
-  )
+  const data = useSavedBody(accountId, message.id)
   const preview = message.preview || (data ? messageSnippet(data) : '')
   return (
     <>
@@ -278,7 +271,7 @@ export function ImportantInbox({
               )
             }
           />
-          <ul>
+          <ul className="mail-one-line">
             {updatesShown.map((bundle) => {
               if (bundle.messages.length === 1) return row(bundle.messages[0])
               const part = bundlePart('updates', bundle.key)

@@ -76,13 +76,23 @@ import { CatchUp, catchUpPreference } from '../catch-up/CatchUp'
 import { AddAccountForm } from '../accounts/AddAccountForm'
 import { mergeMailSession, removeMailAccount } from '../accounts/sessions'
 import { useFollowUps } from '../follow-ups/useFollowUps'
+import { useHeldUnread } from '../inbox/useHeldUnread'
+import { ReaderPlaceholder } from '../reader/ReaderPlaceholder'
+import {
+  fromPerson,
+  peopleSearchQuery,
+  searchGroups,
+  searchWords,
+  type SearchScope,
+} from '../search/people-search'
+import { useSideBySide } from './useSideBySide'
 import { MailboxPane } from '../inbox/MailboxPane'
 import { useMailActions } from '../inbox/useMailActions'
 import { useMailSelection } from '../inbox/useMailSelection'
 import { useMessageFocus } from '../inbox/useMessageFocus'
 import { MailSidebar } from '../navigation/MailSidebar'
 import { useSidebarDrawer } from '../navigation/useSidebarDrawer'
-import { WorkspaceTopBar } from '../navigation/WorkspaceTopBar'
+import { SidebarButton, WorkspaceTopBar } from '../navigation/WorkspaceTopBar'
 import type { MailPanel } from '../navigation/navigation-state'
 import { useMailNavigation } from '../navigation/useMailNavigation'
 import { continuousPage } from '../inbox/continuous-list'
@@ -168,6 +178,9 @@ async function requested(load: () => Promise<NativeList>): Promise<NativeList> {
   return { ...(await load()), requestedAt }
 }
 const pageSize = nativeMailPageSize
+const noMessages: NativeMessage[] = []
+/** Results whose text is fetched ahead, for the matching words in each row and to open at once. */
+const searchPreload = 10
 /** What a composer was opened with. A message on its way out keeps it wherever the user goes. */
 type ComposerSource = Pick<
   ComponentProps<typeof Composer>,
@@ -225,6 +238,11 @@ export function MailWorkspace({
   )
   const { rules, change: changeSenderRule } = useSenderRules(accountId)
   const [refresh, setRefresh] = useState(0)
+  const mailArea = useRef<HTMLDivElement>(null)
+  const sideBySide = useSideBySide(mailArea)
+  const [chosenScope, setSearchScope] = useState<SearchScope>('people')
+  /** How many matches People looks through. */
+  const [searchDepth, setSearchDepth] = useState(importantWindow)
   const [compose, setCompose] = useState(false)
   const [composeSeed, setComposeSeed] = useState<ComposeSeed>()
   const mailSearch = useMailSearch({
@@ -235,7 +253,10 @@ export function MailWorkspace({
       if (homeActive || panel)
         navigation.openFolder(homeActive ? (inboxFolder?.id ?? '') : folderId)
       setPage(0)
-      closeMessage()
+      setSearchScope('people')
+      setSearchDepth(importantWindow)
+      // Beside the list, the open email stays while looking for another one.
+      if (!split) closeMessage()
     },
   })
   const { query: search, reset: resetSearch, clear: clearSearch } = mailSearch
@@ -304,6 +325,17 @@ export function MailWorkspace({
   const folders = folderResult.value ?? []
   const inboxFolder = folders.find((item) => item.role === 'inbox')
   const homeActive = navigation.homeActive
+  const readerOpen = compose || !!selected
+  /** The list and the open email share the screen. Other screens, and small windows, take it all. */
+  const split =
+    sideBySide &&
+    !showProjects &&
+    !showContacts &&
+    !showFollowUps &&
+    !showOutbox &&
+    !catchUpOpen &&
+    !(showDrafts && !compose) &&
+    (!homeActive || readerOpen)
   const preloadCount = useMailPreloadCount()
   const recentListLimit = Math.max(pageSize, preloadCount)
   // Grouping needs more of the inbox than one page of rows.
@@ -345,58 +377,52 @@ export function MailWorkspace({
     [fetchedHome, recentListLimit],
   )
   const homeList = { ...fetchedHomeList, value: visibleHome }
-  useEffect(() => {
-    if (disconnecting || !homeList.value || preloadCount === 0) return
-    const controller = new AbortController()
-    void precacheNativeMessages({
-      cache: mailCache,
-      client,
-      provider,
-      accountId,
-      messages: homeList.value.emails,
-      signal: controller.signal,
-      limit: preloadCount,
-    })
-    return () => controller.abort()
-  }, [
-    mailCache,
-    client,
-    provider,
-    accountId,
-    homeList.value,
-    homeList.updatedAt,
-    disconnecting,
-    preloadCount,
-  ])
   const folderId = chooseFolder(folders, folder)
   const gmailScope = gmailSearchFolder(folders, folderId)
   const gmailSearching = provider === 'gmail' && !!search
+  const { person, sender: fromFilter } = mailSearch.applied.filters
+  // Naming someone already says whose mail to look for.
+  const scoped = gmailSearching && !person && !fromFilter.trim()
+  const peopleSearch = scoped && chosenScope === 'people'
+  /** The search as Gmail runs it. */
+  const listSearch = peopleSearch ? peopleSearchQuery(search) : search
   const queryFolder = gmailSearching ? gmailScope.id : folderId
   // The first Inbox page is the shared Inbox window, so Home and the mailbox make one request.
   const listWindow = (listPage: number) =>
-    listPage === 0 && !search && queryFolder === inboxFolder?.id
-      ? inboxWindow
-      : pageSize + nativeMailPageReserve
+    peopleSearch
+      ? searchDepth
+      : listPage === 0 && !search && queryFolder === inboxFolder?.id
+        ? inboxWindow
+        : pageSize + nativeMailPageReserve
   const listKey = (listPage: number) =>
-    nativeMailKeys.list(provider, accountId, queryFolder, listPage, listWindow(listPage), search)
+    nativeMailKeys.list(
+      provider,
+      accountId,
+      queryFolder,
+      listPage,
+      listWindow(listPage),
+      listSearch,
+    )
   const loadListPage = (listPage: number) =>
     requested(() =>
-      listPage === 0 && !search && queryFolder === inboxFolder?.id
-        ? queryRecentNativeMessages(client, accountId, queryFolder, inboxWindow)
-        : client.query(
-            accountId,
-            queryFolder,
-            listPage * pageSize,
-            listWindow(listPage),
-            search || undefined,
-          ),
+      peopleSearch
+        ? queryRecentNativeMessages(client, accountId, queryFolder, searchDepth, listSearch)
+        : listPage === 0 && !search && queryFolder === inboxFolder?.id
+          ? queryRecentNativeMessages(client, accountId, queryFolder, inboxWindow)
+          : client.query(
+              accountId,
+              queryFolder,
+              listPage * pageSize,
+              listWindow(listPage),
+              search || undefined,
+            ),
     )
   const fetchedList = useCachedRemote<NativeList>(
     listKey(page),
     () => loadListPage(page),
     !!queryFolder && !disconnecting,
     true,
-    savedListPage(queryFolder, page, listWindow(page), search),
+    savedListPage(queryFolder, page, listWindow(page), listSearch),
   )
   const fetchedPage = fetchedList.value
   // Earlier pages' saved windows shape this one, so follow them as they load or change.
@@ -418,13 +444,13 @@ export function MailWorkspace({
           key[2] === accountId &&
           key[3] === 'list' &&
           key[4] === queryFolder &&
-          key[7] === search &&
+          key[7] === listSearch &&
           typeof key[5] === 'number' &&
           key[5] < page
         )
           savedListsChanged()
       }),
-    [mailCache, provider, accountId, queryFolder, search, page],
+    [mailCache, provider, accountId, queryFolder, listSearch, page],
   )
   const visiblePage = useMemo(() => {
     const windows = mailCache.client
@@ -434,7 +460,7 @@ export function MailWorkspace({
         predicate: ({ queryKey: key, state }) =>
           key[3] === 'list' &&
           key[4] === queryFolder &&
-          key[7] === search &&
+          key[7] === listSearch &&
           typeof key[5] === 'number' &&
           key[5] < page &&
           state.data !== undefined,
@@ -475,7 +501,7 @@ export function MailWorkspace({
     provider,
     accountId,
     queryFolder,
-    search,
+    listSearch,
     page,
   ])
   const list = { ...fetchedList, value: visiblePage }
@@ -486,7 +512,14 @@ export function MailWorkspace({
       ? (page + 1) * pageSize < fetchedPage.total
       : (fetchedList.fetchedCount ?? 0) > pageSize)
   useEffect(() => {
-    if (!nextPageExists || disconnecting || !queryFolder || inboxWindow >= importantWindow) return
+    if (
+      !nextPageExists ||
+      peopleSearch ||
+      disconnecting ||
+      !queryFolder ||
+      inboxWindow >= importantWindow
+    )
+      return
     void mailCache.client.prefetchQuery({
       queryKey: listKey(page + 1),
       queryFn: () => loadListPage(page + 1),
@@ -501,14 +534,15 @@ export function MailWorkspace({
     provider,
     accountId,
     queryFolder,
-    search,
+    listSearch,
+    peopleSearch,
     page,
     inboxFolder?.id,
     inboxWindow,
   ])
   const refreshingMail = useDelayedPending(
     homeActive ? homeList.fetching : list.fetching,
-    JSON.stringify([provider, accountId, queryFolder, page, search, homeActive]),
+    JSON.stringify([provider, accountId, queryFolder, page, listSearch, homeActive]),
   )
   const mailListPending =
     !list.value && !list.error && !folderResult.error && (!folderResult.value || !!queryFolder)
@@ -626,7 +660,7 @@ export function MailWorkspace({
   const cleanup = useSenderCleanup(
     accountId,
     cleanupEnabled,
-    !disconnecting && !compose && (!selected || settingsOpen),
+    !disconnecting && !compose && (!selected || split || settingsOpen),
     (count) => setNotice(`${count} ${count === 1 ? 'message' : 'messages'} moved to Trash.`),
   )
   const cleanedVersion = useRef(0)
@@ -640,7 +674,7 @@ export function MailWorkspace({
   const draftReady =
     provider !== 'gmail' || draftSupport.value === false || draftResult.value !== undefined
   const title = search
-    ? 'Search results'
+    ? person?.name || person?.email || 'Results'
     : gmailDraftFolder?.id === folderId
       ? 'Gmail drafts'
       : (activeFolder?.name ?? 'Mailbox')
@@ -661,12 +695,38 @@ export function MailWorkspace({
   const smartMode = canUseSmart ? inboxMode : 'classic'
   const importantFirst = smartMode === 'important'
   // The important-first view sorts the whole first window, not one page of it.
-  const entries = (importantFirst ? fetchedPage : list.value)?.emails ?? []
+  const windowed = (importantFirst || peopleSearch ? fetchedPage : list.value)?.emails
+  const correspondents = useCorrespondents(
+    client,
+    accountId,
+    folders.find((item) => item.role === 'sent')?.id,
+    provider === 'gmail' && !disconnecting,
+  )
+  const known = useMemo(
+    () => ({
+      rules,
+      addresses: new Set(correspondents?.addresses),
+      threads: new Map(correspondents?.threads),
+    }),
+    [rules, correspondents],
+  )
+  const entries = useMemo(
+    () =>
+      peopleSearch
+        ? (windowed ?? []).filter((item) => fromPerson(item, known, account?.name))
+        : (windowed ?? []),
+    [windowed, peopleSearch, known, account?.name],
+  )
   const due = dueFollowUps(followUps, followUpNow)
   const dueInInbox = provider === 'gmail' && activeFolder?.role === 'inbox' && !search ? due : []
   const regularEntries = followUpMessageFilter(entries, dueInInbox)
   const inboxGroups = smartMode === 'classic' ? messageGroups(regularEntries) : []
-  const smart = smartMode === 'unread' ? unreadGroups(regularEntries, rules) : []
+  // Read mail keeps its place until the list is opened again or refreshed.
+  const heldUnread = useHeldUnread(
+    JSON.stringify([accountId, queryFolder, smartMode, homeActive, panel, refresh]),
+    canUseSmart ? entries : noMessages,
+  )
+  const smart = smartMode === 'unread' ? unreadGroups(regularEntries, rules, heldUnread) : []
   const allMailId = gmailScope.all ? gmailScope.id : undefined
   const tracking = useTracking({
     enabled: provider === 'gmail' && !disconnecting,
@@ -680,21 +740,32 @@ export function MailWorkspace({
   const tracked = new Set(
     tracking.topics.flatMap(({ rows }) => rows.map(({ message }) => message.threadId)),
   )
-  const correspondents = useCorrespondents(
-    client,
-    accountId,
-    folders.find((item) => item.role === 'sent')?.id,
-    provider === 'gmail' && compose && !disconnecting,
-  )
   const { data: contacts } = useQuery(
     {
       queryKey: ['saved-people'],
       queryFn: () => services.people!.list(),
-      enabled: compose && !!services.people,
-      staleTime: 0,
+      enabled: !!services.people,
+      staleTime: compose ? 0 : nativeMailRefreshInterval,
     },
     mailCache.client,
   )
+  const searchText = mailSearch.applied.text
+  const resultWords = useMemo(() => searchWords(searchText), [searchText])
+  const preloadResults = peopleSearch || (gmailSearching && !!person)
+  useEffect(() => {
+    if (!preloadResults || disconnecting || preloadCount === 0 || !entries.length) return
+    const controller = new AbortController()
+    void precacheNativeMessages({
+      cache: mailCache,
+      client,
+      provider,
+      accountId,
+      messages: entries,
+      signal: controller.signal,
+      limit: Math.min(searchPreload, preloadCount),
+    })
+    return () => controller.abort()
+  }, [mailCache, client, provider, accountId, entries, preloadResults, disconnecting, preloadCount])
   const people = useMemo(
     () =>
       recipientSuggestions({
@@ -716,8 +787,37 @@ export function MailWorkspace({
       ? regularEntries.filter((item) => !tracked.has(item.threadId))
       : regularEntries,
     rules,
+    held: heldUnread,
     now: Math.max(followUpNow, list.updatedAt),
   })
+  useEffect(() => {
+    if (disconnecting || !homeList.value || preloadCount === 0) return
+    const controller = new AbortController()
+    void precacheNativeMessages({
+      cache: mailCache,
+      client,
+      provider,
+      accountId,
+      // What the list shows first is what gets opened first.
+      messages: [
+        ...(important.inbox?.important.map(({ message }) => message) ?? []),
+        ...homeList.value.emails,
+      ],
+      signal: controller.signal,
+      limit: preloadCount,
+    })
+    return () => controller.abort()
+  }, [
+    mailCache,
+    client,
+    provider,
+    accountId,
+    homeList.value,
+    homeList.updatedAt,
+    important.inbox,
+    disconnecting,
+    preloadCount,
+  ])
   const topicRows = importantFirst ? visibleTopicRows(tracking.topics, important.open) : []
   const selectableEntries = importantFirst
     ? [
@@ -732,7 +832,7 @@ export function MailWorkspace({
     accountId,
     queryFolder,
     page,
-    search,
+    listSearch,
     smartMode,
     homeActive,
     showProjects,
@@ -787,7 +887,18 @@ export function MailWorkspace({
     prepareRemoval,
   })
   const { markOpened } = mailActions
-  const selectedItem = entries.find((item) => item.id === selected)
+  const listedItem = entries.find((item) => item.id === selected)
+  /** Where the open email was opened from, while the list beside it shows something else. */
+  const openedFrom = useRef<{ item: NativeMessage; folderId: string; canArchive: boolean }>(null)
+  if (listedItem) openedFrom.current = { item: listedItem, folderId: queryFolder, canArchive }
+  const origin =
+    !listedItem && openedFrom.current?.item.id === selected && selected
+      ? openedFrom.current
+      : undefined
+  const selectedItem =
+    listedItem ??
+    (origin && { ...origin.item, keywords: message.value?.keywords ?? origin.item.keywords })
+  const canArchiveOpened = origin ? origin.canArchive : canArchive
   const selectedElsewhere = tracking.topics
     .flatMap(({ rows }) => rows)
     .find(({ message, place }) => place === 'elsewhere' && message.id === selected)?.message
@@ -802,7 +913,10 @@ export function MailWorkspace({
   // Tracked mail stays in its topic after archiving, but not after it is thrown away.
   const changeMessage: typeof mailActions.changeMessage = (action, row, originFolder) => {
     const target = row ?? opened
-    const done = mailActions.changeMessage(action, row, originFolder)
+    const done =
+      !row && origin && selectedItem
+        ? mailActions.changeMessage(action, selectedItem, origin.folderId)
+        : mailActions.changeMessage(action, row, originFolder)
     if (action === 'trash' && target) tracking.trashed([target])
     return done
   }
@@ -835,7 +949,10 @@ export function MailWorkspace({
           isBusy: (item) => mailCache.changes.isBusy(accountId, item),
           canArchive,
           canTrash: activeFolder?.role !== 'trash',
-          run: (action, item) => void changeMessage(action, item),
+          run: (action, item) =>
+            split && item.id === listedOpen && (action === 'archive' || action === 'trash')
+              ? removeOpened(action)
+              : void changeMessage(action, item),
         }
       : undefined
   const listRowActions: MessageRowActions | undefined = rowActions && {
@@ -885,7 +1002,10 @@ export function MailWorkspace({
   }
   const reminder = followUps.find((item) => item.id === activeFollowUp || item.emailId === selected)
   const sidebar = useSidebarDrawer(settingsOpen)
-  const readerOpen = compose || !!selected
+  /** The open email's row: itself, or the same conversation among search results. */
+  const listedOpen =
+    listedItem?.id ??
+    (selected && opened ? entries.find((item) => item.threadId === opened.threadId)?.id : undefined)
   // The notch is cut from the card's corner, and there is only a card beside an open sidebar.
   const notched = useInboxStyle() === 'notched' && sidebar.pinned
 
@@ -1143,27 +1263,43 @@ export function MailWorkspace({
       row?.scrollIntoView({ block: 'nearest' })
     })
   }
+  useEffect(() => {
+    if (!split || !listedOpen) return
+    messageList.current
+      ?.querySelector(`[data-mail-row="${CSS.escape(listedOpen)}"]`)
+      ?.closest('li')
+      ?.scrollIntoView({ block: 'nearest' })
+  }, [split, listedOpen])
   // Reading a message can move it to another group. Next and previous keep to the order the
   // list had when the first one was opened.
   const readingOrder = useRef<string[]>([])
   const listed = importantFirst
     ? [...topicRows.map(({ message }) => message.id), ...important.visible.map(({ id }) => id)]
     : selectableEntries.map((item) => item.id)
-  const order = selected && readingOrder.current.includes(selected) ? readingOrder.current : listed
-  const position = order.indexOf(selected)
-  const neighbourId = (direction: 1 | -1) => {
-    if (position < 0) return undefined
+  const order =
+    listedOpen && readingOrder.current.includes(listedOpen) ? readingOrder.current : listed
+  const position = order.indexOf(listedOpen ?? selected)
+  /** Beside the reader, mail in a folded group is passed over: its row couldn't be highlighted. */
+  const hasRow = (id: string) =>
+    !split || !!messageList.current?.querySelector(`[data-mail-row="${CSS.escape(id)}"]`)
+  const neighbourId = (direction: 1 | -1, reachable = (id: string) => listed.includes(id)) => {
+    // An email that isn't in the list, such as after a search, leads to the list's first.
+    if (position < 0) return split ? listed[0] : undefined
     const side = direction === 1 ? order.slice(position + 1) : order.slice(0, position).reverse()
-    return side.find((id) => listed.includes(id))
+    return side.find(reachable)
   }
   const neighbour = (direction: 1 | -1) => {
     const id = neighbourId(direction)
-    return id === undefined ? undefined : () => chooseMessage(id)
+    if (id === undefined) return undefined
+    return () => {
+      const shown = neighbourId(direction, (other) => listed.includes(other) && hasRow(other))
+      if (shown !== undefined) chooseMessage(shown)
+    }
   }
   const messageStep = { previous: neighbour(-1), next: neighbour(1) }
   /** Runs something that takes the open email away, once any reply under it is saved and closed. */
   function afterReply(run: () => void) {
-    const leave = replying ? leaveComposer.current : null
+    const leave = compose ? leaveComposer.current : null
     if (!leave) return run()
     void leave().then((closed) => {
       if (closed) run()
@@ -1174,7 +1310,7 @@ export function MailWorkspace({
     afterReply(showList)
   }
   function showList() {
-    const ids = [selected, neighbourId(1), neighbourId(-1)]
+    const ids = [listedOpen ?? selected, neighbourId(1), neighbourId(-1)]
     chooseMessage('')
     focusRow(...ids)
   }
@@ -1183,9 +1319,13 @@ export function MailWorkspace({
     afterReply(() => remove(action))
   }
   function remove(action: 'archive' | 'trash') {
-    const ids = [neighbourId(1), neighbourId(-1)]
+    if (opened && mailCache.changes.isBusy(accountId, opened)) return
+    const ids = position < 0 ? [] : [neighbourId(1), neighbourId(-1)]
+    const next = ids.find((id) => id !== undefined && hasRow(id))
     void changeMessage(action)
-    if (!showProjects) focusRow(...ids)
+    // Beside the list the next email opens in its place, so clearing an inbox is one key each.
+    if (split && next) showMessage(next)
+    else if (!showProjects) focusRow(...ids)
   }
   async function respondTo(mode: ResponseMode, focusedId?: string) {
     if (!focusedId) return respond(mode)
@@ -1208,7 +1348,7 @@ export function MailWorkspace({
     canSearch:
       !!folderId &&
       (!panel || showFollowUps || showOutbox || catchUpOpen) &&
-      !compose &&
+      (!compose || split) &&
       !disconnecting,
     canCompose,
     canNavigateList: !compose && !panel && !settingsOpen,
@@ -1217,7 +1357,7 @@ export function MailWorkspace({
     closeSettings,
     search: focusSearch,
     compose: startCompose,
-    closeReader: selected ? returnToList : undefined,
+    closeReader: selected ? returnToList : search && !panel ? clearSearch : undefined,
     step: selected
       ? (direction) => (direction === 1 ? messageStep.next : messageStep.previous)?.()
       : undefined,
@@ -1226,7 +1366,7 @@ export function MailWorkspace({
         ? (focusedId) => {
             if (checkedEntries.length) void changeSelection('trash')
             else {
-              if (!focusedId && selected) removeOpened('trash')
+              if (selected && (!focusedId || focusedId === listedOpen)) removeOpened('trash')
               else
                 void changeMessage(
                   'trash',
@@ -1240,7 +1380,7 @@ export function MailWorkspace({
         ? (action, focusedId) => {
             if (checkedEntries.length)
               void changeSelection(action === 'archive' ? action : bulkActions[action])
-            else if (focusedId)
+            else if (focusedId && focusedId !== listedOpen)
               void changeMessage(
                 action,
                 entries.find((entry) => entry.id === focusedId),
@@ -1295,7 +1435,8 @@ export function MailWorkspace({
   function showMessage(id: string) {
     setMessageDialog(undefined)
     if (id) clearSelection()
-    mailSearch.rememberMessage(id, selected)
+    // The list stays on screen beside the reader, so it has no place to come back to.
+    if (!split) mailSearch.rememberMessage(id, selected)
     if (id && !readingOrder.current.includes(id)) readingOrder.current = listed
     if (!id) readingOrder.current = []
     setActiveFollowUp('')
@@ -1699,7 +1840,7 @@ export function MailWorkspace({
   const readerToolbarActions: ReaderToolbarAction[] =
     provider === 'gmail' && message.value
       ? [
-          ...(canArchive && selectedItem
+          ...(canArchiveOpened && selectedItem
             ? [
                 {
                   id: 'archive',
@@ -1773,6 +1914,8 @@ export function MailWorkspace({
             : 'Search this folder'
       }
       disabled={!folderId}
+      wide={split}
+      people={people}
     />
   )
   /** Choosing something in the sidebar puts it away again. */
@@ -1789,6 +1932,106 @@ export function MailWorkspace({
     !(showDrafts && !compose) &&
     !catchUpOpen &&
     (!homeActive || readerOpen)
+  const refreshButton = (
+    <IconButton
+      label={refreshingMail ? 'Refreshing messages…' : 'Refresh'}
+      className="top-bar-button"
+      disabled={disconnecting}
+      onClick={() => setRefresh((value) => value + 1)}
+    >
+      <RefreshCw
+        size={16}
+        className={refreshingMail ? 'motion-safe:animate-spin' : undefined}
+        aria-hidden
+      />
+    </IconButton>
+  )
+  const composeButton = (
+    <IconButton
+      label="Compose"
+      className="top-bar-button"
+      disabled={!canCompose}
+      onClick={() => startCompose()}
+    >
+      <SquarePen size={17} aria-hidden />
+    </IconButton>
+  )
+  const listBar = (
+    <div className="mail-list-bar">
+      {!sidebar.pinned && (
+        <SidebarButton trigger={sidebar.trigger} open={sidebar.open} onClick={sidebar.toggle} />
+      )}
+      {searchBar}
+      {refreshButton}
+      {!sidebar.pinned && composeButton}
+    </div>
+  )
+  const everythingTotal = peopleSearch ? undefined : list.value?.total
+  const deeper = !!fetchedPage && (fetchedPage.total ?? 0) > fetchedPage.emails.length
+  const chooseScope = (scope: SearchScope) => {
+    setPage(0)
+    setSearchScope(scope)
+    if (messageList.current) messageList.current.scrollTop = 0
+  }
+  const seeEverything = (
+    <button
+      type="button"
+      className="rounded text-foreground underline underline-offset-2 hover:text-strong focus-visible:outline-2"
+      onClick={() => chooseScope('everything')}
+    >
+      Search everything
+    </button>
+  )
+  const results = gmailSearching
+    ? {
+        views: scoped
+          ? [
+              {
+                id: 'people',
+                name: 'People',
+                count: 0,
+                total: peopleSearch && fetchedPage ? entries.length.toLocaleString() : undefined,
+                choose: () => chooseScope('people'),
+              },
+              {
+                id: 'everything',
+                name: 'Everything',
+                count: 0,
+                total: everythingTotal?.toLocaleString(),
+                choose: () => chooseScope('everything'),
+              },
+            ]
+          : [],
+        active: peopleSearch ? 'people' : 'everything',
+        groups: searchGroups(entries),
+        words: resultWords,
+        end: peopleSearch ? (
+          <p className="px-4 py-4 text-xs text-muted">
+            {deeper && (
+              <>
+                <button
+                  type="button"
+                  className="rounded text-foreground underline underline-offset-2 hover:text-strong focus-visible:outline-2 disabled:opacity-40"
+                  disabled={list.fetching}
+                  onClick={() => setSearchDepth((depth) => depth + importantWindow)}
+                >
+                  {list.fetching ? 'Looking further back…' : 'Look further back'}
+                </button>{' '}
+                or{' '}
+              </>
+            )}
+            {deeper ? <span className="lowercase">{seeEverything}</span> : seeEverything}
+            {', with newsletters and automated mail.'}
+          </p>
+        ) : undefined,
+        empty: peopleSearch ? (
+          <>
+            <p>No emails from people match.</p>
+            <p className="mt-2 text-xs">{seeEverything}, with newsletters and automated mail.</p>
+          </>
+        ) : undefined,
+      }
+    : undefined
   const workspaceContext = useContextMenuTrigger(
     [
       {
@@ -1932,7 +2175,7 @@ export function MailWorkspace({
           />
         </div>
         <div className="flex min-h-0 min-w-0 flex-col" inert={sidebar.open}>
-          {(!sidebar.pinned || mailboxOpen) && (
+          {(!sidebar.pinned || mailboxOpen) && !split && (
             <WorkspaceTopBar
               trigger={sidebar.trigger}
               open={sidebar.open}
@@ -1941,30 +2184,10 @@ export function MailWorkspace({
               {mailboxOpen && (
                 <>
                   {searchBar}
-                  <IconButton
-                    label={refreshingMail ? 'Refreshing messages…' : 'Refresh'}
-                    className="top-bar-button"
-                    disabled={disconnecting}
-                    onClick={() => setRefresh((value) => value + 1)}
-                  >
-                    <RefreshCw
-                      size={16}
-                      className={refreshingMail ? 'motion-safe:animate-spin' : undefined}
-                      aria-hidden
-                    />
-                  </IconButton>
+                  {refreshButton}
                 </>
               )}
-              {!sidebar.pinned && !calendarOpen && (
-                <IconButton
-                  label="Compose"
-                  className="top-bar-button"
-                  disabled={!canCompose}
-                  onClick={() => startCompose()}
-                >
-                  <SquarePen size={17} aria-hidden />
-                </IconButton>
-              )}
+              {!sidebar.pinned && !calendarOpen && composeButton}
             </WorkspaceTopBar>
           )}
           {calendarContent && (
@@ -1978,10 +2201,11 @@ export function MailWorkspace({
             </div>
           )}
           <div
+            ref={mailArea}
             hidden={calendarOpen}
             inert={calendarOpen}
             style={calendarOpen ? { display: 'none' } : undefined}
-            className={`mail-card grid min-h-0 min-w-0 flex-1 grid-rows-[minmax(0,1fr)] overflow-hidden bg-background ${sidebar.pinned ? 'rounded-lg border border-border-strong' : ''} ${notched ? 'inbox-notched' : ''} ${readerOpen && showProjects ? 'grid-cols-[minmax(245px,0.88fr)_minmax(0,1fr)]' : 'grid-cols-[minmax(0,1fr)] [&>*]:col-start-1 [&>*]:row-start-1'}`}
+            className={`mail-card grid min-h-0 min-w-0 flex-1 grid-rows-[minmax(0,1fr)] overflow-hidden bg-background ${sidebar.pinned ? 'rounded-lg border border-border-strong' : ''} ${notched ? 'inbox-notched' : ''} ${split ? 'mail-beside grid-cols-[clamp(340px,38%,440px)_minmax(0,1fr)] [&>*]:col-start-2 [&>*]:row-start-1 [&>.calm-mail]:col-start-1' : readerOpen && showProjects ? 'grid-cols-[minmax(245px,0.88fr)_minmax(0,1fr)]' : 'grid-cols-[minmax(0,1fr)] [&>*]:col-start-1 [&>*]:row-start-1'}`}
           >
             {homeActive && !readerOpen ? (
               <Home
@@ -2105,12 +2329,16 @@ export function MailWorkspace({
                 <MailboxPane
                   provider={provider}
                   accountId={accountId}
-                  accountName={account?.name}
+                  // The sidebar beside it already names the account.
+                  accountName={split && sidebar.pinned ? undefined : account?.name}
                   title={title}
                   folderId={folderId}
                   activeFolder={activeFolder}
                   showProjects={showProjects}
-                  readerOpen={readerOpen || catchUpOpen}
+                  covered={catchUpOpen || (readerOpen && !split)}
+                  bar={split ? listBar : undefined}
+                  results={results}
+                  own={account?.name}
                   list={list}
                   loading={mailListPending}
                   refreshingMail={refreshingMail}
@@ -2120,7 +2348,7 @@ export function MailWorkspace({
                     selectedMode: inboxMode,
                     chooseMode: (mode) => {
                       navigation.closePanel()
-                      closeMessage()
+                      if (!split) closeMessage()
                       setPage(0)
                       setInboxMode(mode)
                     },
@@ -2151,7 +2379,7 @@ export function MailWorkspace({
                   }}
                   selection={selection}
                   actions={listRowActions}
-                  selected={selected}
+                  selected={listedOpen ?? selected}
                   chooseMessage={chooseMessage}
                   rowUnsubscribe={rowUnsubscribe}
                   canArchive={canArchive}
@@ -2273,8 +2501,9 @@ export function MailWorkspace({
                           : 'Close message'
                     }
                     closeMessage={showProjects ? closeMessage : returnToList}
-                    back={showProjects ? undefined : homeActive ? 'Home' : title}
-                    step={showProjects || position < 0 ? undefined : messageStep}
+                    back={showProjects || split ? undefined : homeActive ? 'Home' : title}
+                    full={!showProjects}
+                    step={showProjects || (position < 0 && !split) ? undefined : messageStep}
                     replyingTo={replying ? answered : undefined}
                     replySlot={setReplySlot}
                   >
@@ -2328,6 +2557,8 @@ export function MailWorkspace({
                       </>
                     )}
                   </NativeReader>
+                ) : split ? (
+                  <ReaderPlaceholder />
                 ) : null}
               </>
             )}
@@ -2339,7 +2570,7 @@ export function MailWorkspace({
                 hidden={!compose}
                 inline={replying}
                 slot={replySlot}
-                back={selected ? 'Email' : homeActive ? 'Home' : title}
+                back={selected ? 'Email' : split ? 'Close' : homeActive ? 'Home' : title}
                 people={people}
                 leave={leaveComposer}
                 scheduleMessage={
@@ -2396,8 +2627,9 @@ export function MailWorkspace({
           !calendarOpen &&
           folderId &&
           !importantFirst &&
+          !peopleSearch &&
           !homeActive &&
-          !readerOpen &&
+          (!readerOpen || split) &&
           !showProjects &&
           !showContacts &&
           !showDrafts &&
@@ -2411,7 +2643,7 @@ export function MailWorkspace({
                   setPage((n) => Math.max(0, n - 1))
                   mailSearch.forgetReturn()
                   if (messageList.current) messageList.current.scrollTop = 0
-                  closeMessage()
+                  if (!split) closeMessage()
                 }}
               >
                 <ChevronLeft size={14} className="inline-block" aria-hidden /> Previous
@@ -2436,7 +2668,7 @@ export function MailWorkspace({
                   setPage((n) => n + 1)
                   mailSearch.forgetReturn()
                   if (messageList.current) messageList.current.scrollTop = 0
-                  closeMessage()
+                  if (!split) closeMessage()
                 }}
               >
                 Next <ChevronRight size={14} className="inline-block" aria-hidden />

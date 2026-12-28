@@ -19,6 +19,8 @@ export const markedImportant = (message: NativeMessage) =>
 export function unreadGroups(
   messages: NativeMessage[],
   senderRules: ReadonlyMap<string, SenderRule> = new Map(),
+  /** Read since the list was opened, so they stay where they were. */
+  held?: ReadonlySet<string>,
 ) {
   const buckets = new Map<SmartGroup, NativeMessage[]>(
     (['priority', 'starred', ...smartCategories, 'seen'] as const).map((key) => [key, []]),
@@ -30,7 +32,7 @@ export function unreadGroups(
         ? 'priority'
         : message.keywords?.$flagged === true
           ? 'starred'
-          : message.keywords?.$seen === true
+          : message.keywords?.$seen === true && !held?.has(message.id)
             ? 'seen'
             : (rule?.category ?? message.smartCategory ?? 'people')
     buckets.get(group)?.push(message)

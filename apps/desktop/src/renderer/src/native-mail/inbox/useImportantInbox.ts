@@ -93,6 +93,7 @@ export function useImportantInbox({
   sentFolderId,
   messages,
   rules,
+  held,
   now,
 }: {
   enabled: boolean
@@ -102,6 +103,8 @@ export function useImportantInbox({
   sentFolderId?: string
   messages: readonly NativeMessage[]
   rules: ReadonlyMap<string, SenderRule>
+  /** Mail that keeps its place although it has been read. */
+  held?: ReadonlySet<string>
   now: number
 }) {
   const people = useCorrespondents(client, accountId, sentFolderId, enabled)
@@ -112,8 +115,8 @@ export function useImportantInbox({
     return { rules, addresses, threads: new Map(people?.threads), now }
   }, [people, ownAddress, rules, now])
   const inbox = useMemo(
-    () => (enabled ? importantInbox(messages, context) : undefined),
-    [enabled, messages, context],
+    () => (enabled ? importantInbox(messages, context, held) : undefined),
+    [enabled, messages, context, held],
   )
   const [opened, setOpened] = useState<{ accountId: string; parts: ReadonlySet<string> }>({
     accountId,

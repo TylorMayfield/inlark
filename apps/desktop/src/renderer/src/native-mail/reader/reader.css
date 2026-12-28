@@ -225,6 +225,33 @@
   letter-spacing: -0.02em;
 }
 
+@container mail-reader (max-width: 700px) {
+  .reader-alone .reader-toolbar {
+    padding-inline: 16px;
+  }
+
+  .reader-alone .reader-content {
+    padding: 20px 24px 48px;
+  }
+
+  .reader-alone .reader-subject {
+    margin-bottom: 18px;
+    font-size: 22px;
+  }
+}
+
+/* Beside the list there is room for every action, but not for the words on them. */
+@container mail-reader (max-width: 580px) {
+  .reader-alone .reader-toolbar .reader-reply:not(.reader-back) {
+    width: 32px;
+    padding: 0;
+  }
+
+  .reader-alone .reader-reply:not(.reader-back) span {
+    display: none;
+  }
+}
+
 .reader-alone .reader-back {
   margin-left: 0;
   color: var(--muted);

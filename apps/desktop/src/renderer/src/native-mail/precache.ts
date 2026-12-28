@@ -8,11 +8,14 @@ export async function queryRecentNativeMessages(
   accountId: string,
   folderId: string,
   limit: number,
+  search?: string,
 ): Promise<NativeList> {
   let result: NativeList | undefined
   for (let position = 0; position < limit;) {
     const pageSize = Math.min(100, limit - position)
-    const page = await client.query(accountId, folderId, position, pageSize)
+    const page = await (search
+      ? client.query(accountId, folderId, position, pageSize, search)
+      : client.query(accountId, folderId, position, pageSize))
     result = result ? { ...result, emails: [...result.emails, ...page.emails] } : page
     position += page.emails.length
     if (page.emails.length < pageSize || (page.total != null && position >= page.total)) break

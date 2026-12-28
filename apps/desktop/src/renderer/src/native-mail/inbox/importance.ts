@@ -152,11 +152,13 @@ function bundles(
     .sort((a, b) => newestFirst(a.messages[0], b.messages[0]))
 }
 
-/** Every message lands in exactly one place. */
+/** Every message lands in exactly one place. `held` mail keeps its place among the unread. */
 export function importantInbox(
   messages: readonly NativeMessage[],
   context: ImportanceContext,
+  held?: ReadonlySet<string>,
 ): ImportantInbox {
+  const first = (message: NativeMessage) => Number(isUnread(message) || !!held?.has(message.id))
   const important: ImportantMessage[] = []
   const groups: Record<SmartCategory, NativeMessage[]> = {
     people: [],
@@ -170,9 +172,7 @@ export function importantInbox(
   }
   return {
     important: important.sort(
-      (a, b) =>
-        Number(isUnread(b.message)) - Number(isUnread(a.message)) ||
-        newestFirst(a.message, b.message),
+      (a, b) => first(b.message) - first(a.message) || newestFirst(a.message, b.message),
     ),
     other: groups.people.sort(newestFirst),
     updates: bundles(groups.notifications, (message) => serviceDomain(smartSender(message))),

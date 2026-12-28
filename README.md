@@ -34,9 +34,12 @@ directly.
 - Use single keys on the open or focused message: E archives, R replies, A replies to
   everyone, S stars, and U switches between read and unread. Opening a message marks it read.
   Download or attach files explicitly.
-- Read in one calm column. The sidebar slides over when you press ⌘/Ctrl+\ or its
-  button, and can be kept open. An open message replaces the list; J and K move to the
-  next and previous one, and Esc returns to where you were.
+- Read with the list beside the open email. J and K open the next and previous one, E
+  archives and moves on, and Esc closes it. Small windows show one at a time, and the
+  sidebar slides over when you press ⌘/Ctrl+\ or its button.
+- Find real conversations. Press / to search all Gmail mail: people come first, with
+  newsletters and automated mail one click away under Everything. Type a name to see
+  everything with that person. The open email, or the reply being written, stays put.
 - See important Gmail first: replies, people you've emailed, and automated mail that
   needs action, each with the reason it's there. Updates and newsletters are grouped
   by sender below. Right-click a message to correct its sender. Switch to All mail or

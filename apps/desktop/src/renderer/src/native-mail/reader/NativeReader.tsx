@@ -38,6 +38,7 @@ export function NativeReader({
   closeLabel,
   closeMessage,
   back,
+  full = back !== undefined,
   step,
   replyingTo,
   replySlot,
@@ -61,6 +62,8 @@ export function NativeReader({
   closeMessage: () => void
   /** Set when the message has the screen to itself: the name of the list it returns to. */
   back?: string
+  /** The mail list's own reader, alone or beside the list, rather than a project's. */
+  full?: boolean
   step?: { previous?: () => void; next?: () => void }
   /** The message being answered, which leaves room for the reply under it. */
   replyingTo?: string
@@ -72,19 +75,18 @@ export function NativeReader({
     id === replyingTo ? <div ref={replySlot} className="reply-slot" /> : undefined
   const readerContext = useContextMenuTrigger(readerMenu, 'Message options')
   const reader = useRef<HTMLElement>(null)
-  const alone = back !== undefined
-  // The row that opened this message is covered, so the arrow keys and Space scroll the message.
+  // The arrow keys and Space scroll the message as soon as it opens.
   useLayoutEffect(() => {
-    if (!alone || !reader.current) return
+    if (!full || !reader.current) return
     reader.current.scrollTop = 0
     reader.current.focus({ preventScroll: true })
-  }, [alone, selected])
+  }, [full, selected])
   return (
     <article
       {...readerContext}
       ref={reader}
-      tabIndex={alone ? -1 : undefined}
-      className={`native-reader min-w-0 overflow-auto focus-visible:outline-none ${alone ? 'reader-alone bg-background' : 'bg-surface'}`}
+      tabIndex={full ? -1 : undefined}
+      className={`native-reader min-w-0 overflow-auto focus-visible:outline-none ${full ? 'reader-alone bg-background' : 'bg-surface'}`}
       aria-label="Message reader"
     >
       <ReaderToolbar

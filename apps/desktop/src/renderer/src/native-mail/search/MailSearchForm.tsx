@@ -2,8 +2,9 @@ import { SlidersHorizontal } from '@inlark/ui/icons'
 import { Button, Select } from '@inlark/ui'
 import { useEffect, useState } from 'react'
 import { SearchBar } from '../../SearchBar'
-import type { NativeMailProvider } from '../contracts'
+import type { NativeAddress, NativeMailProvider } from '../contracts'
 import { input } from '../controls'
+import { matchingPeople } from './people-search'
 import type { MailSearch } from './useMailSearch'
 
 const shortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘F' : 'Ctrl F'
@@ -14,11 +15,17 @@ export function MailSearchForm({
   provider,
   placeholder,
   disabled,
+  wide,
+  people,
 }: {
   search: MailSearch
   provider: NativeMailProvider
   placeholder: string
   disabled?: boolean
+  /** Fills its row, above a list beside the open email. */
+  wide?: boolean
+  /** People to offer while typing, best known first. */
+  people?: readonly NativeAddress[]
 }) {
   // A new search, folder or account starts the bar over from what is applied.
   return (
@@ -28,6 +35,8 @@ export function MailSearchForm({
       provider={provider}
       placeholder={placeholder}
       disabled={disabled}
+      wide={wide}
+      people={people}
     />
   )
 }
@@ -37,9 +46,12 @@ function MailSearchFields({
   provider,
   placeholder,
   disabled,
+  wide,
+  people,
 }: Parameters<typeof MailSearchForm>[0]) {
   const { applied } = search
   const [filters, setFilters] = useState(applied.filters)
+  const person = filters.person
   const filterCount = [filters.sender.trim(), filters.age, filters.attachment].filter(
     Boolean,
   ).length
@@ -70,6 +82,32 @@ function MailSearchFields({
       placeholder={placeholder}
       shortcut={shortcut}
       disabled={disabled}
+      wide={wide}
+      chip={
+        person && {
+          label: person.name || person.email,
+          remove: (text) => {
+            if (applied.filters.person) search.submit(text, { ...filters, person: undefined })
+            else setFilters({ ...filters, person: undefined })
+            requestAnimationFrame(() => search.focus())
+          },
+        }
+      }
+      suggest={
+        provider === 'gmail' && people && !person
+          ? (text) =>
+              // An address or operator is already precise, and applied text needs no offers.
+              text.includes(':') || (text && text === applied.text)
+                ? []
+                : matchingPeople(people, text).map(({ name, email }) => ({
+                    id: email,
+                    label: name || email,
+                    detail: name ? email : undefined,
+                    choose: () =>
+                      search.submit('', { ...filters, person: { name: name ?? '', email } }),
+                  }))
+          : undefined
+      }
       onSubmit={(text) => search.submit(text, filters)}
       onClear={search.clear}
       onLeave={() => {
@@ -81,7 +119,7 @@ function MailSearchFields({
         provider === 'gmail' && (
           <button
             type="button"
-            className={`-mr-1 shrink-0 items-center gap-1 rounded px-1 py-1 text-[11px] hover:bg-hover hover:text-foreground ${filterCount ? 'inline-flex text-primary' : 'hidden group-focus-within/search:inline-flex group-data-open/search:inline-flex'}`}
+            className={`-mr-1 shrink-0 items-center gap-1 rounded px-1 py-1 text-[11px] hover:bg-hover hover:text-foreground ${filterCount ? 'inline-flex text-primary' : wide ? 'inline-flex' : 'hidden group-focus-within/search:inline-flex group-data-open/search:inline-flex'}`}
             aria-expanded={filtersOpen}
             aria-controls="gmail-search-filters"
             aria-label={filterCount ? `Filters, ${filterCount} set` : 'Filters'}

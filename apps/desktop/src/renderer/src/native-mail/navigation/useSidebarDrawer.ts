@@ -1,17 +1,21 @@
 import { useEffect, useRef, useState } from 'react'
 import { useSavedPreference } from '../../saved-preference'
+import { useMediaQuery } from '../../use-media-query'
 
 /**
- * The sidebar stays out of the way until it is asked for, sliding over the mail. Keeping it open
- * puts it beside the mail instead, and is remembered.
+ * The sidebar sits beside the mail while there is room for it. Hiding it is remembered, and then,
+ * as in a small window, it slides over the mail when asked for.
  */
 export function useSidebarDrawer(disabled: boolean) {
-  const [pinned, setPinned] = useSavedPreference<boolean>(
+  // A small window keeps its width for the mail, whatever was chosen for a large one.
+  const roomy = useMediaQuery('(min-width: 1060px)')
+  const [kept, setPinned] = useSavedPreference<boolean>(
     'workspace',
     'sidebar-pinned',
-    false,
+    true,
     (value): value is boolean => typeof value === 'boolean',
   )
+  const pinned = kept && roomy
   const [requested, setOpen] = useState(false)
   const open = requested && !pinned && !disabled
   const drawer = useRef<HTMLDivElement>(null)
@@ -28,7 +32,7 @@ export function useSidebarDrawer(disabled: boolean) {
     else setOpen(true)
   }
   const togglePinned = () => {
-    setPinned(!pinned)
+    if (roomy) setPinned(!pinned)
     close()
   }
   useEffect(() => {

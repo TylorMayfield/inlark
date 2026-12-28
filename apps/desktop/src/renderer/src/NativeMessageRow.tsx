@@ -90,7 +90,11 @@ function dateChip(date?: string | null): string {
   if (Number.isNaN(parsed.valueOf())) return ''
   return parsed.toDateString() === new Date().toDateString()
     ? parsed.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
-    : parsed.toLocaleDateString([], { month: 'short', day: 'numeric' })
+    : parsed.toLocaleDateString([], {
+        month: 'short',
+        day: 'numeric',
+        ...(parsed.getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' as const }),
+      })
 }
 
 export function NativeMessageRow({
@@ -102,6 +106,8 @@ export function NativeMessageRow({
   unsubscribe,
   detail,
   menu,
+  own,
+  mark,
 }: {
   item: NativeMessage
   picked: boolean
@@ -113,12 +119,20 @@ export function NativeMessageRow({
   detail?: ReactNode
   /** The whole menu, for a row whose usual actions don't apply. */
   menu?: () => ContextMenuEntry[]
+  /** The account's own address. Mail from it shows who it went to instead. */
+  own?: string
+  /** Picks out searched words in the sender and subject. */
+  mark?: (text: string) => ReactNode
 }) {
   const unread = item.keywords !== undefined && !item.keywords.$seen
   const starred = item.keywords?.$flagged === true
   const address = item.from?.[0]
   const busy = actions?.busy || actions?.isBusy?.(item)
-  const sender = address?.name || address?.email || 'Unknown sender'
+  const mine = !!own && address?.email.trim().toLowerCase() === own.trim().toLowerCase()
+  const recipients = mine ? (item.to ?? []).map(({ name, email }) => name || email) : []
+  const sender = recipients.length
+    ? `To ${recipients.join(', ')}`
+    : address?.name || address?.email || 'Unknown sender'
   const subject = item.subject || '(No subject)'
   const contextMenu = useContextMenuTrigger(
     () => menu?.() ?? actions?.contextMenu?.(item) ?? nativeMessageMenu(item, actions, choose),
@@ -147,7 +161,7 @@ export function NativeMessageRow({
 
   const threadCount = (item.threadSize ?? 0) > 1 && (
     <span
-      className="shrink-0 rounded bg-raised px-1.5 text-[10px] tabular-nums text-muted"
+      className="native-mail-count shrink-0 rounded bg-raised px-1.5 text-[10px] tabular-nums text-muted"
       aria-label={`${item.threadSize} messages in this conversation`}
     >
       {item.threadSize}
@@ -202,15 +216,17 @@ export function NativeMessageRow({
           )}
         </span>
         {detail ? (
-          <span className="grid min-w-0 gap-0.5">
-            <span className="flex min-w-0 items-baseline gap-2.5">
+          <span className="native-mail-lines grid min-w-0 gap-0.5">
+            <span className="native-mail-title flex min-w-0 items-baseline gap-2.5">
               <span
-                className={`max-w-[45%] shrink-0 truncate ${unread ? 'font-semibold text-strong' : 'text-foreground'}`}
+                className={`native-mail-sender max-w-[45%] shrink-0 truncate ${unread ? 'font-semibold text-strong' : 'text-foreground'}`}
               >
-                {sender}
+                {mark ? mark(sender) : sender}
               </span>
-              <span className={`min-w-0 truncate ${unread ? 'text-strong' : 'text-foreground'}`}>
-                {subject}
+              <span
+                className={`native-mail-subject min-w-0 truncate ${unread ? 'text-strong' : 'text-foreground'}`}
+              >
+                {mark ? mark(subject) : subject}
               </span>
               {threadCount}
             </span>
@@ -228,11 +244,11 @@ export function NativeMessageRow({
               {initials || '?'}
             </span>
             <span
-              className={`truncate ${unread ? 'font-semibold text-strong' : 'text-foreground'}`}
+              className={`native-mail-sender truncate ${unread ? 'font-semibold text-strong' : 'text-foreground'}`}
             >
               {sender}
             </span>
-            <span className="flex min-w-0 items-baseline gap-2 overflow-hidden whitespace-nowrap">
+            <span className="native-mail-subject flex min-w-0 items-baseline gap-2 overflow-hidden whitespace-nowrap">
               <span
                 className={`max-w-[70%] min-w-0 shrink-0 truncate ${unread ? 'font-semibold text-strong' : 'text-foreground'}`}
               >
@@ -245,8 +261,10 @@ export function NativeMessageRow({
         )}
         <span className="native-mail-meta flex shrink-0 items-center justify-end gap-2 text-[10px] tabular-nums text-muted">
           {item.hasAttachment && <Paperclip size={12} aria-label="Has attachments" />}
-          <span className="w-12 shrink-0 text-right">{dateChip(item.receivedAt)}</span>
-          <span className="grid size-3 shrink-0 place-items-center">
+          <span className="native-mail-date min-w-12 shrink-0 text-right">
+            {dateChip(item.receivedAt)}
+          </span>
+          <span className="native-mail-star grid size-3 shrink-0 place-items-center">
             {starred && <Star size={12} className="fill-current text-star" aria-label="Starred" />}
           </span>
         </span>

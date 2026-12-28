@@ -104,6 +104,24 @@ export function useMailShortcuts(options: {
         state.undo()
         return
       }
+      if (
+        event.key === '/' &&
+        !modified &&
+        !event.altKey &&
+        !event.repeat &&
+        !event.defaultPrevented &&
+        state.canSearch &&
+        !state.settingsOpen &&
+        !state.calendarOpen &&
+        !(
+          event.target instanceof Element &&
+          event.target.closest('input, textarea, select, [contenteditable], [role="menu"], dialog')
+        )
+      ) {
+        event.preventDefault()
+        state.search()
+        return
+      }
       if (!state.canNavigateList || modified || event.altKey || event.shiftKey) return
       const key = event.key.toLowerCase()
       if (
