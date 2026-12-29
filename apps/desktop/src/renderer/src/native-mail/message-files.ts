@@ -1,4 +1,5 @@
 import type { NativeAttachment, NativeBody } from './contracts'
+import { placedPictures } from './placed-pictures'
 
 /** Signature logos and icons are small. A larger picture is probably worth seeing. */
 const maxDecoration = 64 * 1024
@@ -21,12 +22,16 @@ function placedIds(html: string): Set<string> {
 export type SortedFiles = { files: NativeAttachment[]; pictures: NativeAttachment[] }
 const sorted = new WeakMap<NativeBody, SortedFiles>()
 
-/** Separates files someone attached from the small pictures an email is decorated with. */
+/**
+ * Separates files someone attached from the small pictures an email is decorated with. Small
+ * pictures that show in the text are in neither.
+ */
 export function sortFiles(body: NativeBody): SortedFiles {
   let result = sorted.get(body)
   if (!result) {
     const attachments = body.attachments ?? []
     const placed = attachments.length ? placedIds(body.htmlBody ?? '') : new Set<string>()
+    const shown = new Set(placedPictures(body).values())
     result = { files: [], pictures: [] }
     for (const file of attachments) {
       const decoration =
@@ -35,7 +40,8 @@ export function sortFiles(body: NativeBody): SortedFiles {
         file.size <= maxDecoration &&
         (placedName.test(file.filename) ||
           (!!file.contentId && placed.has(file.contentId.toLowerCase())))
-      result[decoration ? 'pictures' : 'files'].push(file)
+      if (!decoration) result.files.push(file)
+      else if (!shown.has(file)) result.pictures.push(file)
     }
     sorted.set(body, result)
   }

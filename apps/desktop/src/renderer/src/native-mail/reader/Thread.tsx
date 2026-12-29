@@ -10,15 +10,15 @@ import {
 import { IconButton, Notice } from '@inlark/ui'
 import { useRef, useState, type ReactNode } from 'react'
 import { MessageBodyLoading } from '../../LoadingStates'
-import { NativeMailBody } from '../../NativeMailBody'
 import { conversationPageSize } from '../../gmail-conversation'
 import type { ResponseMode } from '../../mail-actions'
 import { nativeMailKeys } from '../../native-mail-cache'
 import type { NativeBody, NativeMessage } from '../contracts'
-import { addresses, messageSnippet, messageText, when } from '../formatting'
+import { addresses, messageSnippet, when } from '../formatting'
 import { useCachedRemote } from '../queries'
 import { useNativeMailServices } from '../runtime'
 import { sortFiles } from '../message-files'
+import { MessageText } from './MessageText'
 import { AfterInvites, MessageFiles, MessageInvites, MessagePictures } from './Invites'
 
 function threadDate(message: NativeMessage): string {
@@ -257,10 +257,11 @@ export function ConversationMessage({
               emailId={item.id}
               attachments={loadedBody.attachments}
             >
-              <NativeMailBody
+              <MessageText
                 key={item.id}
-                html={loadedBody.htmlBody}
-                text={() => messageText(loadedBody)}
+                accountId={accountId}
+                emailId={item.id}
+                body={loadedBody}
               />
               <MessagePictures accountId={accountId} emailId={item.id} body={loadedBody} />
             </AfterInvites>
