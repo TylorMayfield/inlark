@@ -19,6 +19,14 @@ pub struct Draft {
     pub reply_source_id: Option<String>,
 }
 
+/// One of an account's drafts. The id is empty for the draft kept before there could be several.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedDraft {
+    pub id: String,
+    pub draft: Draft,
+}
+
 #[cfg(unix)]
 pub(crate) use unix::Locked;
 #[cfg(unix)]
@@ -31,14 +39,17 @@ impl Store {
     pub fn new(_: std::path::PathBuf) -> Self {
         Self
     }
-    pub fn load(&self, _: &str) -> Result<Option<Draft>> {
+    pub fn list(&self, _: &str) -> Result<Vec<SavedDraft>> {
         Err("Private draft recovery is not available on this operating system.")
     }
-    pub fn save(&self, _: &str, _: Draft) -> Result<()> {
-        self.load("").map(|_| ())
+    pub fn load(&self, _: &str, _: &str) -> Result<Option<Draft>> {
+        self.list("").map(|_| None)
     }
-    pub fn clear(&self, _: &str, _: bool, _: Option<&Draft>) -> Result<()> {
-        self.load("").map(|_| ())
+    pub fn save(&self, _: &str, _: &str, _: Draft) -> Result<()> {
+        self.list("").map(|_| ())
+    }
+    pub fn clear(&self, _: &str, _: &str, _: bool, _: Option<&Draft>) -> Result<()> {
+        self.list("").map(|_| ())
     }
 }
 
@@ -102,16 +113,50 @@ mod unix {
             Self(path.join("gmail-followups-v1"))
         }
 
-        pub fn load(&self, account: &str) -> Result<Option<Draft>> {
-            self.lock(account)?.load()
+        /// Every draft the account has, the last one written first.
+        pub fn list(&self, account: &str) -> Result<Vec<SavedDraft>> {
+            let mut locked = self.lock(account)?;
+            let key = account.strip_prefix("gmail-").ok_or(READ_ERROR)?;
+            let mut saved = Vec::new();
+            for entry in fs::read_dir(&self.0).map_err(|_| READ_ERROR)? {
+                let entry = entry.map_err(|_| READ_ERROR)?;
+                let name = entry.file_name();
+                let Some(id) = name
+                    .to_str()
+                    .and_then(|name| name.strip_prefix(key)?.strip_suffix(".json"))
+                    .and_then(|id| match id {
+                        "" => Some(id),
+                        _ => id.strip_prefix('.').filter(|id| valid_id(id)),
+                    })
+                else {
+                    continue;
+                };
+                locked.target = entry.path();
+                if let Some(draft) = locked.load()? {
+                    let written = entry.metadata().and_then(|stat| stat.modified());
+                    saved.push((
+                        written.map_err(|_| READ_ERROR)?,
+                        SavedDraft {
+                            id: id.into(),
+                            draft,
+                        },
+                    ));
+                }
+            }
+            saved.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.id.cmp(&b.1.id)));
+            Ok(saved.into_iter().map(|(_, draft)| draft).collect())
         }
 
-        pub fn save(&self, account: &str, draft: Draft) -> Result<()> {
+        pub fn load(&self, account: &str, id: &str) -> Result<Option<Draft>> {
+            self.lock_draft(account, id)?.load()
+        }
+
+        pub fn save(&self, account: &str, id: &str, draft: Draft) -> Result<()> {
             if draft.submission_pending {
                 return Err("Only native Gmail submission can mark a draft pending.");
             }
             draft.validate()?;
-            let locked = self.lock(account)?;
+            let locked = self.lock_draft(account, id)?;
             locked.check_not_pending()?;
             if draft.recipient.is_empty()
                 && draft.cc.is_empty()
@@ -128,10 +173,11 @@ mod unix {
         pub fn clear(
             &self,
             account: &str,
+            id: &str,
             allow_pending: bool,
             expected: Option<&Draft>,
         ) -> Result<()> {
-            let locked = self.lock(account)?;
+            let locked = self.lock_draft(account, id)?;
             if let Some(expected) = expected {
                 match locked.load()? {
                     None => return Ok(()),
@@ -151,12 +197,13 @@ mod unix {
         pub fn submit(
             &self,
             account: &str,
+            id: &str,
             mut draft: Draft,
             attempt: impl FnOnce() -> Result<inlark_tauri_preview::gmail::SendOutcome>,
         ) -> Result<inlark_tauri_preview::gmail::SendOutcome> {
             use inlark_tauri_preview::gmail::SendOutcome;
             draft.validate()?;
-            let locked = self.lock(account)?;
+            let locked = self.lock_draft(account, id)?;
             locked.check_not_pending()?;
             if let Some(saved) = locked.load()? {
                 // Sending normalizes addresses; the source belongs to the reply content.
@@ -182,6 +229,18 @@ mod unix {
             // Preserve provider truth if persistence subsequently fails: the pending state
             // remains conservative, and "submitted" must never become a retryable error.
             outcome
+        }
+
+        /// An account's drafts share its lock; only the file differs.
+        fn lock_draft(&self, account: &str, id: &str) -> Result<Locked<'_>> {
+            let mut locked = self.lock(account)?;
+            if !id.is_empty() {
+                if !valid_id(id) {
+                    return Err(READ_ERROR);
+                }
+                locked.target = locked.target.with_extension(format!("{id}.json"));
+            }
+            Ok(locked)
         }
 
         pub(crate) fn lock(&self, account: &str) -> Result<Locked<'_>> {
@@ -227,6 +286,11 @@ mod unix {
                 _lock: lock,
             })
         }
+    }
+
+    /// Hex digits and dashes, so an id can't leave the folder or pass for a temporary file.
+    fn valid_id(id: &str) -> bool {
+        (1..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
     }
 
     fn private_file() -> OpenOptions {
@@ -425,27 +489,27 @@ mod tests {
         let mut saved = draft();
         saved.recipient = "example@example.test  ".into();
         saved.reply_source_id = Some("original-email".into());
-        store.save(A, saved.clone()).unwrap();
-        assert_eq!(temp.store().load(A), Ok(Some(saved.clone())));
-        let result = store.submit(A, draft(), || {
+        store.save(A, "", saved.clone()).unwrap();
+        assert_eq!(temp.store().load(A, ""), Ok(Some(saved.clone())));
+        let result = store.submit(A, "", draft(), || {
             Ok(SendOutcome::Rejected {
                 reason: "Try later".into(),
             })
         });
         assert!(result.is_ok());
         saved.recipient = draft().recipient;
-        assert_eq!(store.load(A), Ok(Some(saved)));
+        assert_eq!(store.load(A, ""), Ok(Some(saved)));
     }
 
     #[test]
     fn invalid_reply_source_does_not_replace_saved_draft() {
         let temp = Temp::new();
         let store = temp.store();
-        store.save(A, draft()).unwrap();
+        store.save(A, "", draft()).unwrap();
         let mut invalid = draft();
         invalid.reply_source_id = Some("bad\nreference".into());
-        assert!(store.save(A, invalid).is_err());
-        assert_eq!(store.load(A), Ok(Some(draft())));
+        assert!(store.save(A, "", invalid).is_err());
+        assert_eq!(store.load(A, ""), Ok(Some(draft())));
     }
 
     #[test]
@@ -463,8 +527,8 @@ mod tests {
                 threading: None,
                 reply_source_id: None,
             };
-            store.save(A, draft.clone()).unwrap();
-            assert_eq!(temp.store().load(A), Ok(Some(draft)));
+            store.save(A, "", draft.clone()).unwrap();
+            assert_eq!(temp.store().load(A, ""), Ok(Some(draft)));
         }
     }
 
@@ -472,15 +536,15 @@ mod tests {
     fn drafts_survive_restart_and_are_isolated_and_private() {
         let temp = Temp::new();
         let store = temp.store();
-        assert_eq!(store.load(A), Ok(None));
-        store.save(A, draft()).unwrap();
+        assert_eq!(store.load(A, ""), Ok(None));
+        store.save(A, "", draft()).unwrap();
         let mut later = draft();
         later.body.push('!');
-        store.save(A, later.clone()).unwrap();
+        store.save(A, "", later.clone()).unwrap();
         let reopened = temp.store();
-        assert_eq!(reopened.load(A), Ok(Some(later)));
-        assert_eq!(reopened.load(B), Ok(None));
-        assert!(reopened.load("../unsafe").is_err());
+        assert_eq!(reopened.load(A, ""), Ok(Some(later)));
+        assert_eq!(reopened.load(B, ""), Ok(None));
+        assert!(reopened.load("../unsafe", "").is_err());
         assert_eq!(
             fs::metadata(temp.file()).unwrap().permissions().mode() & 0o777,
             0o600
@@ -491,10 +555,10 @@ mod tests {
         );
         let discarded_temp = temp.folder().join(format!("{}.tmp-fixture", &A[6..]));
         fs::write(&discarded_temp, "old temp bytes").unwrap();
-        reopened.clear(A, true, None).unwrap();
+        reopened.clear(A, "", true, None).unwrap();
         assert!(!discarded_temp.exists());
-        reopened.clear(A, true, None).unwrap();
-        assert_eq!(store.load(A), Ok(None));
+        reopened.clear(A, "", true, None).unwrap();
+        assert_eq!(store.load(A, ""), Ok(None));
     }
 
     #[test]
@@ -502,9 +566,9 @@ mod tests {
         let temp = Temp::new();
         let store = temp.store();
         let outcome = store
-            .submit(A, draft(), || {
+            .submit(A, "", draft(), || {
                 assert!(
-                    temp.store().clear(A, false, None).is_err(),
+                    temp.store().clear(A, "", false, None).is_err(),
                     "another operation is blocked during SMTP"
                 );
                 Ok(SendOutcome::Uncertain { reason: "fixture" })
@@ -512,18 +576,24 @@ mod tests {
             .unwrap();
         assert!(matches!(outcome, SendOutcome::Uncertain { .. }));
         let reopened = temp.store();
-        assert!(reopened.load(A).unwrap().unwrap().submission_pending);
-        assert!(reopened.save(A, draft()).is_err());
+        assert!(reopened.load(A, "").unwrap().unwrap().submission_pending);
+        assert!(reopened.save(A, "", draft()).is_err());
         assert!(reopened
-            .submit(A, draft(), || panic!("must not retry"))
+            .submit(A, "", draft(), || panic!("must not retry"))
             .is_err());
-        assert_eq!(reopened.load(B), Ok(None));
-        reopened.clear(A, true, None).unwrap();
+        assert_eq!(reopened.load(B, ""), Ok(None));
+        reopened.clear(A, "", true, None).unwrap();
         let crashed = std::panic::catch_unwind(|| {
-            let _ = store.submit(A, draft(), || panic!("simulated crash"));
+            let _ = store.submit(A, "", draft(), || panic!("simulated crash"));
         });
         assert!(crashed.is_err());
-        assert!(temp.store().load(A).unwrap().unwrap().submission_pending);
+        assert!(
+            temp.store()
+                .load(A, "")
+                .unwrap()
+                .unwrap()
+                .submission_pending
+        );
     }
 
     #[test]
@@ -531,18 +601,18 @@ mod tests {
         let temp = Temp::new();
         let store = temp.store();
         let result = store
-            .submit(A, draft(), || {
+            .submit(A, "", draft(), || {
                 Ok(SendOutcome::Rejected { reason: "fixture" })
             })
             .unwrap();
         assert!(matches!(result, SendOutcome::Rejected { .. }));
-        assert_eq!(store.load(A), Ok(Some(draft())));
+        assert_eq!(store.load(A, ""), Ok(Some(draft())));
         assert!(store
-            .submit(A, draft(), || Err("pre-submission validation"))
+            .submit(A, "", draft(), || Err("pre-submission validation"))
             .is_err());
-        assert_eq!(store.load(A), Ok(Some(draft())));
+        assert_eq!(store.load(A, ""), Ok(Some(draft())));
         let result = store
-            .submit(A, draft(), || {
+            .submit(A, "", draft(), || {
                 Ok(SendOutcome::Submitted {
                     email_id: None,
                     sent_copy: "unknown",
@@ -550,7 +620,7 @@ mod tests {
             })
             .unwrap();
         assert!(matches!(result, SendOutcome::Submitted { .. }));
-        assert_eq!(store.load(A), Ok(None));
+        assert_eq!(store.load(A, ""), Ok(None));
     }
 
     #[test]
@@ -559,47 +629,47 @@ mod tests {
         let store = temp.store();
         let mut oversized = draft();
         oversized.body = "x".repeat(256_001);
-        assert!(store.save(A, oversized).is_err());
+        assert!(store.save(A, "", oversized).is_err());
         let mut already_sending = draft();
         already_sending.submission_pending = true;
-        assert!(store.save(A, already_sending).is_err());
-        store.save(A, draft()).unwrap();
+        assert!(store.save(A, "", already_sending).is_err());
+        store.save(A, "", draft()).unwrap();
         fs::write(temp.file(), "invalid-json").unwrap();
-        assert!(store.load(A).is_err());
+        assert!(store.load(A, "").is_err());
         assert!(store
-            .submit(A, draft(), || panic!("must not send a corrupted draft"))
+            .submit(A, "", draft(), || panic!("must not send a corrupted draft"))
             .is_err());
         let other = temp.folder().join("other-file");
         fs::rename(temp.file(), &other).unwrap();
         symlink(&other, temp.file()).unwrap();
-        assert!(store.load(A).is_err());
+        assert!(store.load(A, "").is_err());
         fs::remove_file(temp.file()).unwrap();
         fs::rename(other, temp.file()).unwrap();
         fs::set_permissions(temp.file(), fs::Permissions::from_mode(0o644)).unwrap();
-        assert!(store.load(A).is_err());
+        assert!(store.load(A, "").is_err());
         fs::set_permissions(temp.folder(), fs::Permissions::from_mode(0o755)).unwrap();
-        assert!(store.load(B).is_err());
+        assert!(store.load(B, "").is_err());
     }
     #[test]
     fn conditionally_clears_only_the_exact_unsubmitted_draft() {
         let temp = Temp::new();
         let store = temp.store();
         let original = draft();
-        assert_eq!(store.clear(A, false, Some(&original)), Ok(()));
+        assert_eq!(store.clear(A, "", false, Some(&original)), Ok(()));
         let mut newer = original.clone();
         newer.body.push_str(" with a newer edit");
-        store.save(A, newer.clone()).unwrap();
-        assert!(store.clear(A, false, Some(&original)).is_err());
-        assert_eq!(store.load(A), Ok(Some(newer.clone())));
-        store.clear(A, false, Some(&newer)).unwrap();
-        assert_eq!(store.load(A), Ok(None));
+        store.save(A, "", newer.clone()).unwrap();
+        assert!(store.clear(A, "", false, Some(&original)).is_err());
+        assert_eq!(store.load(A, ""), Ok(Some(newer.clone())));
+        store.clear(A, "", false, Some(&newer)).unwrap();
+        assert_eq!(store.load(A, ""), Ok(None));
         store
-            .submit(A, newer.clone(), || {
+            .submit(A, "", newer.clone(), || {
                 Ok(SendOutcome::Uncertain { reason: "fixture" })
             })
             .unwrap();
-        assert!(store.clear(A, true, Some(&newer)).is_err());
-        assert!(store.load(A).unwrap().unwrap().submission_pending);
+        assert!(store.clear(A, "", true, Some(&newer)).is_err());
+        assert!(store.load(A, "").unwrap().unwrap().submission_pending);
     }
 
     #[test]
@@ -607,7 +677,7 @@ mod tests {
         let temp = Temp::new();
         let store = temp.store();
         let value = draft();
-        let outcome = store.submit(A, value, || {
+        let outcome = store.submit(A, "", value, || {
             Ok(SendOutcome::Uncertain { reason: "fixture" })
         });
         assert!(outcome.is_ok());
@@ -621,10 +691,71 @@ mod tests {
             threading: None,
             reply_source_id: None,
         };
-        assert!(store.save(A, empty).is_err());
-        assert!(store.clear(A, false, None).is_err());
-        assert!(store.load(A).unwrap().unwrap().submission_pending);
-        store.clear(A, true, None).unwrap();
-        assert!(store.load(A).unwrap().is_none());
+        assert!(store.save(A, "", empty).is_err());
+        assert!(store.clear(A, "", false, None).is_err());
+        assert!(store.load(A, "").unwrap().unwrap().submission_pending);
+        store.clear(A, "", true, None).unwrap();
+        assert!(store.load(A, "").unwrap().is_none());
+    }
+
+    #[test]
+    fn several_drafts_are_kept_apart_from_each_other_and_the_original() {
+        let temp = Temp::new();
+        let store = temp.store();
+        let named = |subject: &str| Draft {
+            subject: subject.into(),
+            ..draft()
+        };
+        assert_eq!(store.list(A), Ok(vec![]));
+        store.save(A, "", named("original")).unwrap();
+        store.save(A, "1a-2b", named("first")).unwrap();
+        store.save(A, "3c-4d", named("second")).unwrap();
+        for (file, age) in [("", 30), (".1a-2b", 20), (".3c-4d", 10)] {
+            let path = temp.folder().join(format!("{}{file}.json", &A[6..]));
+            let written = SystemTime::now() - std::time::Duration::from_secs(age);
+            fs::File::options()
+                .write(true)
+                .open(path)
+                .unwrap()
+                .set_modified(written)
+                .unwrap();
+        }
+        let ids = |store: &Store| {
+            let saved = store.list(A).unwrap();
+            saved.into_iter().map(|s| s.id).collect::<Vec<_>>()
+        };
+        assert_eq!(ids(&temp.store()), ["3c-4d", "1a-2b", ""]);
+        assert_eq!(store.list(B), Ok(vec![]));
+
+        // An unconfirmed send holds back only its own draft.
+        store
+            .submit(A, "1a-2b", named("first"), || {
+                Ok(SendOutcome::Uncertain { reason: "fixture" })
+            })
+            .unwrap();
+        assert!(store.save(A, "1a-2b", named("changed")).is_err());
+        store
+            .submit(A, "3c-4d", named("second"), || {
+                Ok(SendOutcome::Submitted {
+                    email_id: None,
+                    sent_copy: "unknown",
+                })
+            })
+            .unwrap();
+        assert_eq!(store.load(A, "3c-4d"), Ok(None));
+        assert_eq!(store.load(A, ""), Ok(Some(named("original"))));
+        store.clear(A, "1a-2b", true, None).unwrap();
+        assert_eq!(ids(&store), [""]);
+    }
+
+    #[test]
+    fn a_draft_id_cannot_name_another_file() {
+        let temp = Temp::new();
+        let store = temp.store();
+        for id in ["../a", "tmp-1", "a.b", "a/b", &"a".repeat(65)] {
+            assert!(store.save(A, id, draft()).is_err());
+            assert!(store.load(A, id).is_err());
+        }
+        assert_eq!(store.list(A), Ok(vec![]));
     }
 }

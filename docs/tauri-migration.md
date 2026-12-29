@@ -103,14 +103,15 @@ are design inspiration, not a service dependency.
 
 ## Gmail draft recovery
 
-On macOS and Linux, Gmail Compose saves one plain-text draft per account on this
-device. **Save & close** waits for the write; reopen Compose after signing in
-with the same address. The local draft is OS-private plaintext, not encrypted
-or synced to Gmail. Windows and JMAP do not persist these drafts yet.
+On macOS and Linux, Gmail Compose saves plain-text drafts on this device, any
+number for each account. **Save and close** waits for the write; reopen the draft from
+Drafts after signing in with the same address. Replying to an email again goes on with
+the reply already saved for it, and Compose always starts a new message. Local drafts
+are OS-private plaintext, not encrypted or synced to Gmail. Windows and JMAP do not persist these drafts yet.
 
 Before SMTP submission, Rust writes a recovery marker. If the app stops or the
 server does not confirm the outcome, a reopened draft is locked against resend.
-Check Gmail Sent before discarding it or starting a new message. A definite
+Other drafts are unaffected. Check Gmail Sent before discarding it or writing it again. A definite
 rejection unlocks the draft; confirmed submission clears the recovery copy.
 
 **Send** saves the draft, closes the composer and waits five seconds before submitting. **Undo**

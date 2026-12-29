@@ -28,6 +28,7 @@ import type {
   NativeIdentity,
   NativeJmap,
   ScheduledMessage,
+  StoredDraft,
 } from '../contracts'
 import { input, label, muted } from '../controls'
 import { addresses } from '../formatting'
@@ -53,6 +54,7 @@ export type HeldMessage = {
   subject: string
   /** The account it goes out from. */
   from: string
+  draftId: string
   saved: boolean
   files: number
   sendNow: () => void
@@ -86,6 +88,7 @@ export function NativeComposer({
   onSent,
   busyChange,
   fromChanged,
+  draftId: startingDraftId,
   loadedDraft,
   seed,
   gmailMode,
@@ -117,13 +120,17 @@ export function NativeComposer({
   busyChange: (busy: boolean) => void
   /** Another account was chosen to write from. */
   fromChanged: (accountId: string) => void
+  /** Where the message is saved in its account. */
+  draftId: string
+  /** What is saved there: null for a new message, missing where drafts aren’t saved. */
   loadedDraft?: GmailDraft | null
   seed?: ComposeSeed
   gmailMode: boolean
-  scheduleMessage?: (value: ScheduledMessage, expectedDraft?: GmailDraft) => Promise<boolean>
+  scheduleMessage?: (value: ScheduledMessage, expected?: StoredDraft) => Promise<boolean>
 }) {
   const { gmail, drafts: gmailDrafts } = useNativeMailServices()
   const [owner, setOwner] = useState(draftAccount)
+  const [draftId, setDraftId] = useState(startingDraftId)
   const [identity, setIdentity] = useState(
     () => identities.find((item) => (item.accountId ?? accountId) === draftAccount)?.id ?? '',
   )
@@ -181,11 +188,7 @@ export function NativeComposer({
   const [status, setStatus] = useState(
     loadedDraft?.submissionPending
       ? 'The last send may have succeeded. Check Gmail Sent before discarding this draft or sending again.'
-      : seed &&
-          loadedDraft &&
-          (!seed.draft.replySourceId || seed.draft.replySourceId !== loadedDraft.replySourceId)
-        ? 'Your other draft is still open. Finish it or discard it, then try again.'
-        : '',
+      : '',
   )
   /** What to fix before this message can be sent. Editing the message clears it. */
   const [invalid, setInvalid] = useState('')
@@ -227,7 +230,7 @@ export function NativeComposer({
     queue.current = queue.current.then(async () => {
       if (revision !== sequence.current) return
       try {
-        await gmailDrafts.save(owner, value)
+        await gmailDrafts.save(owner, draftId, value)
         if (revision === sequence.current) setSaveState(hasDraft(value) ? 'saved' : 'idle')
       } catch {
         if (revision === sequence.current) setSaveState('error')
@@ -287,12 +290,12 @@ export function NativeComposer({
     }
   }
 
-  /** A reply opened and left with nothing written isn’t worth keeping. */
+  /** A reply, or a message to someone, opened and left with nothing written isn’t worth keeping. */
   function nothingWritten() {
     const now = latest.current
     const opened = seed?.draft
     return (
-      !!opened?.replySourceId &&
+      !!opened &&
       !uncertain &&
       !files.length &&
       !wroteIn(now.body) &&
@@ -330,8 +333,9 @@ export function NativeComposer({
       await queue.current
       if (local) {
         const stored = !empty || !!loadedDraft || sequence.current > 0
-        if (discard && stored && hasDraft(latest.current)) await gmailDrafts.clear(owner, uncertain)
-        else if (!uncertain && !discard) await gmailDrafts.save(owner, latest.current)
+        if (discard && stored && hasDraft(latest.current))
+          await gmailDrafts.clear(owner, draftId, uncertain)
+        else if (!uncertain && !discard) await gmailDrafts.save(owner, draftId, latest.current)
       }
       leave.current = null
       close()
@@ -459,7 +463,7 @@ export function NativeComposer({
       // Problems with a file or the saved copy show here, before the message leaves the screen.
       for (const file of files) staged.push(await encodeAttachment(file))
       await queue.current
-      if (local) await gmailDrafts.save(owner, latest.current)
+      if (local) await gmailDrafts.save(owner, draftId, latest.current)
     } catch {
       if (staged.length === files.length) setSaveState('error')
       setStatus(
@@ -482,6 +486,7 @@ export function NativeComposer({
     onHold({
       subject,
       from: owner,
+      draftId,
       saved: local,
       files: files.length,
       sendNow: deliverNow,
@@ -510,6 +515,7 @@ export function NativeComposer({
               bcc: to.bcc,
               ...(latest.current.threading ? { threading: latest.current.threading } : {}),
               ...(staged.length ? { attachments: staged } : {}),
+              ...(local ? { draftId } : {}),
             }
           : undefined,
       )
@@ -523,7 +529,7 @@ export function NativeComposer({
       let canRetry = result.status === 'rejected'
       if (local && canRetry) {
         try {
-          const recovery = await gmailDrafts.load(owner)
+          const recovery = await gmailDrafts.load(owner, draftId)
           canRetry = recovery !== null && !recovery.submissionPending
         } catch {
           canRetry = false
@@ -569,7 +575,7 @@ export function NativeComposer({
       await queue.current
       const queued = await scheduleMessage(
         { accountId: owner, identityId: identity, recipients, subject, body, sendAt },
-        local ? latest.current : undefined,
+        local ? { id: draftId, draft: latest.current } : undefined,
       )
       if (!queued)
         setStatus(
@@ -676,22 +682,19 @@ export function NativeComposer({
     busyChange(true)
     try {
       await queue.current
-      if (local) {
-        if (await gmailDrafts.load(next)) {
-          setStatus('That account already has a draft. Finish it or discard it first.')
-          return
-        }
-        if (hasDraft(latest.current)) {
-          await gmailDrafts.save(next, latest.current)
-          try {
-            await gmailDrafts.clear(owner, false)
-          } catch (cause) {
-            // One copy, so the same message can't be sent from both.
-            await gmailDrafts.clear(next, false)
-            throw cause
-          }
+      // A new id, so it can't replace a draft the other account has.
+      const nextId = crypto.randomUUID()
+      if (local && hasDraft(latest.current)) {
+        await gmailDrafts.save(next, nextId, latest.current)
+        try {
+          await gmailDrafts.clear(owner, draftId, false)
+        } catch (cause) {
+          // One copy, so the same message can't be sent from both.
+          await gmailDrafts.clear(next, nextId, false)
+          throw cause
         }
       }
+      setDraftId(nextId)
       setOwner(next)
       setIdentity(id)
       setStatus('')

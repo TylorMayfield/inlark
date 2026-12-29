@@ -3,6 +3,7 @@ import {
   encodeAttachment,
   responseDraft,
   safeAttachmentName,
+  savedReply,
 } from '../apps/desktop/src/renderer/src/mail-actions'
 import type { NativeBody } from '../apps/desktop/src/renderer/src/jmap-native'
 
@@ -98,5 +99,38 @@ describe('Gmail compose actions', () => {
       contentType: 'text/plain',
       base64: 'AP8q',
     })
+  })
+})
+
+describe('A reply already saved for an email', () => {
+  const reply = responseDraft('reply', message, 'Hello', 'December 2')
+  const other = responseDraft(
+    'reply',
+    { ...message, id: 'other-id', messageId: '<other@example.test>' },
+    'Something else',
+    'December 1',
+  )
+
+  it('is never the reply to a different email', () => {
+    expect(savedReply([{ id: '', draft: other.draft }], reply)).toBeUndefined()
+    const { threading: _, ...unthreaded } = other.draft
+    expect(savedReply([{ id: '', draft: unthreaded }], reply)).toBeUndefined()
+  })
+
+  it('is found among others, also after the email moved to another folder', () => {
+    const moved = { ...reply.draft, body: 'Half written', replySourceId: 'id-before-the-move' }
+    const saved = [
+      { id: '1a', draft: other.draft },
+      { id: '2b', draft: moved },
+    ]
+    expect(savedReply(saved, reply)).toEqual({
+      id: '2b',
+      draft: { ...moved, replySourceId: message.id },
+    })
+  })
+
+  it('is not looked for when forwarding', () => {
+    const forward = responseDraft('forward', message, 'Hello', 'December 2')
+    expect(savedReply([{ id: '1a', draft: reply.draft }], forward)).toBeUndefined()
   })
 })

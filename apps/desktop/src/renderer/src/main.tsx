@@ -33,7 +33,7 @@ class ErrorBoundary extends React.Component<
           action={{ label: 'Reload inlark', run: () => location.reload() }}
         >
           {this.props.liveRust
-            ? 'If you were writing in Gmail, reopen Compose after reloading to check for a saved draft.'
+            ? 'If you were writing in Gmail, look in Drafts after reloading for what was saved.'
             : 'Your saved drafts are safe on this device.'}
         </Notice>
       </main>

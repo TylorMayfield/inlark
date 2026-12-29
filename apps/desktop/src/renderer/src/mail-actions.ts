@@ -4,6 +4,7 @@ import {
   type GmailDraft,
   type NativeAttachment,
   type NativeBody,
+  type StoredDraft,
 } from './jmap-native'
 
 export type ResponseMode = 'reply' | 'replyAll' | 'forward'
@@ -97,6 +98,21 @@ export function responseDraft(
       ? { original: { emailId: message.id, attachments: message.attachments } }
       : {}),
   }
+}
+
+/**
+ * The draft that already answers this email, brought up to date with where the email is now: its id
+ * changes when it moves to another folder, while its Message-ID doesn't.
+ */
+export function savedReply(
+  saved: readonly StoredDraft[],
+  { draft: { replySourceId, threading } }: ComposeSeed,
+): StoredDraft | undefined {
+  if (!replySourceId) return undefined
+  const found =
+    saved.find(({ draft }) => draft.replySourceId === replySourceId) ??
+    saved.find(({ draft }) => threading && draft.threading?.inReplyTo === threading.inReplyTo)
+  return found && { ...found, draft: { ...found.draft, replySourceId } }
 }
 
 export function safeAttachmentName(value: string) {

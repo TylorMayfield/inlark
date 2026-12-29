@@ -1,5 +1,5 @@
 //! Run synchronous IMAP and SMTP adapters off the Tauri event/webview thread.
-use crate::gmail_drafts::{Draft, Store};
+use crate::gmail_drafts::{Draft, SavedDraft, Store};
 use crate::gmail_schedule::{
     Entry as ScheduledEntry, Input as ScheduleInput, Store as ScheduleStore,
 };
@@ -192,16 +192,32 @@ pub fn gmail_drafts_supported() -> bool {
 }
 
 #[tauri::command]
+pub async fn gmail_draft_list(
+    state: State<'_, GmailState>,
+    drafts: State<'_, Store>,
+    account_id: String,
+) -> Result<Vec<SavedDraft>> {
+    let state = state.inner().clone();
+    let drafts = drafts.inner().clone();
+    blocking(move || {
+        mail::require_account(&state, &account_id)?;
+        drafts.list(&account_id)
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn gmail_draft_load(
     state: State<'_, GmailState>,
     drafts: State<'_, Store>,
     account_id: String,
+    draft_id: Option<String>,
 ) -> Result<Option<Draft>> {
     let state = state.inner().clone();
     let drafts = drafts.inner().clone();
     blocking(move || {
         mail::require_account(&state, &account_id)?;
-        drafts.load(&account_id)
+        drafts.load(&account_id, draft_id.as_deref().unwrap_or_default())
     })
     .await
 }
@@ -211,13 +227,14 @@ pub async fn gmail_draft_save(
     state: State<'_, GmailState>,
     drafts: State<'_, Store>,
     account_id: String,
+    draft_id: Option<String>,
     draft: Draft,
 ) -> Result<()> {
     let state = state.inner().clone();
     let drafts = drafts.inner().clone();
     blocking(move || {
         mail::require_account(&state, &account_id)?;
-        drafts.save(&account_id, draft)
+        drafts.save(&account_id, draft_id.as_deref().unwrap_or_default(), draft)
     })
     .await
 }
@@ -227,6 +244,7 @@ pub async fn gmail_draft_clear(
     state: State<'_, GmailState>,
     drafts: State<'_, Store>,
     account_id: String,
+    draft_id: Option<String>,
     allow_pending: bool,
     expected_draft: Option<Draft>,
 ) -> Result<()> {
@@ -234,7 +252,12 @@ pub async fn gmail_draft_clear(
     let drafts = drafts.inner().clone();
     blocking(move || {
         mail::require_account(&state, &account_id)?;
-        drafts.clear(&account_id, allow_pending, expected_draft.as_ref())
+        drafts.clear(
+            &account_id,
+            draft_id.as_deref().unwrap_or_default(),
+            allow_pending,
+            expected_draft.as_ref(),
+        )
     })
     .await
 }
@@ -280,6 +303,7 @@ pub async fn gmail_send(
     text_body: String,
     attachments: Option<Vec<mail::OutboundAttachment>>,
     threading: Option<mail::Threading>,
+    draft_id: Option<String>,
 ) -> Result<SendOutcome> {
     let state = state.inner().clone();
     let drafts = drafts.inner().clone();
@@ -315,21 +339,26 @@ pub async fn gmail_send(
                 threading: options.threading.clone(),
                 reply_source_id: None,
             };
-            drafts.submit(&account_id, candidate, || {
-                mail::send(
-                    &state,
-                    &account_id,
-                    &identity_id,
-                    recipients,
-                    subject,
-                    text_body,
-                    options,
-                )
-            })
+            drafts.submit(
+                &account_id,
+                draft_id.as_deref().unwrap_or_default(),
+                candidate,
+                || {
+                    mail::send(
+                        &state,
+                        &account_id,
+                        &identity_id,
+                        recipients,
+                        subject,
+                        text_body,
+                        options,
+                    )
+                },
+            )
         }
         #[cfg(not(unix))]
         {
-            let _ = drafts;
+            let _ = (drafts, draft_id);
             mail::send(
                 &state,
                 &account_id,
@@ -344,7 +373,7 @@ pub async fn gmail_send(
     .await
 }
 
-/// Answers an invite. Unlike `gmail_send`, it never touches the account's one saved draft.
+/// Answers an invite. Unlike `gmail_send`, it never touches a saved draft.
 #[tauri::command]
 pub async fn gmail_invite_answer(
     state: State<'_, GmailState>,

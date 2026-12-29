@@ -410,24 +410,37 @@ export function combineMailAccounts(
     ...draft,
     ...(replySourceId ? { replySourceId: splitId(replySourceId).id } : {}),
   })
+  const taggedDraft = (accountId: string, draft: GmailDraft): GmailDraft =>
+    draft.replySourceId
+      ? { ...draft, replySourceId: withAccount(accountId, draft.replySourceId) }
+      : draft
 
   return {
     ...services,
     accounts,
     gmail: client,
-    // Each account keeps its own draft, so these always name a real account.
+    // Each account keeps its own drafts, so these always name a real account.
     drafts: {
       ...drafts,
-      async load(accountId) {
+      async list(accountId) {
         const { accountId: owner } = route(accountId)
-        const draft = await drafts.load(owner)
-        return draft?.replySourceId
-          ? { ...draft, replySourceId: withAccount(owner, draft.replySourceId) }
-          : draft
+        const saved = await drafts.list(owner)
+        return saved.map(({ id, draft }) => ({ id, draft: taggedDraft(owner, draft) }))
       },
-      save: async (accountId, draft) => drafts.save(route(accountId).accountId, rawDraft(draft)),
-      clear: async (accountId, allowPending, expected) =>
-        drafts.clear(route(accountId).accountId, allowPending, expected && rawDraft(expected)),
+      async load(accountId, draftId) {
+        const { accountId: owner } = route(accountId)
+        const draft = await drafts.load(owner, draftId)
+        return draft && taggedDraft(owner, draft)
+      },
+      save: async (accountId, draftId, draft) =>
+        drafts.save(route(accountId).accountId, draftId, rawDraft(draft)),
+      clear: async (accountId, draftId, allowPending, expected) =>
+        drafts.clear(
+          route(accountId).accountId,
+          draftId,
+          allowPending,
+          expected && rawDraft(expected),
+        ),
     },
     schedule: {
       list: queue,

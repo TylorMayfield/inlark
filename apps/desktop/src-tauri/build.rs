@@ -90,6 +90,7 @@ fn main() {
             "gmail_trash",
             "gmail_undo_move",
             "gmail_drafts_supported",
+            "gmail_draft_list",
             "gmail_draft_load",
             "gmail_draft_save",
             "gmail_draft_clear",

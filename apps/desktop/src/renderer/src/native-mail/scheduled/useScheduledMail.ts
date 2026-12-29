@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { findSentCheck, scheduleHorizon } from '../../scheduled-mail'
-import type { GmailDraft, ScheduledEntry, ScheduledMessage } from '../contracts'
+import type { ScheduledEntry, ScheduledMessage, StoredDraft } from '../contracts'
 import { useNativeMailServices } from '../runtime'
 
 /** Owns queue polling, serialization and draft handoff; navigation stays with the workspace. */
@@ -140,7 +140,7 @@ export function useScheduledMail({
     }
   }
 
-  async function addScheduled(value: ScheduledMessage, expectedDraft?: GmailDraft) {
+  async function addScheduled(value: ScheduledMessage, expected?: StoredDraft) {
     const now = Date.now()
     if (
       !senders.includes(value.accountId) ||
@@ -156,9 +156,9 @@ export function useScheduledMail({
       updateSchedule(next)
       setScheduleError('')
       callbacks.current.notify('Message saved in Scheduled.')
-      if (expectedDraft) {
+      if (expected) {
         try {
-          await gmailDrafts.clear(value.accountId, false, expectedDraft)
+          await gmailDrafts.clear(value.accountId, expected.id, false, expected.draft)
         } catch {
           callbacks.current.fail(
             'Message saved in Scheduled, but the compose draft was kept. Do not send the same copy twice.',
