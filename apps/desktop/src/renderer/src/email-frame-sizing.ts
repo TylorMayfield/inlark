@@ -6,10 +6,13 @@ export const emailFrameSizingStyles =
   'html,body{height:auto!important;min-height:0!important;max-height:none!important}' +
   'body{display:flow-root!important;margin:0!important}'
 
-/** Height units refer to the reading viewport, not the email's growing document. */
+/**
+ * Height units refer to the reading viewport, not the email's growing document. Container
+ * units count too: with no container around them they measure the same document.
+ */
 export function emailViewportLengths(value: string, height: number, width: number): string {
   return value.replace(
-    /(-?(?:\d*\.)?\d+)(?:[sld])?v(h|b|min|max)\b/gi,
+    /(-?(?:\d*\.)?\d+)(?:[sld]?v|cq)(h|b|min|max)\b/gi,
     (_, amount, unit: string) => {
       const size =
         unit.toLowerCase() === 'min'
@@ -106,6 +109,11 @@ function intrinsicEmailLayout(doc: Document, height: number) {
   }
 }
 
+/** Height changes in a row, with nothing new to explain them, that mean an email never settles. */
+const restlessChanges = 10
+/** An email that stays still this long, in milliseconds, has settled. */
+const settledAfter = 1000
+
 /** Keep image loads, quote toggles and width changes responsive without a resize loop. */
 export function observeEmailFrameSize(
   frame: HTMLIFrameElement,
@@ -126,6 +134,16 @@ export function observeEmailFrameSize(
   let pending: number | undefined
   let disposed = false
   let width = frame.getBoundingClientRect().width
+  let previousWidth = width
+  // An email can lay itself out differently at each height it is given, and so never
+  // settle. Its recent heights show that, and one of them is then kept.
+  let recent: number[] = []
+  let changedAt = 0
+  let held = false
+  const release = () => {
+    recent = []
+    held = false
+  }
   syncViewportLengths(width)
   const measure = () => {
     pending = undefined
@@ -145,14 +163,33 @@ export function observeEmailFrameSize(
         body.scrollHeight + horizontalScrollbar,
       ),
     )
+    const next = `${height}px`
+    if (height > 0 && frame.style.height !== next) {
+      const now = performance.now()
+      if (now - changedAt > settledAfter) release()
+      if (held) return
+      changedAt = now
+      recent.push(height)
+      if (recent.length > restlessChanges) {
+        held = true
+        // The smallest leaves no blank space, and scrolling inside reaches the rest.
+        root.style.setProperty('overflow-y', 'auto', 'important')
+        frame.style.height = `${Math.min(...recent.slice(-4))}px`
+        return
+      }
+    } else if (held) return
     // Very large messages still need an inner scrollbar beyond the safety cap.
     const overflow = height >= maximum ? 'auto' : 'hidden'
     if (root.style.getPropertyValue('overflow-y') !== overflow)
       root.style.setProperty('overflow-y', overflow, 'important')
-    if (height > 0 && frame.style.height !== `${height}px`) frame.style.height = `${height}px`
+    if (height > 0 && frame.style.height !== next) frame.style.height = next
   }
   const schedule = () => {
     if (!disposed && pending === undefined) pending = view.requestAnimationFrame(measure)
+  }
+  const contentChanged = () => {
+    release()
+    schedule()
   }
   const observer = new ResizeObserver((entries) => {
     for (const entry of entries) {
@@ -160,6 +197,9 @@ export function observeEmailFrameSize(
       else {
         const nextWidth = frame.getBoundingClientRect().width
         if (nextWidth !== width) {
+          // Going back and forth between two widths can be the same loop, seen from outside.
+          if (nextWidth !== previousWidth) release()
+          previousWidth = width
           width = nextWidth
           syncViewportLengths(width)
           schedule()
@@ -170,16 +210,16 @@ export function observeEmailFrameSize(
   observer.observe(body)
   // Frame height is our output; only changes to its width require remeasurement.
   observer.observe(frame)
-  doc.addEventListener('load', schedule, true)
-  doc.addEventListener('error', schedule, true)
-  doc.addEventListener('toggle', schedule, true)
+  doc.addEventListener('load', contentChanged, true)
+  doc.addEventListener('error', contentChanged, true)
+  doc.addEventListener('toggle', contentChanged, true)
   measure()
   return () => {
     disposed = true
     observer.disconnect()
     if (pending !== undefined) view.cancelAnimationFrame(pending)
-    doc.removeEventListener('load', schedule, true)
-    doc.removeEventListener('error', schedule, true)
-    doc.removeEventListener('toggle', schedule, true)
+    doc.removeEventListener('load', contentChanged, true)
+    doc.removeEventListener('error', contentChanged, true)
+    doc.removeEventListener('toggle', contentChanged, true)
   }
 }
