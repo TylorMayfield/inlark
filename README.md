@@ -44,7 +44,7 @@ directly.
   needs action, each with the reason it's there. Updates and newsletters are grouped
   by sender below. Right-click a message to correct its sender. Switch to All mail or
   Unread at any time. Gmail labels never change.
-- Open Drafts in the sidebar to resume the draft saved on this device (macOS
+- Open Drafts in the sidebar to resume the drafts saved on this device (macOS
   and Linux) or browse drafts stored in Gmail separately. Unconfirmed sends
   are never retried automatically.
 - Set local follow-up reminders that return to the top of the inbox when due.

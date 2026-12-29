@@ -33,9 +33,11 @@ describe('native mail service boundary', () => {
     const second = vi.fn(async <T>() => [] as T)
     const one = createNativeMailServices(first)
     const two = createNativeMailServices(second)
-    await one.drafts.load('account-one')
+    await one.drafts.load('account-one', '1a')
     await two.followUp.list('account-two')
-    expect(first.mock.calls).toEqual([['gmail_draft_load', { accountId: 'account-one' }]])
+    expect(first.mock.calls).toEqual([
+      ['gmail_draft_load', { accountId: 'account-one', draftId: '1a' }],
+    ])
     expect(second.mock.calls).toEqual([['gmail_followup_list', { accountId: 'account-two' }]])
   })
 

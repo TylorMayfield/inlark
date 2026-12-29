@@ -93,6 +93,7 @@
     "allow-gmail-trash",
     "allow-gmail-undo-move",
     "allow-gmail-drafts-supported",
+    "allow-gmail-draft-list",
     "allow-gmail-draft-load",
     "allow-gmail-draft-save",
     "allow-gmail-draft-clear"

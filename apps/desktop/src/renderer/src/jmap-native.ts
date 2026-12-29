@@ -22,6 +22,7 @@ import type {
   NativeSession,
   ScheduledEntry,
   ScheduledMessage,
+  StoredDraft,
 } from './native-mail/contracts'
 
 // Existing consumers can migrate independently; contracts and pure logic live below the UI.
@@ -169,12 +170,15 @@ export function nativeGmailSchedule(invoke: Invoke): NativeScheduleStore {
 export function nativeGmailDrafts(invoke: Invoke): NativeDraftStore {
   return {
     supported: () => invoke<boolean>('gmail_drafts_supported'),
-    load: (accountId: string) => invoke<GmailDraft | null>('gmail_draft_load', { accountId }),
-    save: (accountId: string, draft: GmailDraft) =>
-      invoke<void>('gmail_draft_save', { accountId, draft }),
-    clear: (accountId: string, allowPending: boolean, expectedDraft?: GmailDraft) =>
+    list: (accountId) => invoke<StoredDraft[]>('gmail_draft_list', { accountId }),
+    load: (accountId, draftId) =>
+      invoke<GmailDraft | null>('gmail_draft_load', { accountId, draftId }),
+    save: (accountId, draftId, draft) =>
+      invoke<void>('gmail_draft_save', { accountId, draftId, draft }),
+    clear: (accountId, draftId, allowPending, expectedDraft) =>
       invoke<void>('gmail_draft_clear', {
         accountId,
+        draftId,
         allowPending,
         ...(expectedDraft ? { expectedDraft } : {}),
       }),

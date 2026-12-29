@@ -23,12 +23,12 @@ export function GmailDraftsPanel({
 }: {
   support?: boolean
   failed: boolean
-  /** One for each account that has a draft. Missing until they have been read. */
-  drafts?: { accountId: string; draft: GmailDraft }[]
+  /** Every draft on this device, from every account. Missing until they have been read. */
+  drafts?: { accountId: string; id: string; draft: GmailDraft }[]
   canCompose: boolean
   server?: { open: () => void }
-  /** Without an account, starts a new message. */
-  reopen: (accountId?: string) => void
+  /** Without a draft, starts a new message. */
+  reopen: (saved?: { accountId: string; id: string }) => void
   retry: () => void
   close: () => void
 }) {
@@ -49,18 +49,18 @@ export function GmailDraftsPanel({
           <h3 className="text-xs font-semibold text-muted">On this device</h3>
           {failed && drafts !== undefined && (
             <Notice action={{ label: 'Try again', run: retry }}>
-              {'Could not refresh your saved draft. Showing the last saved version.'}
+              {'Could not refresh your saved drafts. Showing the last saved version.'}
             </Notice>
           )}
           {failed && drafts === undefined ? (
             <Notice action={{ label: 'Try again', run: retry }}>
-              {'Could not read the saved draft. It has not been cleared.'}
+              {'Could not read your saved drafts. Nothing has been cleared.'}
             </Notice>
           ) : support === false ? (
             <p className={muted}>Local draft recovery is available on macOS and Linux.</p>
           ) : drafts === undefined ? (
             <LoadingState
-              label="Checking for a saved draft"
+              label="Checking for saved drafts"
               className="rounded-md border border-border-strong p-4"
             >
               <div className="grid gap-3">
@@ -69,18 +69,18 @@ export function GmailDraftsPanel({
               </div>
             </LoadingState>
           ) : drafts.length ? (
-            drafts.map(({ accountId, draft }) => {
+            drafts.map(({ accountId, id, draft }) => {
               const summary = gmailDraftSummary(draft)
               return (
                 <ContextMenuTarget
-                  key={accountId}
+                  key={accountId + id}
                   label="Draft actions"
                   items={[
                     {
                       label: summary.action,
                       icon: <SquarePen size={14} />,
                       disabled: !canCompose,
-                      onSelect: () => reopen(accountId),
+                      onSelect: () => reopen({ accountId, id }),
                     },
                     {
                       label: 'Copy subject',
@@ -90,7 +90,7 @@ export function GmailDraftsPanel({
                 >
                   <button
                     className="flex w-full min-w-0 items-center gap-3 rounded-md border border-border-strong bg-surface p-3 text-left hover:bg-hover focus-visible:outline-2 disabled:opacity-40"
-                    onClick={() => reopen(accountId)}
+                    onClick={() => reopen({ accountId, id })}
                     disabled={!canCompose}
                     type="button"
                   >
@@ -111,7 +111,7 @@ export function GmailDraftsPanel({
             })
           ) : (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border-strong p-3">
-              <p className={muted}>No draft saved on this device.</p>
+              <p className={muted}>No drafts saved on this device.</p>
               <button
                 type="button"
                 className={button + ' inline-flex items-center gap-1.5'}

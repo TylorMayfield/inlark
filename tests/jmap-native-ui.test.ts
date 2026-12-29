@@ -126,16 +126,21 @@ describe('native JMAP renderer contract', () => {
     )
     const drafts = nativeGmailDrafts(invoke)
     await drafts.supported()
-    await drafts.load('gmail-test')
-    await drafts.save('gmail-test', draft)
-    await drafts.clear('gmail-test', true)
-    await drafts.clear('gmail-test', false, draft)
+    await drafts.list('gmail-test')
+    await drafts.load('gmail-test', '')
+    await drafts.save('gmail-test', '1a', draft)
+    await drafts.clear('gmail-test', '1a', true)
+    await drafts.clear('gmail-test', '1a', false, draft)
     expect(invoke.mock.calls).toEqual([
       ['gmail_drafts_supported'],
-      ['gmail_draft_load', { accountId: 'gmail-test' }],
-      ['gmail_draft_save', { accountId: 'gmail-test', draft }],
-      ['gmail_draft_clear', { accountId: 'gmail-test', allowPending: true }],
-      ['gmail_draft_clear', { accountId: 'gmail-test', allowPending: false, expectedDraft: draft }],
+      ['gmail_draft_list', { accountId: 'gmail-test' }],
+      ['gmail_draft_load', { accountId: 'gmail-test', draftId: '' }],
+      ['gmail_draft_save', { accountId: 'gmail-test', draftId: '1a', draft }],
+      ['gmail_draft_clear', { accountId: 'gmail-test', draftId: '1a', allowPending: true }],
+      [
+        'gmail_draft_clear',
+        { accountId: 'gmail-test', draftId: '1a', allowPending: false, expectedDraft: draft },
+      ],
     ])
   })
 

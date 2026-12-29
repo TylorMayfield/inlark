@@ -72,6 +72,8 @@ export type CopyRecipients = { cc: NativeAddress[]; bcc: NativeAddress[] }
 export type GmailSendOptions = Partial<CopyRecipients> & {
   attachments?: NativeAttachmentBytes[]
   threading?: NativeThreading
+  /** The saved draft being sent, cleared once the message is accepted. */
+  draftId?: string
 }
 export type GmailRecipients = CopyRecipients & { to: NativeAddress[] }
 export type NativeIdentity = Required<Pick<NativeAddress, 'email'>> & {
@@ -176,7 +178,7 @@ export interface NativeGmailClient extends NativeMailClient {
   restore(): Promise<NativeSession | null>
   conversation(accountId: string, emailId: string): Promise<NativeConversation>
   attachment(accountId: string, emailId: string, partId: string): Promise<NativeAttachmentBytes>
-  /** Sends an answer the organizer's calendar can read. Leaves the account's draft alone. */
+  /** Sends an answer the organizer's calendar can read. Leaves the account's drafts alone. */
   answerInvite(
     accountId: string,
     to: string,
@@ -197,11 +199,22 @@ export interface NativeGmailClient extends NativeMailClient {
   unsubscribe(accountId: string, emailId: string, expectedHost: string): Promise<void>
 }
 
+/** The id is empty for the draft an account kept before it could have several. */
+export type StoredDraft = { id: string; draft: GmailDraft }
+
+/** An account can have any number of drafts, each saved under an id of its own. */
 export interface NativeDraftStore {
   supported(): Promise<boolean>
-  load(accountId: string): Promise<GmailDraft | null>
-  save(accountId: string, draft: GmailDraft): Promise<void>
-  clear(accountId: string, allowPending: boolean, expectedDraft?: GmailDraft): Promise<void>
+  /** The last one written comes first. */
+  list(accountId: string): Promise<StoredDraft[]>
+  load(accountId: string, draftId: string): Promise<GmailDraft | null>
+  save(accountId: string, draftId: string, draft: GmailDraft): Promise<void>
+  clear(
+    accountId: string,
+    draftId: string,
+    allowPending: boolean,
+    expectedDraft?: GmailDraft,
+  ): Promise<void>
 }
 
 export interface NativeScheduleStore {

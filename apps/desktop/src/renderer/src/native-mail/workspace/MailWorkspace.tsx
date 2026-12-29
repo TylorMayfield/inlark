@@ -62,6 +62,7 @@ import {
   type FollowUp,
   type FollowUpMode,
   type GmailDraft,
+  type StoredDraft,
   type NativeBody,
   type NativeConversation,
   type NativeFolder,
@@ -116,7 +117,7 @@ import {
   type SmartMode,
 } from '../../smart-inbox'
 
-import { responseDraft, type ComposeSeed, type ResponseMode } from '../../mail-actions'
+import { responseDraft, savedReply, type ComposeSeed, type ResponseMode } from '../../mail-actions'
 
 import { FollowUpEditor, FollowUpList } from '../../FollowUpControls'
 import { dueFollowUps, followUpMessageFilter } from '../../follow-up'
@@ -186,9 +187,18 @@ const searchPreload = 10
 /** What a composer was opened with. A message on its way out keeps it wherever the user goes. */
 type ComposerSource = Pick<
   ComponentProps<typeof Composer>,
-  'client' | 'accountId' | 'draftAccount' | 'identities' | 'gmailMode' | 'seed' | 'loadedDraft'
+  | 'client'
+  | 'accountId'
+  | 'draftAccount'
+  | 'draftId'
+  | 'identities'
+  | 'gmailMode'
+  | 'seed'
+  | 'loadedDraft'
 >
-type SavedDraft = { accountId: string; draft: GmailDraft }
+type SavedDraft = StoredDraft & { accountId: string }
+/** What to write: an answer or a message to someone, a draft to go on with, or neither. */
+type ComposeRequest = { seed?: ComposeSeed; saved?: { accountId: string; id: string } }
 export function MailWorkspace({
   client: defaultClient,
   session,
@@ -262,7 +272,9 @@ export function MailWorkspace({
   const [compose, setCompose] = useState(false)
   const [composeSeed, setComposeSeed] = useState<ComposeSeed>()
   const [composeAccount, setComposeAccount] = useState('')
-  /** Whose draft the composer opens. A new message can move to another account from there. */
+  /** The draft being gone on with. Without one, the message gets a new id. */
+  const [composeDraftId, setComposeDraftId] = useState<string>()
+  /** Where the composer's draft is. A new message can move to another account from there. */
   const draftAccount = combined ? composeAccount || members[0]!.id : accountId
   const [lastFrom, setLastFrom] = useSavedPreference(
     combinedAccountId,
@@ -293,7 +305,7 @@ export function MailWorkspace({
   const [outgoing, setOutgoing] = useState<{ source: ComposerSource; leaving: boolean }>()
   const held = useRef<{ message: HeldMessage; activityId: number } | null>(null)
   /** A composer asked for while the last message was still going out. */
-  const composeNext = useRef<{ accountId: string; seed?: ComposeSeed; from?: string } | null>(null)
+  const composeNext = useRef<(ComposeRequest & { accountId: string }) | null>(null)
   const [sendBusy, setSendBusy] = useState(false)
   /** The room under an open email for the reply being written to it. */
   const [replySlot, setReplySlot] = useState<HTMLElement | null>(null)
@@ -634,13 +646,21 @@ export function MailWorkspace({
     () => gmailDrafts.supported(),
     JSON.stringify([accountId, 'draft-support']),
   )
-  const draftResult = useRemote<GmailDraft | null>(
+  const draftResult = useRemote<{ id: string; draft: GmailDraft | null }>(
     draftSupport.value === true && compose
       ? JSON.stringify([draftAccount, 'edit', composeEpoch])
       : '',
-    () => gmailDrafts.load(draftAccount),
+    async () => {
+      if (composeDraftId !== undefined)
+        return { id: composeDraftId, draft: await gmailDrafts.load(draftAccount, composeDraftId) }
+      // Answering an email again goes on with the answer it already has, and never with another.
+      const answer =
+        composeSeed?.draft.replySourceId &&
+        savedReply(await gmailDrafts.list(draftAccount), composeSeed)
+      return answer || { id: crypto.randomUUID(), draft: null }
+    },
   )
-  /** The draft each account has on this device. */
+  /** The drafts each account has on this device. */
   const draftScope = JSON.stringify([ownAddresses, 'summary'])
   const savedDrafts = useRemote<SavedDraft[]>(
     draftSupport.value === true && !compose && !account?.isReadOnly
@@ -649,9 +669,11 @@ export function MailWorkspace({
     async () =>
       (
         await Promise.all(
-          members.map(async ({ id }) => ({ accountId: id, draft: await gmailDrafts.load(id) })),
+          members.map(async ({ id }) =>
+            (await gmailDrafts.list(id)).map((saved) => ({ ...saved, accountId: id })),
+          ),
         )
-      ).filter((saved): saved is SavedDraft => !!saved.draft),
+      ).flat(),
     draftScope,
   )
   const scheduledMail = useScheduledMail({
@@ -1255,7 +1277,8 @@ export function MailWorkspace({
           identities: identities.value,
           gmailMode: provider === 'gmail',
           seed: composeSeed,
-          loadedDraft: provider === 'gmail' ? draftResult.value : undefined,
+          draftId: draftResult.value?.id ?? '',
+          loadedDraft: provider === 'gmail' ? draftResult.value?.draft : undefined,
         }
       : undefined)
   /** The email a reply answers, when it is open. The reply is then written right under it. */
@@ -1592,31 +1615,27 @@ export function MailWorkspace({
     onNavigateMail?.()
     navigation.closePanel()
     setSettingsSection(null)
-    openComposer(seed)
+    openComposer({ seed })
   }
-  /** The account to write from: where the answered email is, or where there is room to write. */
+  /** The account to write from: where the answered email is, or the one last written from. */
   function startingAccount(seed?: ComposeSeed) {
     const source = seed?.mode !== 'new' && seed?.source && memberFor(seed.source.id)
     if (source) return source.id
-    const drafts = savedDrafts.value ?? []
-    const usual = [lastFrom, ...members.map(({ id }) => id)].filter((id) =>
-      members.some((member) => member.id === id),
-    )
-    const holdsDraft = (id: string) => drafts.some((saved) => saved.accountId === id)
-    // Compose on its own picks up the saved draft. A message to someone starts beside it.
-    return (seed ? usual.find((id) => !holdsDraft(id)) : usual.find(holdsDraft)) ?? usual[0]!
+    return (members.find(({ id }) => id === lastFrom) ?? members[0]!).id
   }
-  function openComposer(seed?: ComposeSeed, from?: string) {
+  function openComposer(request: ComposeRequest) {
+    const { seed, saved } = request
     setNotice('')
     if (held.current) {
-      // There is one draft at a time, so the last message goes now and this one opens after it.
-      composeNext.current = { accountId, seed, from }
+      // One composer is open at a time, so the last message goes now and this one opens after it.
+      composeNext.current = { ...request, accountId }
       held.current.message.sendNow()
       return
     }
     setOutgoing(undefined)
     setComposeSeed(seed)
-    setComposeAccount(from ?? startingAccount(seed))
+    setComposeAccount(saved?.accountId ?? startingAccount(seed))
+    setComposeDraftId(saved?.id)
     setComposeEpoch((epoch) => epoch + 1)
     setCompose(true)
   }
@@ -1670,8 +1689,7 @@ export function MailWorkspace({
       setRefresh((value) => value + 1)
       const next = composeNext.current
       composeNext.current = null
-      if (next && readerIdentity.current.accountId === next.accountId)
-        openComposer(next.seed, next.from)
+      if (next && readerIdentity.current.accountId === next.accountId) openComposer(next)
     },
   })
   const responseRequest = useRef(0)
@@ -1699,9 +1717,9 @@ export function MailWorkspace({
       }
     }
     if (!isCurrent()) return
-    openComposer(
-      responseDraft(mode, source, messageText(source), when(source.receivedAt), ownAddresses),
-    )
+    openComposer({
+      seed: responseDraft(mode, source, messageText(source), when(source.receivedAt), ownAddresses),
+    })
   }
 
   function askCodexAbout(source: NativeBody) {
@@ -1730,14 +1748,6 @@ export function MailWorkspace({
               assertCurrent()
               if (draftSupport.value === undefined)
                 throw new Error('Draft storage is unavailable. Try again in a moment.')
-              if (draftSupport.value) {
-                const saved = await gmailDrafts.load(memberFor(source.id)?.id ?? accountId)
-                if (saved)
-                  throw new Error(
-                    'You already have a saved draft. Finish or discard it before using this reply.',
-                  )
-              }
-              assertCurrent()
               const seed = responseDraft(
                 'reply',
                 source,
@@ -1745,8 +1755,16 @@ export function MailWorkspace({
                 when(source.receivedAt),
               )
               if (!seed.draft.recipient) throw new Error('This message has no valid reply address.')
+              if (draftSupport.value) {
+                const saved = await gmailDrafts.list(memberFor(source.id)?.id ?? accountId)
+                if (savedReply(saved, seed))
+                  throw new Error(
+                    'You already have a saved reply to this email. Finish or discard it before using this one.',
+                  )
+              }
+              assertCurrent()
               seed.draft.body = body.trim() + seed.draft.body
-              openComposer(seed)
+              openComposer({ seed })
             }
           : undefined,
     })
@@ -2287,11 +2305,17 @@ export function MailWorkspace({
                 server={
                   gmailDraftFolder ? { open: () => switchFolder(gmailDraftFolder.id) } : undefined
                 }
-                reopen={(from) => {
+                reopen={(saved) => {
                   if (!canCompose) return
                   // Reopening the draft on its way out calls it back.
-                  const leaving = !from || !combined || held.current?.message.from === from
-                  if (!leaving || !held.current?.message.undo()) openComposer(undefined, from)
+                  const leaving = held.current?.message
+                  if (
+                    !saved ||
+                    leaving?.from !== saved.accountId ||
+                    leaving.draftId !== saved.id ||
+                    !leaving.undo()
+                  )
+                    openComposer({ saved })
                 }}
                 retry={() => {
                   if (draftSupport.error) setDraftSupportRevision((value) => value + 1)
@@ -2311,8 +2335,7 @@ export function MailWorkspace({
                     ? (recipient) => {
                         navigation.closePanel()
                         openComposer({
-                          mode: 'new',
-                          draft: { ...blankGmailDraft(), recipient },
+                          seed: { mode: 'new', draft: { ...blankGmailDraft(), recipient } },
                         })
                       }
                     : undefined

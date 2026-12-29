@@ -221,13 +221,17 @@ describe('several Gmail accounts as one mailbox', () => {
 
   it('saves a reply’s draft in its own account, under the id that account knows', async () => {
     const { drafts } = combined()
-    await drafts.save(work, { ...blankGmailDraft(), replySourceId: withAccount(work, '1') })
+    await drafts.save(work, '1a', { ...blankGmailDraft(), replySourceId: withAccount(work, '1') })
     expect(sent('gmail_draft_save')).toMatchObject([
-      { accountId: work, draft: { replySourceId: '1' } },
+      { accountId: work, draftId: '1a', draft: { replySourceId: '1' } },
     ])
     answer = () => ({ ...blankGmailDraft(), replySourceId: '1' })
-    expect((await drafts.load(work))?.replySourceId).toBe(withAccount(work, '1'))
-    await expect(drafts.load(all)).rejects.toThrow()
+    expect((await drafts.load(work, '1a'))?.replySourceId).toBe(withAccount(work, '1'))
+    await expect(drafts.load(all, '1a')).rejects.toThrow()
+    answer = () => [{ id: '1a', draft: { ...blankGmailDraft(), replySourceId: '1' } }]
+    expect(await drafts.list(work)).toMatchObject([
+      { id: '1a', draft: { replySourceId: withAccount(work, '1') } },
+    ])
   })
 
   it('schedules and clears up only in the named account', async () => {
