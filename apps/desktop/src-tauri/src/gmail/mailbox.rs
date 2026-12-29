@@ -474,7 +474,8 @@ pub(super) fn read_email<T: std::io::Read + std::io::Write>(
             ));
         }
     }
-    let parts = files::message_parts(imap, uid)?;
+    let mut parts = files::message_parts(imap, uid)?;
+    files::include_invites(imap, uid, &mut parts.attachments);
     let info = parts
         .attachments
         .into_iter()

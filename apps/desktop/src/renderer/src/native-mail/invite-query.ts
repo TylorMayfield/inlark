@@ -37,7 +37,11 @@ export const inviteQuery = (
       )
       for (const file of inviteFiles(attachments))
         try {
-          const data = attachmentData(await gmail.attachment(accountId, emailId, file.id))
+          const data = attachmentData(
+            file.data === undefined
+              ? await gmail.attachment(accountId, emailId, file.id)
+              : { base64: file.data },
+          )
           found.push(...(await readCalendarInvites(new TextDecoder().decode(data), account)))
           read = true
         } catch (cause) {

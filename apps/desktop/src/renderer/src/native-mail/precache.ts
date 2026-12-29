@@ -80,6 +80,18 @@ export async function precacheNativeMessages({
     }
     await Promise.all([worker(), worker()])
   }
+  // Read together with its email, whose text would otherwise wait for it.
+  const readInvite = async (message: NativeMessage) => {
+    if (provider !== 'gmail' || !gmail || signal.aborted) return
+    const body = cache.client.getQueryData<NativeBody>(
+      nativeMailKeys.message(provider, accountId, message.id),
+    )
+    if (!inviteFiles(body?.attachments).length) return
+    const query = inviteQuery(gmail, accountId, message.id, body!.attachments!)
+    // One unreadable invite says nothing about the others, and isn't tried again here.
+    if (cache.client.getQueryState(query.queryKey)?.status === 'error') return
+    await cache.client.ensureQueryData(query).catch(() => undefined)
+  }
   // Reuse even stale saved mail. Opening it performs the normal background refresh;
   // polling the Inbox must not download the same messages every minute.
   await run(
@@ -89,29 +101,18 @@ export async function precacheNativeMessages({
         queryKey: nativeMailKeys.message(provider, accountId, message.id),
         queryFn: () => client.message(accountId, message.id),
       })
+      await readInvite(message)
     }),
   )
   if (provider !== 'gmail' || !gmail) return
   // Every text comes first, because an email can be read without the rest.
   await run(
-    queue.flatMap((message) => [
-      async () => {
-        if (!mayHaveHistory(message) || cache.changes.isBusy(accountId, message)) return
-        await cache.client.ensureQueryData({
-          queryKey: nativeMailKeys.conversation(accountId, message.id),
-          queryFn: () => gmail.conversation(accountId, message.id),
-        })
-      },
-      async () => {
-        const body = cache.client.getQueryData<NativeBody>(
-          nativeMailKeys.message(provider, accountId, message.id),
-        )
-        if (!inviteFiles(body?.attachments).length) return
-        const query = inviteQuery(gmail, accountId, message.id, body!.attachments!)
-        // One unreadable invite says nothing about the others, and isn't tried again here.
-        if (cache.client.getQueryState(query.queryKey)?.status === 'error') return
-        await cache.client.ensureQueryData(query).catch(() => undefined)
-      },
-    ]),
+    queue.map((message) => async () => {
+      if (!mayHaveHistory(message) || cache.changes.isBusy(accountId, message)) return
+      await cache.client.ensureQueryData({
+        queryKey: nativeMailKeys.conversation(accountId, message.id),
+        queryFn: () => gmail.conversation(accountId, message.id),
+      })
+    }),
   )
 }

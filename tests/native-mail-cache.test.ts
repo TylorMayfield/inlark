@@ -113,12 +113,13 @@ describe('native mail cache', () => {
       ).toEqual(email)
   })
 
-  it('readies earlier messages and invites once every body is saved', async () => {
+  it('readies invites with their emails, then earlier messages', async () => {
     const saved = cache()
     const file = { id: '2', filename: 'invite.ics', contentType: 'text/calendar', size: 300 }
     const emails = [
       { ...message, id: 'broken', attachments: [file] },
       { ...message, id: 'invite', attachments: [file] },
+      { ...message, id: 'included', attachments: [{ ...file, data: btoa('BEGIN:VCALENDAR') }] },
       { ...message, id: 'thread', threadSize: 3 },
       { ...message, id: 'reply', subject: 'Re: Saved message', threadSize: 1 },
       { ...message, id: 'plain', threadSize: 1 },
@@ -151,17 +152,18 @@ describe('native mail cache', () => {
       gmail: gmail as never,
     }
     await precacheNativeMessages(options)
-    expect(order.slice(0, 5).every((step) => step.startsWith('body'))).toBe(true)
-    expect(order.slice(5).sort()).toEqual([
-      'conversation reply',
-      'conversation thread',
+    expect(order.slice(0, 8).filter((step) => step.startsWith('body'))).toHaveLength(6)
+    // An invite that came with its email is not asked for.
+    expect(order.filter((step) => step.startsWith('invite')).sort()).toEqual([
       'invite broken',
       'invite invite',
     ])
-    expect(saved.client.getQueryData(nativeMailKeys.invites(account, 'invite'))).toEqual([])
+    expect(order.slice(8).sort()).toEqual(['conversation reply', 'conversation thread'])
+    for (const id of ['invite', 'included'])
+      expect(saved.client.getQueryData(nativeMailKeys.invites(account, id))).toEqual([])
     // Another inbox update asks for nothing again, not even the unreadable invite.
     await precacheNativeMessages(options)
-    expect(order).toHaveLength(9)
+    expect(order).toHaveLength(10)
   })
 
   it('preloads only the newest twenty bodies, with two requests at a time, and reuses them on open', async () => {
