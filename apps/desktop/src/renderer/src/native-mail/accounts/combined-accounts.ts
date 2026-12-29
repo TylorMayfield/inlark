@@ -14,7 +14,7 @@ import type {
   ScheduledEntry,
 } from '../contracts'
 import { queryRecentNativeMessages } from '../precache'
-import { combinedAccountId, splitId, withAccount } from './combined-ids'
+import { combinedAccountId, splitId, withAccount } from '../combined-ids'
 
 /** Once one account has answered, how long the others may keep its mail waiting. */
 const slowAccount = 4_000

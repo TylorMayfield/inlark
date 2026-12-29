@@ -6,7 +6,7 @@ import {
   combinedAccountId as all,
   mailboxSession,
   withAccount,
-} from '../apps/desktop/src/renderer/src/native-mail/accounts/combined-ids'
+} from '../apps/desktop/src/renderer/src/native-mail/combined-ids'
 import { carryPreferences } from '../apps/desktop/src/renderer/src/native-mail/accounts/combined-preferences'
 import type {
   NativeFolder,

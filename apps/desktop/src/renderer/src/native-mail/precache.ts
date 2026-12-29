@@ -1,5 +1,13 @@
 import { nativeMailKeys, type NativeMailCache } from '../native-mail-cache'
-import type { NativeList, NativeMailClient, NativeMailProvider, NativeMessage } from './contracts'
+import type {
+  NativeBody,
+  NativeGmailClient,
+  NativeList,
+  NativeMailClient,
+  NativeMailProvider,
+  NativeMessage,
+} from './contracts'
+import { inviteFiles, inviteQuery } from './invite-query'
 import { mailPreloadCount, validMailPreloadCount } from './preload-count'
 
 /** Providers accept at most 100 summaries per request. */
@@ -24,7 +32,12 @@ export async function queryRecentNativeMessages(
   return result ?? { position: 0, total: 0, emails: [] }
 }
 
-/** Warm bodies only: reading via the provider does not mark mail read or load remote images. */
+const replySubject = /^\s*(?:re|aw|sv|vs|antw|res|fwd?|wg|tr|rv)\s*:/i
+/** The list counts only its own folder, so a reply's subject also hints at earlier messages. */
+const mayHaveHistory = (message: NativeMessage) =>
+  (message.threadSize ?? 0) > 1 || replySubject.test(message.subject ?? '')
+
+/** Warm mail only: reading via the provider does not mark mail read or load remote images. */
 export async function precacheNativeMessages({
   cache,
   client,
@@ -33,6 +46,7 @@ export async function precacheNativeMessages({
   messages,
   signal,
   limit = mailPreloadCount(),
+  gmail,
 }: {
   cache: NativeMailCache
   client: Pick<NativeMailClient, 'message'>
@@ -41,6 +55,8 @@ export async function precacheNativeMessages({
   messages: readonly NativeMessage[]
   signal: AbortSignal
   limit?: number
+  /** Also readies what appears around the text: earlier messages and invites. */
+  gmail?: Pick<NativeGmailClient, 'conversation' | 'attachment' | 'identities'>
 }) {
   if (!validMailPreloadCount(limit)) return
   const queue = [...new Map(messages.map((message) => [message.id, message])).values()].slice(
@@ -48,24 +64,54 @@ export async function precacheNativeMessages({
     limit,
   )
   let stopped = false
-  async function worker() {
-    while (!signal.aborted && !stopped) {
-      const message = queue.shift()
-      if (!message) return
-      if (cache.changes.isBusy(accountId, message)) continue
-      try {
-        // Reuse even stale saved bodies. Opening mail performs the normal background refresh;
-        // polling the Inbox must not download the same bodies every minute.
-        await cache.client.ensureQueryData({
-          queryKey: nativeMailKeys.message(provider, accountId, message.id),
-          queryFn: () => client.message(accountId, message.id),
-        })
-      } catch {
-        // Offline, disconnected, or cancelled by a mutation: leave foreground errors to the
-        // reader and retry missing bodies on the next Inbox update.
-        stopped = true
+  const run = async (tasks: (() => Promise<unknown>)[]) => {
+    async function worker() {
+      while (!signal.aborted && !stopped) {
+        const task = tasks.shift()
+        if (!task) return
+        try {
+          await task()
+        } catch {
+          // Offline, disconnected, or cancelled by a mutation: leave foreground errors to the
+          // reader and retry missing mail on the next Inbox update.
+          stopped = true
+        }
       }
     }
+    await Promise.all([worker(), worker()])
   }
-  await Promise.all([worker(), worker()])
+  // Reuse even stale saved mail. Opening it performs the normal background refresh;
+  // polling the Inbox must not download the same messages every minute.
+  await run(
+    queue.map((message) => async () => {
+      if (cache.changes.isBusy(accountId, message)) return
+      await cache.client.ensureQueryData({
+        queryKey: nativeMailKeys.message(provider, accountId, message.id),
+        queryFn: () => client.message(accountId, message.id),
+      })
+    }),
+  )
+  if (provider !== 'gmail' || !gmail) return
+  // Every text comes first, because an email can be read without the rest.
+  await run(
+    queue.flatMap((message) => [
+      async () => {
+        if (!mayHaveHistory(message) || cache.changes.isBusy(accountId, message)) return
+        await cache.client.ensureQueryData({
+          queryKey: nativeMailKeys.conversation(accountId, message.id),
+          queryFn: () => gmail.conversation(accountId, message.id),
+        })
+      },
+      async () => {
+        const body = cache.client.getQueryData<NativeBody>(
+          nativeMailKeys.message(provider, accountId, message.id),
+        )
+        if (!inviteFiles(body?.attachments).length) return
+        const query = inviteQuery(gmail, accountId, message.id, body!.attachments!)
+        // One unreadable invite says nothing about the others, and isn't tried again here.
+        if (cache.client.getQueryState(query.queryKey)?.status === 'error') return
+        await cache.client.ensureQueryData(query).catch(() => undefined)
+      },
+    ]),
+  )
 }

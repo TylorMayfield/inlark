@@ -10,6 +10,11 @@ import {
 import type { NativeBody, NativeList } from '../apps/desktop/src/renderer/src/jmap-native'
 import { precacheNativeMessages } from '../apps/desktop/src/renderer/src/native-mail/precache'
 
+// Parsing runs in a browser worker and has its own tests.
+vi.mock('../apps/desktop/src/renderer/src/calendar-parser', () => ({
+  readCalendarInvites: async () => [],
+}))
+
 const account = 'gmail-one'
 const inbox = nativeMailKeys.list('gmail', account, 'inbox', 0, 30, '')
 const bodyKey = nativeMailKeys.message('gmail', account, 'one')
@@ -106,6 +111,57 @@ describe('native mail cache', () => {
       expect(
         restarted.client.getQueryData(nativeMailKeys.message('gmail', account, email.id)),
       ).toEqual(email)
+  })
+
+  it('readies earlier messages and invites once every body is saved', async () => {
+    const saved = cache()
+    const file = { id: '2', filename: 'invite.ics', contentType: 'text/calendar', size: 300 }
+    const emails = [
+      { ...message, id: 'broken', attachments: [file] },
+      { ...message, id: 'invite', attachments: [file] },
+      { ...message, id: 'thread', threadSize: 3 },
+      { ...message, id: 'reply', subject: 'Re: Saved message', threadSize: 1 },
+      { ...message, id: 'plain', threadSize: 1 },
+    ]
+    const order: string[] = []
+    const gmail = {
+      conversation: vi.fn(async (_account: string, id: string) => {
+        order.push(`conversation ${id}`)
+        return { emails: [], truncated: false }
+      }),
+      attachment: vi.fn(async (_account: string, id: string) => {
+        order.push(`invite ${id}`)
+        if (id === 'broken') throw new Error('unreadable')
+        return { base64: btoa('BEGIN:VCALENDAR') }
+      }),
+      identities: vi.fn(async () => []),
+    }
+    const options = {
+      cache: saved,
+      client: {
+        message: async (_account: string, id: string) => {
+          order.push(`body ${id}`)
+          return emails.find((email) => email.id === id)!
+        },
+      },
+      provider: 'gmail' as const,
+      accountId: account,
+      messages: emails,
+      signal: new AbortController().signal,
+      gmail: gmail as never,
+    }
+    await precacheNativeMessages(options)
+    expect(order.slice(0, 5).every((step) => step.startsWith('body'))).toBe(true)
+    expect(order.slice(5).sort()).toEqual([
+      'conversation reply',
+      'conversation thread',
+      'invite broken',
+      'invite invite',
+    ])
+    expect(saved.client.getQueryData(nativeMailKeys.invites(account, 'invite'))).toEqual([])
+    // Another inbox update asks for nothing again, not even the unreadable invite.
+    await precacheNativeMessages(options)
+    expect(order).toHaveLength(9)
   })
 
   it('preloads only the newest twenty bodies, with two requests at a time, and reuses them on open', async () => {

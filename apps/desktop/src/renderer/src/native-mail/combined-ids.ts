@@ -1,4 +1,4 @@
-import type { NativeAccount, NativeSession } from '../contracts'
+import type { NativeAccount, NativeSession } from './contracts'
 
 /** Stands for every Gmail account at once, wherever one account's id would go. */
 export const combinedAccountId = 'gmail:all'

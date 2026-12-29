@@ -61,26 +61,16 @@ export function MessageBodyLoading() {
   )
 }
 
-export function MessageLoading({ subject, sender }: { subject?: string | null; sender?: string }) {
+export function MessageLoading() {
   return (
     <div className="message-loading">
-      {subject != null ? (
-        <h2 className="mb-4 break-words text-2xl font-semibold tracking-tight">
-          {subject || '(No subject)'}
-        </h2>
-      ) : (
-        <LoadingState label="Opening conversation" className="loading-subject">
+      <LoadingState label="Opening conversation" className="loading-subject">
+        <i className="loading-line" />
+      </LoadingState>
+      <div className="loading-message-sender">
+        <LoadingState label="Loading sender">
           <i className="loading-line" />
         </LoadingState>
-      )}
-      <div className="loading-message-sender">
-        {sender ? (
-          <p className="text-sm text-muted">{sender}</p>
-        ) : (
-          <LoadingState label="Loading sender">
-            <i className="loading-line" />
-          </LoadingState>
-        )}
       </div>
       <MessageBodyLoading />
     </div>
