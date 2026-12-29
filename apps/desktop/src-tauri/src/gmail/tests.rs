@@ -588,6 +588,47 @@ fn attachment_wire_fetches_only_text_until_explicit_attachment_click() {
 }
 
 #[test]
+fn invites_come_with_their_message_and_never_hide_it() {
+    let text = "Fixture body.";
+    let header = "Subject: Planning\r\n\r\n";
+    // The same invite twice, as most senders include it, and a file that waits for a click.
+    let structure = format!(
+        "((\"TEXT\" \"PLAIN\" (\"CHARSET\" \"UTF-8\") NIL NIL \"7BIT\" {} 1 NIL NIL NIL NIL)(\"TEXT\" \"CALENDAR\" (\"CHARSET\" \"UTF-8\") NIL NIL \"BASE64\" 20 1 NIL NIL NIL NIL)(\"APPLICATION\" \"OCTET-STREAM\" (\"NAME\" \"Invite.ICS\") NIL NIL \"BASE64\" 20 NIL (\"ATTACHMENT\" NIL) NIL NIL)(\"APPLICATION\" \"PDF\" (\"NAME\" \"a.pdf\") NIL NIL \"BASE64\" 4 NIL (\"ATTACHMENT\" NIL) NIL NIL) \"MIXED\" NIL NIL NIL NIL)",
+        text.len(),
+    );
+    let script = format!(
+        "* OK Scripted IMAP, no network\r\na1 OK LOGIN\r\n\
+         * 1 EXISTS\r\n* OK [UIDVALIDITY 42] UIDs valid\r\na2 OK [READ-ONLY] EXAMINE\r\n\
+         * 1 FETCH (UID 501 FLAGS () BODY[HEADER]<0> {{{}}}\r\n{header} RFC822.SIZE 500)\r\na3 OK HEADER\r\n\
+         * 1 FETCH (UID 501 BODYSTRUCTURE {structure})\r\na4 OK STRUCTURE\r\n\
+         * 1 FETCH (UID 501 BODY[2]<0> {{20}}\r\nQkVHSU46VkNBTEVOREFS)\r\na5 OK INVITE\r\n\
+         a6 NO unavailable\r\n\
+         * 1 FETCH (UID 501 BODY[1]<0> {{{}}}\r\n{text})\r\na7 OK TEXT\r\n\
+         * SEARCH\r\na8 OK SEARCH\r\n",
+        header.len(),
+        text.len()
+    );
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let mut client = imap::Client::new(ScriptedImap {
+        responses: std::io::Cursor::new(script.into_bytes()),
+        requests: calls.clone(),
+    });
+    client.read_greeting().unwrap();
+    let mut imap = client
+        .login("fixture@example.test", "test-only")
+        .ok()
+        .unwrap();
+    let email = read_email(&mut imap, &email_id(&folder_id("INBOX"), 42, 501)).unwrap();
+    assert_eq!(email.text_body.as_deref(), Some(text));
+    let encoded = serde_json::to_value(email).unwrap();
+    assert_eq!(encoded["attachments"][0]["data"], "QkVHSU46VkNBTEVOREFS");
+    assert!(encoded["attachments"][1].get("data").is_none());
+    assert!(encoded["attachments"][2].get("data").is_none());
+    let commands = String::from_utf8(calls.lock().unwrap().clone()).unwrap();
+    assert!(!commands.contains("BODY.PEEK[4]") && !commands.contains(" STORE "));
+}
+
+#[test]
 fn multipart_alternatives_keep_html_and_plain_text_with_bounded_separate_fetches() {
     use base64::{engine::general_purpose::STANDARD, Engine as _};
 

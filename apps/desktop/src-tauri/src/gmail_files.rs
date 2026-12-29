@@ -12,6 +12,8 @@ use std::io::{Read, Write};
 const MAX_DECODED: usize = 8 * 1024 * 1024;
 const MAX_WIRE: usize = 12 * 1024 * 1024;
 const MAX_FILES: usize = 8;
+const MAX_INVITE: usize = 128 * 1024;
+const MAX_INVITES: usize = 4;
 const MAX_NODES: usize = 250;
 const MAX_DEPTH: usize = 12;
 
@@ -25,6 +27,9 @@ pub(super) struct AttachmentInfo {
     /// Lets the reader tell pictures the message shows in place from attached files.
     #[serde(skip_serializing_if = "Option::is_none")]
     content_id: Option<String>,
+    /// Decoded contents, as Base64. Only small calendar files, which show with the message.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    data: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -184,6 +189,7 @@ fn part(
             content_type: mime_type(&format!("{}/{}", common.ty.ty, common.ty.subtype)),
             size: other.octets,
             content_id: other.id.as_deref().and_then(clean_content_id),
+            data: None,
         },
         path,
         encoding: Encoding::new(&other.transfer_encoding),
@@ -336,6 +342,35 @@ pub(super) fn read_text<T: Read + Write>(
     }
 }
 
+fn decoded(part: &Part, bytes: &[u8]) -> Result<Vec<u8>> {
+    let mime = synthetic(part, bytes)?;
+    mailparse::parse_mail(&mime)
+        .and_then(|p| p.get_body_raw())
+        .map_err(|_| "Gmail returned unreadable attachment data.")
+}
+
+/// Brings small calendar files along with their message, so an invite never loads after it.
+/// One that fails is left out, and can still be asked for like any other attachment.
+pub(super) fn include_invites<T: Read + Write>(
+    imap: &mut imap::Session<T>,
+    uid: u32,
+    parts: &mut [Part],
+) {
+    let invites = parts.iter_mut().filter(|part| {
+        part.info.size as usize <= MAX_INVITE
+            && (matches!(
+                part.info.content_type.as_str(),
+                "text/calendar" | "application/ics"
+            ) || part.info.filename.to_ascii_lowercase().ends_with(".ics"))
+    });
+    for part in invites.take(MAX_INVITES) {
+        part.info.data = part_bytes(imap, uid, part, MAX_INVITE)
+            .and_then(|bytes| decoded(part, &bytes))
+            .ok()
+            .map(|payload| STANDARD.encode(payload));
+    }
+}
+
 pub fn attachment_get(
     state: &GmailState,
     account: &str,
@@ -371,10 +406,7 @@ pub(super) fn read_attachment<T: Read + Write>(
         .find(|part| part.info.id == part_id)
         .ok_or("This Gmail attachment is no longer available.")?;
     let bytes = part_bytes(imap, uid, &part, MAX_WIRE)?;
-    let mime = synthetic(&part, &bytes)?;
-    let payload = mailparse::parse_mail(&mime)
-        .and_then(|p| p.get_body_raw())
-        .map_err(|_| "Gmail returned unreadable attachment data.")?;
+    let payload = decoded(&part, &bytes)?;
     if payload.len() > MAX_DECODED {
         return Err("Gmail attachments over 8 MiB cannot be downloaded here.");
     }

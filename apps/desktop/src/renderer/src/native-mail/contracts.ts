@@ -43,6 +43,8 @@ export type NativeAttachment = {
   size?: number | null
   /** How the message’s HTML refers to this part, when it shows it in place. */
   contentId?: string
+  /** Contents that came with the message, as Base64. Only small calendar files have this. */
+  data?: string
 }
 export type NativeAttachmentBytes = { filename: string; contentType: string; base64: string }
 export type NativeThreading = { inReplyTo: string; references: string[] }

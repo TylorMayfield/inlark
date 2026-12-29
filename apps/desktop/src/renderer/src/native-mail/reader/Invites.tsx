@@ -413,7 +413,7 @@ export function MessageInvites({
   if (invites.isPending)
     return (
       <p className="invite invite-loading" role="status">
-        Reading the invite…
+        <span>Reading the invite…</span>
       </p>
     )
   if (!invites.data)
