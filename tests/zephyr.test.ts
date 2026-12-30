@@ -1,12 +1,24 @@
 import { describe, expect, it, vi } from 'vitest'
 import type {
   ZephyrCase,
+  ZephyrCaseDetail,
   ZephyrCycle,
   ZephyrFolder,
   ZephyrOutcome,
   ZephyrStep,
   ZephyrTest,
 } from '../apps/desktop/src/renderer/src/zephyr/contracts'
+import {
+  caseChange,
+  caseValue,
+  emptyCase,
+  fillCycle,
+  isChanged,
+  movesSteps,
+  moveStep,
+  newStep,
+  rebase,
+} from '../apps/desktop/src/renderer/src/zephyr/forms'
 import {
   filterCases,
   libraryRows,
@@ -22,6 +34,7 @@ import {
   groupCycle,
   groupCycles,
   groupMine,
+  groupRecent,
   openSteps,
   progress,
   replaceTest,
@@ -303,4 +316,146 @@ it('asks the native side by name', async () => {
     ['zephyr_steps', { id: '21', changes: [{ index: 1, step: '102', status: 2 }] }],
     ['zephyr_result', { id: '21', status: 3 }],
   ])
+})
+
+describe('Writing Zephyr test cases', () => {
+  const detail = (change: Partial<ZephyrCaseDetail> = {}): ZephyrCaseDetail => ({
+    key: 'SHOP-T1',
+    name: 'Pay by card',
+    project: 'SHOP',
+    folder: 8,
+    state: 'Draft',
+    priority: 'High',
+    labels: ['smoke', 'web'],
+    owner: null,
+    last: null,
+    lastAt: null,
+    objective: 'Cards work',
+    precondition: '',
+    script: null,
+    steps: ['Open', 'Pay'].map((action) => ({
+      action,
+      data: '',
+      expected: '',
+      calls: null,
+      locked: [],
+    })),
+    tickets: [],
+    hiddenTickets: 0,
+    runs: [],
+    moreRuns: false,
+    url: '',
+    revision: 'a',
+    stateId: 40,
+    priorityId: 50,
+    locked: [],
+    ...change,
+  })
+  const base = caseValue(detail())
+  const draft = (change: Partial<typeof base>) => ({
+    revision: 'a',
+    base,
+    value: { ...base, ...change },
+  })
+
+  it('sends only what was changed', () => {
+    expect(isChanged(base, { ...base, name: 'Pay by card ', labels: 'smoke,web' })).toBe(false)
+    expect(isChanged(base, { ...base, steps: [...base.steps, newStep()] })).toBe(false)
+    expect(caseChange(base, { ...base, folder: '0', objective: '', labels: 'smoke' })).toEqual({
+      folder: 0,
+      objective: '',
+      labels: ['smoke'],
+    })
+    const steps = moveStep(base.steps, 0, 1)
+    expect(caseChange(base, { ...base, steps }).steps?.map((step) => step.from)).toEqual([1, 0])
+    expect(caseChange(emptyCase('SHOP'), { ...emptyCase('SHOP', '8'), name: 'New' })).toEqual({
+      name: 'New',
+      folder: 8,
+    })
+  })
+
+  it('warns about steps that move, not about new ones at the end', () => {
+    const added = { ...newStep(), action: 'Leave' }
+    expect(movesSteps(base, { ...base, steps: [...base.steps, added] })).toBe(false)
+    expect(movesSteps(base, { ...base, steps: [added, ...base.steps] })).toBe(true)
+    expect(movesSteps(base, { ...base, steps: base.steps.slice(1) })).toBe(true)
+  })
+
+  it('carries typed text over to a newer version, and keeps the other changes', () => {
+    const newer = detail({ revision: 'b', name: 'Pay by any card', objective: 'All cards work' })
+    const next = rebase(draft({ precondition: 'Signed in' }), newer)!
+    expect(caseChange(next.base, next.value)).toEqual({ precondition: 'Signed in' })
+    expect(next.value.name).toBe('Pay by any card')
+    const typed = [...base.steps, { ...newStep(), action: 'Leave' }]
+    expect(rebase(draft({ steps: typed }), newer)!.value.steps).toHaveLength(3)
+  })
+
+  it('never guesses when both changed the steps', () => {
+    const newer = detail({ revision: 'b', steps: detail().steps.slice(1) })
+    const typed = [...base.steps, { ...newStep(), action: 'Leave' }]
+    expect(rebase(draft({ steps: typed }), newer)).toBeNull()
+    expect(rebase(draft({ name: 'Other' }), newer)!.value.steps).toHaveLength(1)
+  })
+
+  it('keeps the steps of a new test case that was made without them', () => {
+    const value = { ...emptyCase('SHOP'), name: 'New', steps: [{ ...newStep(), action: 'Pay' }] }
+    const blank = { action: '', data: '', expected: '', calls: null, locked: [] }
+    const made = detail({ name: 'New', objective: '', labels: [], steps: [blank] })
+    const next = rebase({ revision: '', base: { ...value, steps: [] }, value }, made)!
+    expect(caseChange(next.base, next.value)).toEqual({
+      steps: [{ from: null, action: 'Pay', data: '', expected: '' }],
+    })
+  })
+})
+
+describe('Filling a Zephyr test cycle', () => {
+  const about = (cause: unknown) => cause as { kind: string; message: string }
+  const fill = (tests: string[], add: (test: string) => Promise<void>, stopped = () => false) =>
+    fillCycle(tests, add, about, () => undefined, stopped)
+
+  it('goes on after a test that is refused, and says which', async () => {
+    const add = vi.fn((test: string) =>
+      test === 'T2'
+        ? Promise.reject({ kind: 'other', message: 'Has test data' })
+        : Promise.resolve(),
+    )
+    expect(await fill(['T1', 'T2', 'T3'], add)).toEqual({
+      added: ['T1', 'T3'],
+      left: ['T2'],
+      unsure: [],
+      reason: 'Has test data',
+    })
+  })
+
+  it('stops when it is unclear whether a test was added', async () => {
+    const add = vi.fn(() => Promise.reject({ kind: 'unconfirmed', message: 'Unclear' }))
+    const result = await fill(['T1', 'T2'], add)
+    expect(add).toHaveBeenCalledTimes(1)
+    expect(result).toMatchObject({ added: [], left: ['T2'], unsure: ['T1'] })
+  })
+
+  it('can be stopped', async () => {
+    const add = vi.fn(() => Promise.resolve())
+    const result = await fill(['T1', 'T2'], add, () => add.mock.calls.length > 0)
+    expect(result).toMatchObject({ added: ['T1'], left: ['T2'] })
+  })
+})
+
+it('lists recent Zephyr runs a day at a time', () => {
+  const at = (day: number, hour: number) => new Date(2026, 11, day, hour).toISOString()
+  const groups = groupRecent(
+    [
+      test('S-T1', 'pass', { ended: at(29, 9) }),
+      test('S-T2', 'fail', { ended: at(30, 8) }),
+      test('S-T3', 'pass', { ended: at(30, 9) }),
+      test('S-T4', 'pass', { ended: at(20, 9) }),
+    ],
+    new Date(2026, 11, 30, 12),
+  )
+  expect(groups.map(({ tests }) => tests.map((item) => item.case))).toEqual([
+    ['S-T3', 'S-T2'],
+    ['S-T1'],
+    ['S-T4'],
+  ])
+  expect(groups.map(({ label }) => label).slice(0, 2)).toEqual(['Today', 'Yesterday'])
 })

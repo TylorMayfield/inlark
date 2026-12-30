@@ -176,6 +176,8 @@ pub struct EntryStep {
     pub expected: String,
     /// Another test case whose steps are run here.
     pub calls: Option<String>,
+    /// Which of these have formatting or pictures that a change here would lose.
+    pub locked: Vec<&'static str>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -192,6 +194,33 @@ pub struct EntryDetail {
     pub runs: Vec<Test>,
     pub more_runs: bool,
     pub url: String,
+    /// What to say when saving, so that nobody else's change is written over.
+    pub revision: String,
+    pub state_id: Option<u64>,
+    pub priority_id: Option<u64>,
+    /// Which texts have formatting or pictures that a change here would lose.
+    pub locked: Vec<&'static str>,
+}
+
+/// Instructions written as text.
+#[derive(Clone, Debug)]
+pub(super) struct RawScript {
+    pub kind: String,
+    pub text: String,
+}
+
+impl RawScript {
+    pub fn plain(&self) -> String {
+        if self.kind == "plain" {
+            plain(&self.text).text
+        } else {
+            self.text.trim().to_owned()
+        }
+    }
+
+    pub fn formatted(&self) -> bool {
+        self.kind == "plain" && plain(&self.text).formatted
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -212,6 +241,18 @@ pub(super) struct RawFolder {
     pub parent: Option<u64>,
     pub name: String,
     pub index: i64,
+}
+
+impl RawFolder {
+    pub fn shown(&self, project: &str) -> Folder {
+        Folder {
+            id: self.id,
+            parent: self.parent,
+            name: self.name.clone(),
+            index: self.index,
+            project: project.to_owned(),
+        }
+    }
 }
 
 /// An execution as Zephyr describes it.
@@ -404,6 +445,7 @@ pub(super) fn case_step(value: &Value) -> EntryStep {
             .as_str()
             .and_then(|key| super::case_key(key).ok())
             .map(str::to_owned),
+        locked: Vec::new(),
     }
 }
 

@@ -102,14 +102,72 @@ export type ZephyrCaseDetail = ZephyrCase & {
   objective: string
   precondition: string
   script: string | null
-  steps: { action: string; data: string; expected: string; calls: string | null }[]
+  steps: ZephyrCaseStep[]
   tickets: JiraTicket[]
   hiddenTickets: number
   runs: ZephyrTest[]
   moreRuns: boolean
   url: string
+  /** What to say when saving, so that nobody else's change is written over. */
+  revision: string
+  stateId: number | null
+  priorityId: number | null
+  /** Which texts have formatting or pictures that a change here would lose. */
+  locked: ('objective' | 'precondition' | 'script')[]
 }
-export type ZephyrView = 'mine' | 'cycles' | 'library'
+export type ZephyrCaseStep = {
+  action: string
+  data: string
+  expected: string
+  /** Another test case whose steps are run here. */
+  calls: string | null
+  locked: ('action' | 'data' | 'expected')[]
+}
+/** What to write in a test case. Whatever is left out stays as it is. */
+export type ZephyrCaseChange = {
+  name?: string
+  objective?: string
+  precondition?: string
+  state?: number
+  priority?: number
+  /** 0 takes it out of its folder. */
+  folder?: number
+  labels?: string[]
+  script?: string
+  /** `from` is where a step was before, or null for a new one. */
+  steps?: { from: number | null; action: string; data: string; expected: string }[]
+}
+export type ZephyrSaved = {
+  key: string
+  /** Missing when it was saved but could not be read again. */
+  detail: ZephyrCaseDetail | null
+  /** Set when only a part was saved, with the reason. */
+  problem: string | null
+}
+export type ZephyrCycleDraft = {
+  project: string
+  name: string
+  description: string
+  start: string | null
+  end: string | null
+  folder: number | null
+}
+export type ZephyrRunDraft = {
+  case: string
+  cycle: string
+  status: number
+  comment: string
+  /** When it was run, or null for just now. */
+  ended: string | null
+}
+/** What a project offers to choose from in one of the forms. */
+export type ZephyrOptions = {
+  states: ZephyrStatus[]
+  priorities: { id: number; name: string }[]
+  folders: ZephyrFolder[]
+  results: ZephyrStatus[]
+}
+export type ZephyrView = 'mine' | 'recent' | 'cycles' | 'library'
 
 export type ZephyrServices = {
   status: () => Promise<{ site: string } | null>
@@ -125,5 +183,13 @@ export type ZephyrServices = {
   result: (id: string, status: number) => Promise<ZephyrTestDetail>
   comment: (id: string, text: string) => Promise<ZephyrTestDetail>
   steps: (id: string, changes: ZephyrStepChange[]) => Promise<ZephyrTestDetail>
+  recent: (projects: string[]) => Promise<ZephyrTestList>
+  options: (project: string, form: 'case' | 'cycle' | 'run') => Promise<ZephyrOptions>
+  createCase: (project: string, change: ZephyrCaseChange) => Promise<ZephyrSaved>
+  saveCase: (key: string, revision: string, change: ZephyrCaseChange) => Promise<ZephyrSaved>
+  createCycle: (draft: ZephyrCycleDraft) => Promise<ZephyrCycle>
+  /** Puts a test case in a cycle, for someone to run. */
+  plan: (cycle: string, test: string, assign: boolean) => Promise<void>
+  logRun: (draft: ZephyrRunDraft) => Promise<ZephyrTestDetail>
   open: (url: string) => Promise<void>
 }

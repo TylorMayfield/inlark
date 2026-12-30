@@ -136,6 +136,13 @@ fn main() {
             "zephyr_result",
             "zephyr_comment",
             "zephyr_steps",
+            "zephyr_recent",
+            "zephyr_options",
+            "zephyr_create_case",
+            "zephyr_save_case",
+            "zephyr_create_cycle",
+            "zephyr_plan",
+            "zephyr_log_run",
         ]),
     ))
     .expect("could not configure inlark preview capabilities");

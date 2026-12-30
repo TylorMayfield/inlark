@@ -57,6 +57,12 @@ impl Request {
             ..Self::get(path)
         }
     }
+    pub fn post(path: impl Into<String>, json: Value) -> Self {
+        Self {
+            method: Method::POST,
+            ..Self::put(path, json)
+        }
+    }
     pub fn query(mut self, name: &'static str, value: impl ToString) -> Self {
         self.query.push((name, value.to_string()));
         self

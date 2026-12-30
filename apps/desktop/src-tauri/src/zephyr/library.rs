@@ -1,6 +1,6 @@
 //! Every test case of a project, with its folder and how it last went.
 use super::*;
-use model::{LibraryCase, RawFolder};
+use model::{LibraryCase, RawFolder, RawScript};
 
 const FOLDER_PAGES: usize = 5;
 const RUN_PAGES: usize = 2;
@@ -14,10 +14,19 @@ pub(super) struct Shelf {
     /// There are more test cases than were read.
     more: bool,
     folders: HashMap<u64, RawFolder>,
-    states: Vec<Status>,
-    priorities: Vec<(u64, String)>,
+    pub states: Vec<Status>,
+    pub priorities: Vec<(u64, String)>,
     /// When the folders, states and priorities were read.
     around_at: Option<Instant>,
+}
+
+impl Shelf {
+    pub fn places(&self, project: &str) -> Vec<Folder> {
+        self.folders
+            .values()
+            .map(|folder| folder.shown(project))
+            .collect()
+    }
 }
 
 impl Client<'_> {
@@ -41,7 +50,7 @@ impl Client<'_> {
 
     /// Folders, states and priorities change rarely, so they are only read again after a while, or
     /// when a test case is in a folder that isn't known yet.
-    fn around(&self, project: &str, shelf: &mut Shelf) -> Result<()> {
+    pub(super) fn around(&self, project: &str, shelf: &mut Shelf) -> Result<()> {
         let unknown = shelf
             .cases
             .values()
@@ -98,15 +107,7 @@ impl Client<'_> {
             if cache.shelf.more {
                 library.more.push(project.to_owned());
             }
-            library
-                .folders
-                .extend(cache.shelf.folders.values().map(|folder| Folder {
-                    id: folder.id,
-                    parent: folder.parent,
-                    name: folder.name.clone(),
-                    index: folder.index,
-                    project: project.to_owned(),
-                }));
+            library.folders.extend(cache.shelf.places(project));
             library
                 .cases
                 .extend(self.entries(project, cache.shelf.cases.values(), cache));
@@ -152,20 +153,16 @@ impl Client<'_> {
     pub(super) fn entry(&self, key: &str) -> Result<EntryDetail> {
         let key = case_key(key)?;
         let project = project_of(key);
-        let value = self.get(Request::get(format!("/testcases/{key}")))?;
-        let about = model::library_case(&value).ok_or_else(http::unreadable)?;
-        let case = model::case(&value).ok_or_else(http::unreadable)?;
-        let path = format!("/testcases/{key}/teststeps");
-        let steps: Vec<_> = self
-            .pages(|| Request::get(path.clone()), 5)?
-            .iter()
-            .map(model::case_step)
-            .collect();
-        let script = if steps.is_empty() {
-            self.script(key)?
-        } else {
-            None
-        };
+        let written = self.written(key)?;
+        let about = model::library_case(&written.value).ok_or_else(http::unreadable)?;
+        let case = model::case(&written.value).ok_or_else(http::unreadable)?;
+        let mut locked = write::locked(
+            &written.value,
+            &[("objective", "objective"), ("precondition", "precondition")],
+        );
+        if written.script.as_ref().is_some_and(RawScript::formatted) {
+            locked.push("script");
+        }
         let mut runs = Runs::new();
         self.walk(
             || {
@@ -209,8 +206,12 @@ impl Client<'_> {
             entry,
             objective: case.objective,
             precondition: case.precondition,
-            script,
-            steps,
+            script: written.script.as_ref().map(RawScript::plain),
+            steps: written.steps.iter().map(write::entry_step).collect(),
+            revision: written.revision(),
+            state_id: about.state,
+            priority_id: about.priority,
+            locked,
             hidden_tickets: case.issues.len().saturating_sub(tickets.len()),
             tickets,
             runs: self.tests(&runs, cache),

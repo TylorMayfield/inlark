@@ -51,7 +51,14 @@ export function useShortcuts(
 
 /** Uses the button that is on screen, so a key does nothing the person can't also click. */
 export function pressAction(root: HTMLElement | null, key: string, event: KeyboardEvent) {
-  const action = { s: 'result', c: 'comment', o: 'open' }[key]
+  const action = {
+    s: 'result',
+    c: 'comment',
+    o: 'open',
+    e: 'edit',
+    l: 'log',
+    n: 'new',
+  }[key]
   if (!action || event.repeat) return false
   const control = root?.querySelector<HTMLElement>(`[data-zephyr-action="${action}"]`)
   if (!control) return false

@@ -693,3 +693,397 @@ fn a_test_case_opens_with_its_steps_and_newest_runs_first() {
     assert_eq!(test.entry.folder, Some(8));
     assert!(client.entry("SHOP-T1/../x").is_err());
 }
+
+fn draft(from: Option<usize>, action: &str, expected: &str) -> StepDraft {
+    StepDraft {
+        from,
+        action: action.into(),
+        expected: expected.into(),
+        ..StepDraft::default()
+    }
+}
+
+fn bodies(zephyr: &FakeZephyr) -> usize {
+    lock(&zephyr.sent).iter().filter(|s| s.3.is_some()).count()
+}
+
+/// A test case with details inlark doesn't show, three steps, and formatting in some of them.
+fn written_case() -> FakeZephyr {
+    let mut value = case(1, Some(8));
+    for (name, field) in [
+        ("createdOn", json!("2026-01-01T00:00:00Z")),
+        ("project", json!({ "id": 5 })),
+        ("objective", json!("Cards <b>work</b>")),
+        ("precondition", json!("One<br>Two")),
+        ("estimatedTime", json!(60_000)),
+        ("customFields", json!({ "Team": "Web" })),
+        ("links", json!({ "issues": [] })),
+    ] {
+        value[name] = field;
+    }
+    shelf()
+        .reply("/testcases/SHOP-T1", 200, value)
+        .reply(
+            "/testcases/SHOP-T1/teststeps",
+            200,
+            page_of(vec![
+                json!({ "inline": { "description": "See <img src=\"x\">", "testData": null, "customFields": { "a": 1 } } }),
+                json!({ "inline": null, "testCase": { "self": "x", "testCaseKey": "SHOP-T5" } }),
+                json!({ "inline": { "description": "Pay", "expectedResult": "Paid" } }),
+            ]),
+        )
+        .reply(RUNS, 200, page_of(vec![]))
+        .reply("PUT /testcases/SHOP-T1", 200, Value::Null)
+        .reply("POST /testcases/SHOP-T1/teststeps", 201, json!({ "id": 1 }))
+}
+
+#[test]
+fn saving_a_test_case_sends_back_everything_that_was_not_changed() {
+    let zephyr = written_case();
+    let client = zephyr.client();
+    let before = client.entry("SHOP-T1").unwrap();
+    assert_eq!(before.locked, ["objective"]);
+    assert_eq!(before.steps[0].locked, ["action"]);
+    let change = CaseChange {
+        name: Some(" Pay by card ".into()),
+        objective: Some("Cards work".into()),
+        precondition: Some("One\nTwo".into()),
+        priority: Some(51),
+        folder: Some(0),
+        ..CaseChange::default()
+    };
+    let saved = client
+        .save_case("SHOP-T1", &before.revision, &change)
+        .unwrap();
+    assert!(saved.problem.is_none() && saved.detail.is_some());
+    let sent = zephyr.written("/testcases/SHOP-T1");
+    assert_eq!(sent["name"], "Pay by card");
+    assert_eq!(sent["objective"], "Cards <b>work</b>");
+    assert_eq!(sent["precondition"], "One<br>Two");
+    assert_eq!(sent["priority"], json!({ "id": 51 }));
+    assert_eq!(sent["folder"], Value::Null);
+    assert_eq!(sent["customFields"], json!({ "Team": "Web" }));
+    assert_eq!(sent["estimatedTime"], 60_000);
+    assert_eq!(sent["owner"], json!({ "accountId": "robin" }));
+    assert!(sent.get("createdOn").is_none() && sent.get("links").is_none());
+    assert_eq!(bodies(&zephyr), 1);
+}
+
+#[test]
+fn nothing_is_sent_when_nothing_changed_or_someone_else_was_first() {
+    let zephyr = written_case();
+    let client = zephyr.client();
+    let revision = client.entry("SHOP-T1").unwrap().revision;
+    let same = CaseChange {
+        name: Some("Case 1".into()),
+        folder: Some(8),
+        steps: Some(vec![
+            draft(Some(0), "See [picture]", ""),
+            draft(Some(1), "", ""),
+            draft(Some(2), "Pay", "Paid"),
+        ]),
+        ..CaseChange::default()
+    };
+    client.save_case("SHOP-T1", &revision, &same).unwrap();
+    let error = client
+        .save_case("SHOP-T1", "older", &CaseChange::default())
+        .err()
+        .unwrap();
+    assert!(error.message.contains("while you were editing"));
+    // Text with formatting can't be written over, whatever the form allowed.
+    for lost in [
+        CaseChange {
+            name: Some("New".into()),
+            objective: Some("Other".into()),
+            ..CaseChange::default()
+        },
+        CaseChange {
+            name: Some("New".into()),
+            steps: Some(vec![draft(Some(0), "Other", "")]),
+            ..CaseChange::default()
+        },
+    ] {
+        assert!(client.save_case("SHOP-T1", &revision, &lost).is_err());
+    }
+    assert_eq!(bodies(&zephyr), 0);
+}
+
+#[test]
+fn steps_are_added_to_the_end_or_replaced_with_the_rest_intact() {
+    let path = "/testcases/SHOP-T1/teststeps";
+    let zephyr = written_case();
+    let client = zephyr.client();
+    let revision = client.entry("SHOP-T1").unwrap().revision;
+    let mut steps = vec![
+        draft(Some(0), "See [picture]", ""),
+        draft(Some(1), "", ""),
+        draft(Some(2), "Pay", "Paid"),
+        draft(None, "Leave <now>", ""),
+    ];
+    let save = |steps: &[StepDraft]| {
+        client.save_case(
+            "SHOP-T1",
+            &revision,
+            &CaseChange {
+                steps: Some(steps.to_vec()),
+                ..CaseChange::default()
+            },
+        )
+    };
+    save(&steps).unwrap();
+    assert_eq!(
+        zephyr.written(path),
+        json!({ "mode": "APPEND", "items": [{ "inline": {
+            "description": "Leave &lt;now&gt;", "testData": "", "expectedResult": "" } }] })
+    );
+    steps.swap(0, 2);
+    save(&steps[..3]).unwrap();
+    assert_eq!(
+        zephyr.written(path),
+        json!({ "mode": "OVERWRITE", "items": [
+            { "inline": { "description": "Pay", "expectedResult": "Paid" } },
+            { "testCase": { "testCaseKey": "SHOP-T5" } },
+            { "inline": { "description": "See <img src=\"x\">", "customFields": { "a": 1 } } },
+        ]})
+    );
+    let sent = bodies(&zephyr);
+    assert!(save(&[]).is_err());
+    assert!(save(&[draft(Some(2), "Pay", "Paid"), draft(Some(2), "Pay", "Paid")]).is_err());
+    assert!(save(&vec![draft(None, "x", ""); 101]).is_err());
+    assert_eq!(bodies(&zephyr), sent);
+}
+
+#[test]
+fn a_half_saved_test_case_says_which_half() {
+    let zephyr = written_case();
+    lock(&zephyr.replies).insert(
+        "POST /testcases/SHOP-T1/teststeps".into(),
+        [(400, json!({ "message": "Step field is required" }))].into(),
+    );
+    let client = zephyr.client();
+    let revision = client.entry("SHOP-T1").unwrap().revision;
+    let mut change = CaseChange {
+        name: Some("New".into()),
+        steps: Some(vec![draft(Some(2), "Pay", "Paid")]),
+        ..CaseChange::default()
+    };
+    let saved = client.save_case("SHOP-T1", &revision, &change).unwrap();
+    let problem = saved.problem.unwrap();
+    assert!(problem.contains("details were saved") && problem.contains("Step field is required"));
+    change.name = None;
+    assert!(client.save_case("SHOP-T1", &revision, &change).is_err());
+}
+
+#[test]
+fn a_script_opens_and_is_saved_in_its_own_format() {
+    let zephyr = shelf()
+        .reply("/testcases/SHOP-T1", 200, case(1, None))
+        .reply("/testcases/SHOP-T1/teststeps", 422, Value::Null)
+        .reply(
+            "/testcases/SHOP-T1/testscript",
+            200,
+            json!({ "type": "bdd", "text": "Given <a> card" }),
+        )
+        .reply(RUNS, 200, page_of(vec![]))
+        .reply(
+            "POST /testcases/SHOP-T1/testscript",
+            201,
+            json!({ "id": 1 }),
+        );
+    let client = zephyr.client();
+    let test = client.entry("SHOP-T1").unwrap();
+    assert_eq!(test.script.as_deref(), Some("Given <a> card"));
+    assert!(test.locked.is_empty());
+    let change = CaseChange {
+        script: Some("Given <b> cards\nThen pay".into()),
+        ..CaseChange::default()
+    };
+    client
+        .save_case("SHOP-T1", &test.revision, &change)
+        .unwrap();
+    assert_eq!(
+        zephyr.written("/testcases/SHOP-T1/testscript"),
+        json!({ "type": "bdd", "text": "Given <b> cards\nThen pay" })
+    );
+    // Steps would silently remove the script.
+    let steps = CaseChange {
+        steps: Some(vec![draft(None, "x", "")]),
+        ..CaseChange::default()
+    };
+    assert!(client.save_case("SHOP-T1", &test.revision, &steps).is_err());
+}
+
+/// `shelf`, with the state names in the order this form asks for them.
+fn new_case() -> FakeZephyr {
+    let zephyr = written_case();
+    lock(&zephyr.replies).insert(
+        "/statuses".into(),
+        [(200, page_of(vec![json!({ "id": 40, "name": "Approved" })]))].into(),
+    );
+    zephyr.reply("POST /testcases", 201, json!({ "id": 1, "key": "SHOP-T1" }))
+}
+
+#[test]
+fn a_new_test_case_is_mine_and_gets_its_steps() {
+    let zephyr = new_case();
+    let change = CaseChange {
+        name: Some("Pay later".into()),
+        objective: Some("A & B".into()),
+        state: Some(40),
+        priority: Some(50),
+        folder: Some(8),
+        steps: Some(vec![draft(None, "Pay", "Paid")]),
+        ..CaseChange::default()
+    };
+    let saved = zephyr.client().create_case("SHOP", &change).unwrap();
+    assert_eq!((saved.key.as_str(), saved.problem), ("SHOP-T1", None));
+    assert_eq!(
+        zephyr.written("/testcases"),
+        json!({
+            "projectKey": "SHOP", "name": "Pay later", "ownerId": "me-1", "objective": "A &amp; B",
+            "statusName": "Approved", "priorityName": "High", "folderId": 8
+        })
+    );
+    assert_eq!(
+        zephyr.written("/testcases/SHOP-T1/teststeps")["mode"],
+        "OVERWRITE"
+    );
+
+    let count = bodies(&zephyr);
+    let unknown = CaseChange {
+        state: Some(99),
+        ..change.clone()
+    };
+    assert!(zephyr.client().create_case("SHOP", &unknown).is_err());
+    let nameless = CaseChange {
+        name: Some(" ".into()),
+        ..change
+    };
+    assert!(zephyr.client().create_case("SHOP", &nameless).is_err());
+    assert_eq!(bodies(&zephyr), count);
+}
+
+#[test]
+fn a_new_test_case_is_never_made_twice() {
+    let change = CaseChange {
+        name: Some("Pay later".into()),
+        steps: Some(vec![draft(None, "Pay", "")]),
+        ..CaseChange::default()
+    };
+    let zephyr = new_case();
+    lock(&zephyr.replies).insert(
+        "POST /testcases/SHOP-T1/teststeps".into(),
+        [(500, Value::Null)].into(),
+    );
+    let saved = zephyr.client().create_case("SHOP", &change).unwrap();
+    assert!(saved.problem.unwrap().contains("SHOP-T1 was created"));
+
+    for answer in [(503, Value::Null), (201, json!({}))] {
+        let zephyr = new_case();
+        lock(&zephyr.replies).insert("POST /testcases".into(), [answer].into());
+        let error = zephyr.client().create_case("SHOP", &change).err().unwrap();
+        assert_eq!(error.kind, ErrorKind::Unconfirmed);
+        assert!(error.message.contains("may have been saved"));
+        assert_eq!(bodies(&zephyr), 1);
+    }
+}
+
+#[test]
+fn a_new_cycle_is_shown_at_once_and_filled_with_tests() {
+    let zephyr = shop()
+        .reply(
+            "POST /testcycles",
+            201,
+            json!({ "id": 8, "key": "SHOP-R8" }),
+        )
+        .reply("POST /testexecutions", 201, json!({ "id": 40 }));
+    let client = zephyr.client();
+    let cycle = |start: &str, end: &str| CycleDraft {
+        project: "SHOP".into(),
+        name: "Release 13".into(),
+        description: String::new(),
+        start: Some(start.into()),
+        end: Some(end.into()),
+        folder: None,
+    };
+    let made = client
+        .create_cycle(&cycle(
+            "2027-01-04T00:00:00.000-05:00",
+            "2027-01-08T12:00:00Z",
+        ))
+        .unwrap();
+    assert!(made.owned);
+    assert_eq!(made.key, "SHOP-R8");
+    assert_eq!(
+        zephyr.written("/testcycles"),
+        json!({
+            "projectKey": "SHOP", "name": "Release 13", "ownerId": "me-1",
+            "plannedStartDate": "2027-01-04T05:00:00Z", "plannedEndDate": "2027-01-08T12:00:00Z"
+        })
+    );
+    assert!(client
+        .create_cycle(&cycle("2027-01-08T00:00:00Z", "2027-01-04T00:00:00Z"))
+        .is_err());
+
+    client.plan("SHOP-R8", "SHOP-T1", true).unwrap();
+    assert_eq!(
+        zephyr.written("/testexecutions"),
+        json!({
+            "projectKey": "SHOP", "testCaseKey": "SHOP-T1", "testCycleKey": "SHOP-R8",
+            "statusName": "Not Executed", "assignedToId": "me-1", "automated": false
+        })
+    );
+    assert!(client.plan("SHOP-R8", "APP-T1", true).is_err());
+}
+
+#[test]
+fn a_run_is_logged_for_the_time_it_happened() {
+    let zephyr = shop_test().reply("POST /testexecutions", 201, json!({ "id": 21 }));
+    let client = zephyr.client();
+    let log = |status, ended: Option<String>| RunDraft {
+        case: "SHOP-T1".into(),
+        cycle: "SHOP-R7".into(),
+        status,
+        comment: "Slow & steady".into(),
+        ended,
+    };
+    let yesterday = time(-86_400);
+    let test = client.log_run(&log(3, Some(yesterday.clone()))).unwrap();
+    assert_eq!(test.test.id, "21");
+    assert_eq!(
+        zephyr.written("/testexecutions"),
+        json!({
+            "projectKey": "SHOP", "testCaseKey": "SHOP-T1", "testCycleKey": "SHOP-R7",
+            "statusName": "Fail", "executedById": "me-1", "assignedToId": "me-1",
+            "automated": false, "actualEndDate": yesterday, "comment": "Slow &amp; steady"
+        })
+    );
+    let count = bodies(&zephyr);
+    assert!(client.log_run(&log(1, None)).is_err());
+    assert!(client.log_run(&log(5, None)).is_err());
+    assert!(client.log_run(&log(2, Some(time(86_400)))).is_err());
+    assert_eq!(bodies(&zephyr), count);
+}
+
+#[test]
+fn recent_runs_are_everyones_and_newest_first() {
+    let mut old = run(23, 3, 2, "me-1");
+    old["actualEndDate"] = json!(time(-30 * 86_400));
+    let mut newest = run(24, 4, 3, "robin");
+    newest["actualEndDate"] = json!(time(-60));
+    let zephyr = shop().reply(
+        RUNS,
+        200,
+        page_of(vec![
+            run(21, 1, 1, "me-1"),
+            run(22, 2, 2, "robin"),
+            old,
+            newest,
+        ]),
+    );
+    let client = zephyr.client();
+    let list = client.recent(&["SHOP".into()]).unwrap();
+    let shown: Vec<_> = list.tests.iter().map(|test| test.id.as_str()).collect();
+    assert_eq!(shown, ["24", "22"]);
+    assert_eq!(list.days, Some(14));
+}

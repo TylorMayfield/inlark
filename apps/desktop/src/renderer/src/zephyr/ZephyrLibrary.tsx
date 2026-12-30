@@ -6,7 +6,7 @@ import {
   MenuCheckboxItem,
   Notice,
 } from '@inlark/ui'
-import { ChevronDown, Folder, Search, TestTube } from '@inlark/ui/icons'
+import { ChevronDown, Folder, PencilEdit, Play, Plus, Search, TestTube } from '@inlark/ui/icons'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { useDeferredValue, useEffect, useMemo, useRef } from 'react'
 import { copyContextText } from '../ContextMenus'
@@ -15,8 +15,9 @@ import { jiraError } from '../jira/model'
 import { MailListLoading } from '../LoadingStates'
 import { shortDate } from '../mail-date'
 import { ScreenHeader } from '../ScreenHeader'
+import { CaseEditor, newCase } from './CaseEditor'
 import { CaseView } from './CaseView'
-import type { ZephyrCase } from './contracts'
+import type { ZephyrCase, ZephyrFolder } from './contracts'
 import {
   facets,
   filterCases,
@@ -49,7 +50,8 @@ export function ZephyrLibraryScreen({
 }) {
   const zephyr = useZephyr()
   const { selected, select, run, openRun, folder, openFolder, filters, setFilters } = zephyr
-  const { filter, setFilter } = zephyr
+  const { filter, setFilter, editing, setEditing } = zephyr
+  const wide = !selected && !editing
   const root = useRef<HTMLDivElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const field = useRef<HTMLInputElement>(null)
@@ -89,7 +91,7 @@ export function ZephyrLibraryScreen({
   const virtual = useVirtualizer({
     count: rows.length,
     getScrollElement: () => list.current,
-    estimateSize: (index) => ('item' in rows[index]! ? (selected ? 58 : 38) : 38),
+    estimateSize: (index) => ('item' in rows[index]! ? (wide ? 38 : 58) : 38),
     getItemKey: (index) => {
       const row = rows[index]!
       return 'item' in row ? row.item.key : row.place.key
@@ -129,7 +131,8 @@ export function ZephyrLibraryScreen({
   }
   useShortcuts(active, field, (key, event) => {
     if (key === 'escape') {
-      if (run) openRun('')
+      if (editing) setEditing('')
+      else if (run) openRun('')
       else if (selected) close()
       else if (filter) setFilter('')
       else return false
@@ -137,7 +140,7 @@ export function ZephyrLibraryScreen({
       const direction = key === 'j' ? 1 : -1
       const from = selected ? indexOf(selected) : -1
       openAt(nextFrom(from < 0 && direction < 0 ? rows.length : from, direction))
-    } else return !!selected && pressAction(root.current, key, event)
+    } else return (key === 'n' || !!selected) && pressAction(root.current, key, event)
     return true
   })
   useEffect(() => {
@@ -159,7 +162,7 @@ export function ZephyrLibraryScreen({
     <div
       ref={root}
       className="jira-split zephyr-library"
-      data-open={!!selected || undefined}
+      data-open={!wide || undefined}
       data-folders={all.length > 1 || undefined}
     >
       {all.length > 1 && (
@@ -194,7 +197,22 @@ export function ZephyrLibraryScreen({
           }
           bordered={false}
         >
-          <Refresh updatedAt={library.dataUpdatedAt} fetching={library.isFetching} />
+          <div className="flex shrink-0 items-center gap-1.5">
+            <Refresh updatedAt={library.dataUpdatedAt} fetching={library.isFetching} />
+            {!!projects.chosen?.length && (
+              <Button
+                size="small"
+                data-zephyr-action="new"
+                title="New test case (N)"
+                onClick={() => {
+                  select('')
+                  setEditing(newCase)
+                }}
+              >
+                <Plus size={13} aria-hidden /> New
+              </Button>
+            )}
+          </div>
         </ScreenHeader>
         <div className="jira-tools">
           <FilterField
@@ -320,7 +338,15 @@ export function ZephyrLibraryScreen({
         </div>
       </section>
       <div className="jira-reader">
-        {run ? (
+        {editing ? (
+          <CaseEditor
+            id={editing}
+            account={account}
+            projects={projects.chosen ?? none}
+            place={startIn(folder, folders, projects.chosen ?? none)}
+            close={() => setEditing('')}
+          />
+        ) : run ? (
           <TestView
             key={run}
             id={run}
@@ -346,6 +372,14 @@ export function ZephyrLibraryScreen({
       </div>
     </div>
   )
+}
+
+/** Where a new test case goes unless the person says otherwise: the folder they are looking at. */
+function startIn(folder: string, folders: ZephyrFolder[], projects: string[]) {
+  const [kind, id = ''] = folder.split(':')
+  const known = kind === 'folder' && folders.find((item) => String(item.id) === id)
+  if (known) return { project: known.project, folder: id }
+  return { project: projects.includes(id) ? id : (projects[0] ?? ''), folder: '0' }
 }
 
 function FolderRow({
@@ -484,12 +518,26 @@ function CaseRow({
   current: boolean
   open: () => void
 }) {
+  const { setForm, setEditing } = useZephyr()
   const owner = item.owner?.me ? 'You' : item.owner?.name
   return (
     <ContextMenuTarget
       label="Test case actions"
       items={[
         { label: 'Open test case', icon: <TestTube size={14} />, onSelect: open },
+        {
+          label: 'Log a run',
+          icon: <Play size={14} />,
+          onSelect: () => setForm({ kind: 'run', test: { key: item.key, name: item.name } }),
+        },
+        {
+          label: 'Edit',
+          icon: <PencilEdit size={14} />,
+          onSelect: () => {
+            open()
+            setEditing(item.key)
+          },
+        },
         { separator: true },
         { label: 'Copy key', onSelect: () => copyContextText(item.key) },
       ]}

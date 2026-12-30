@@ -1,4 +1,4 @@
-import { Folder, List, UserRound, type IconComponent } from '@inlark/ui/icons'
+import { Folder, List, Play, UserRound, type IconComponent } from '@inlark/ui/icons'
 import { SidebarItem } from '../native-mail/navigation/WorkspaceSidebar'
 import type { ZephyrView } from './contracts'
 import { toRun } from './model'
@@ -6,6 +6,7 @@ import { useMyTests, useZephyr, useZephyrKey } from './runtime'
 
 export const zephyrViews: { id: ZephyrView; label: string; icon: IconComponent }[] = [
   { id: 'mine', label: 'My tests', icon: UserRound },
+  { id: 'recent', label: 'Recent runs', icon: Play },
   { id: 'cycles', label: 'Test cycles', icon: List },
   { id: 'library', label: 'All tests', icon: Folder },
 ]

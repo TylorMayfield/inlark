@@ -5,6 +5,8 @@ import { jiraError } from '../jira/model'
 import { useJiraAccount } from '../jira/runtime'
 import type {
   ZephyrCaseDetail,
+  ZephyrCycle,
+  ZephyrCycleList,
   ZephyrCycleTests,
   ZephyrLibrary,
   ZephyrServices,
@@ -13,7 +15,7 @@ import type {
   ZephyrView,
 } from './contracts'
 import { recordLast, type ZephyrFilters } from './library'
-import { chosenProjects, replaceTest } from './model'
+import { addTest, chosenProjects, replaceTest } from './model'
 
 const stored = (key: string) => {
   try {
@@ -39,10 +41,28 @@ export const draft = {
     store(`zephyr-draft:${site}:${test}:${field}`, text),
 }
 
+/** What was chosen last time, where that is usually right again. */
+export const remembered = {
+  read: (site: string, what: string) => stored(`zephyr-last:${site}:${what}`),
+  write: (site: string, what: string, value: string) => store(`zephyr-last:${site}:${what}`, value),
+}
+
+/** The dialog that is open. */
+export type ZephyrForm =
+  | { kind: 'cycle' }
+  | { kind: 'fill'; cycle: { key: string; name: string } }
+  | { kind: 'run'; test?: { key: string; name: string } }
+
 const projectsKey = (account: JiraAccount) => `zephyr-projects:${account.site}:${account.id}`
 
 /** Zephyr limits how often it may be asked, so lists are renewed calmly. */
 const calm = { staleTime: 5 * 60_000, refetchInterval: 10 * 60_000 }
+
+/** Lists that are about this project. Their keys end with the projects they show. */
+const showsProject =
+  (project: string) =>
+  ({ queryKey }: { queryKey: readonly unknown[] }) =>
+    Array.isArray(queryKey[3]) && queryKey[3].includes(project)
 
 function useZephyrState(services: ZephyrServices) {
   // Like tickets, tests are company data and stay in memory only.
@@ -59,13 +79,17 @@ function useZephyrState(services: ZephyrServices) {
   )
   const [view, showView] = useState<ZephyrView>(() => {
     const last = stored('zephyr-view')
-    return last === 'cycles' || last === 'library' ? last : 'mine'
+    return last === 'cycles' || last === 'library' || last === 'recent' ? last : 'mine'
   })
   const [cycle, showCycle] = useState('')
   const [selected, setSelected] = useState('')
   /** A run opened from its test case. */
   const [run, openRun] = useState('')
   const [folder, openFolder] = useState('')
+  /** The key of the test case being written, or 'new'. */
+  const [editing, setEditing] = useState('')
+  const [form, setForm] = useState<ZephyrForm | null>(null)
+  const [onlyMine, setOnlyMine] = useState(false)
   const [filters, setFilters] = useState<ZephyrFilters>({})
   const [filter, setFilter] = useState('')
   const [replacing, setReplacing] = useState(false)
@@ -74,6 +98,7 @@ function useZephyrState(services: ZephyrServices) {
   const select = useCallback((id: string) => {
     setSelected(id)
     openRun('')
+    setEditing('')
   }, [])
   const openCycle = useCallback(
     (key: string) => {
@@ -111,6 +136,7 @@ function useZephyrState(services: ZephyrServices) {
       openCycle('')
       openFolder('')
       setFilters({})
+      setForm(null)
       setReplacing(false)
       client.setQueryData(['key'], key)
     },
@@ -122,6 +148,10 @@ function useZephyrState(services: ZephyrServices) {
       client.setQueryData(['test', site, test.id], test)
       client.setQueriesData<ZephyrTestList>(
         { queryKey: ['mine'] },
+        (list) => list && { ...list, tests: replaceTest(list.tests, test) },
+      )
+      client.setQueriesData<ZephyrTestList>(
+        { queryKey: ['recent'] },
         (list) => list && { ...list, tests: replaceTest(list.tests, test) },
       )
       client.setQueriesData<ZephyrCycleTests>(
@@ -139,8 +169,68 @@ function useZephyrState(services: ZephyrServices) {
     },
     [client],
   )
+  /** Shows a saved or new test case everywhere at once. */
+  const caseSaved = useCallback(
+    (site: string, detail: ZephyrCaseDetail) => {
+      client.setQueryData(['case', site, detail.key], detail)
+      client.setQueriesData<ZephyrLibrary>(
+        { queryKey: ['library'], predicate: showsProject(detail.project) },
+        (list) => {
+          if (!list) return list
+          const known = list.cases.some((item) => item.key === detail.key)
+          return {
+            ...list,
+            cases: known
+              ? list.cases.map((item) => (item.key === detail.key ? detail : item))
+              : [...list.cases, detail],
+          }
+        },
+      )
+    },
+    [client],
+  )
+  const cycleCreated = useCallback(
+    (cycle: ZephyrCycle) =>
+      client.setQueriesData<ZephyrCycleList>(
+        { queryKey: ['cycles'], predicate: showsProject(cycle.project) },
+        (list) => list && { ...list, cycles: [...list.cycles, cycle] },
+      ),
+    [client],
+  )
+  /** Tests were added to a cycle, which changes what is to run. */
+  const cycleFilled = useCallback(() => {
+    void client.invalidateQueries({ queryKey: ['cycle'] })
+    void client.invalidateQueries({ queryKey: ['mine'] })
+    void client.invalidateQueries({ queryKey: ['case'] })
+  }, [client])
+  const runLogged = useCallback(
+    (site: string, test: ZephyrTestDetail) => {
+      changed(site, test)
+      client.setQueriesData<ZephyrTestList>(
+        { queryKey: ['recent'], predicate: showsProject(test.project) },
+        (list) => (list && test.ended ? { ...list, tests: addTest(list.tests, test) } : list),
+      )
+      client.setQueryData<ZephyrCaseDetail>(
+        ['case', site, test.case],
+        (item) => item && { ...item, runs: addTest(item.runs, test) },
+      )
+      void client.invalidateQueries({ queryKey: ['cycle'] })
+      void client.invalidateQueries({ queryKey: ['mine'] })
+    },
+    [client, changed],
+  )
   return useMemo(
     () => ({
+      editing,
+      setEditing,
+      form,
+      setForm,
+      onlyMine,
+      setOnlyMine,
+      caseSaved,
+      cycleCreated,
+      cycleFilled,
+      runLogged,
       services,
       client,
       view,
@@ -166,6 +256,13 @@ function useZephyrState(services: ZephyrServices) {
       changed,
     }),
     [
+      editing,
+      form,
+      onlyMine,
+      caseSaved,
+      cycleCreated,
+      cycleFilled,
+      runLogged,
       services,
       client,
       view,
@@ -253,6 +350,33 @@ export function useMyTests(account: JiraAccount | null) {
       queryFn: () => services.mine(chosen!),
       enabled: !!chosen?.length,
       ...calm,
+    },
+    client,
+  )
+}
+
+export function useRecent(account: JiraAccount, enabled: boolean) {
+  const { client, services } = useZephyr()
+  const { chosen } = useProjects(account)
+  return useQuery(
+    {
+      queryKey: ['recent', account.site, account.id, chosen],
+      queryFn: () => services.recent(chosen!),
+      enabled: enabled && !!chosen?.length,
+      ...calm,
+    },
+    client,
+  )
+}
+
+export function useOptions(account: JiraAccount, project: string, form: 'case' | 'cycle' | 'run') {
+  const { client, services } = useZephyr()
+  return useQuery(
+    {
+      queryKey: ['options', account.site, project, form],
+      queryFn: () => services.options(project, form),
+      staleTime: 30 * 60_000,
+      enabled: !!project,
     },
     client,
   )

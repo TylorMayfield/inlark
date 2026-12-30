@@ -280,6 +280,19 @@ HTML in Zephyr and plain text here; text with formatting is shown but can't be c
 is lost. A change whose result is unknown is reported as unconfirmed and never repeated. Unsaved
 text stays in local storage.
 
+`zephyr/write.rs` creates and changes test cases, cycles and runs. Nothing is sent again by itself:
+when an answer is lost, the person is told to look before trying again. Zephyr clears every field an
+update leaves out, so `Client::save_case` reads the test case, refuses when it is no longer the
+version the person saw (`revision`), and sends the whole object back with only their changes. The
+editor then carries what they typed over to the new version (`zephyr/forms.ts`), unless both changed
+the steps. Steps are saved separately, so a test case can be saved while its steps are not; the
+editor says so. A cycle is filled one test at a time, at most 100 at once, and what is left stays
+chosen when something fails. Unsaved forms are kept on this computer until they are saved or
+discarded.
+
+"Recent runs" covers 14 days. It shows only the newest run of a test in each cycle, because that is
+all Zephyr lists without reading every run ever made.
+
 The addresses behind "Open in browser" are not documented by Zephyr; `zephyr::page` is the only
 place that builds them.
 

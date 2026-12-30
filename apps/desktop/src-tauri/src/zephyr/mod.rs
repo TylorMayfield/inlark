@@ -10,12 +10,14 @@ mod model;
 #[cfg(test)]
 mod tests;
 mod text;
+mod write;
 
 pub use credentials::{Connection, CredentialStore};
 pub use model::{
     Cycle, CycleList, CycleName, CycleTests, Entry, EntryDetail, EntryStep, Failed, Folder,
     Library, Outcome, Project, Status, Step, Test, TestDetail, TestList,
 };
+pub use write::{CaseChange, CycleDraft, Form, Options, Priority, RunDraft, Saved, StepDraft};
 
 use crate::jira::{
     Account, Error, ErrorKind, JiraState, Person, Result, Ticket, TicketQuery, View,
@@ -23,7 +25,7 @@ use crate::jira::{
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use chrono::{DateTime, Utc};
 use http::{Region, Request, Transport, ZephyrHttp};
-use model::{Case, Execution, RawCycle, RawStep};
+use model::{Case, Execution, RawCycle, RawScript, RawStep};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -147,6 +149,8 @@ struct ProjectCache {
     cycles_synced: Option<Synced>,
     mine: Runs,
     mine_synced: Option<Synced>,
+    /// Finished lately, by anyone.
+    recent: Runs,
     /// The newest result of every test case, whoever it was for.
     latest: HashMap<String, Latest>,
     shelf: library::Shelf,
@@ -274,6 +278,34 @@ impl ZephyrState {
 
     pub fn entry(&self, key: &str) -> Result<EntryDetail> {
         self.client()?.entry(key)
+    }
+
+    pub fn recent(&self, projects: &[String]) -> Result<TestList> {
+        self.client()?.recent(projects)
+    }
+
+    pub fn options(&self, project: &str, form: Form) -> Result<Options> {
+        self.client()?.options(project, form)
+    }
+
+    pub fn create_case(&self, project: &str, change: &CaseChange) -> Result<Saved> {
+        self.client()?.create_case(project, change)
+    }
+
+    pub fn save_case(&self, key: &str, revision: &str, change: &CaseChange) -> Result<Saved> {
+        self.client()?.save_case(key, revision, change)
+    }
+
+    pub fn create_cycle(&self, draft: &CycleDraft) -> Result<Cycle> {
+        self.client()?.create_cycle(draft)
+    }
+
+    pub fn plan(&self, cycle: &str, case: &str, assign: bool) -> Result<()> {
+        self.client()?.plan(cycle, case, assign)
+    }
+
+    pub fn log_run(&self, draft: &RunDraft) -> Result<TestDetail> {
+        self.client()?.log_run(draft)
     }
 
     pub fn test(&self, id: &str) -> Result<TestDetail> {
@@ -459,13 +491,28 @@ impl Client<'_> {
 
     /// Reads numbered pages, for the few lists that have no other kind.
     fn pages(&self, request: impl Fn() -> Request, most: usize) -> Result<Vec<Value>> {
+        self.pages_unless(request, most, None)
+    }
+
+    /// The same, where one answer stands for there being no such list.
+    fn pages_unless(
+        &self,
+        request: impl Fn() -> Request,
+        most: usize,
+        none: Option<u16>,
+    ) -> Result<Vec<Value>> {
         let mut found = Vec::new();
         for _ in 0..most {
-            let page = self.get(
+            let response = self.send(
                 request()
                     .query("maxResults", PAGE)
                     .query("startAt", found.len()),
             )?;
+            if none == Some(response.status) {
+                break;
+            }
+            response.check()?;
+            let page = response.json()?;
             let before = found.len();
             found.extend(model::values(&page).cloned());
             let last = page["isLast"] == true
@@ -649,11 +696,14 @@ impl Client<'_> {
             mine_synced,
             latest,
             results,
+            recent,
             ..
         } = cache;
+        let fresh = time(-RECENT_DAYS * 86_400);
         self.sync(mine_synced, |since, full| {
             let mut found = if full { Runs::new() } else { mine.clone() };
             let mut last = if full { HashMap::new() } else { latest.clone() };
+            let mut done = if full { Runs::new() } else { recent.clone() };
             let whole = self.walk(
                 || {
                     Request::get("/testexecutions/nextgen")
@@ -665,12 +715,16 @@ impl Client<'_> {
                 |value| {
                     if let Some(run) = model::execution(value) {
                         keep_latest(&mut last, &run, results);
+                        keep_newest(&mut done, run.clone(), |run| {
+                            is_recent(run, results, &fresh)
+                        });
                         keep_newest(&mut found, run, |run| self.is_mine(run));
                     }
                 },
             )?;
             *mine = found;
             *latest = last;
+            *recent = done;
             Ok(whole)
         })
     }
@@ -713,23 +767,32 @@ impl Client<'_> {
         let failed = self.each_project(projects, &mut |project, cache| {
             self.statuses(project, cache)?;
             self.sync_cycles(project, cache)?;
-            cycles.extend(cache.cycles.values().map(|cycle| Cycle {
-                url: page(
-                    &self.connection.site,
-                    project,
-                    &format!("testCycle/{}", cycle.key),
-                ),
-                key: cycle.key.clone(),
-                name: cycle.name.clone(),
-                project: project.to_owned(),
-                status: cycle.status.map(|id| status(&cache.cycle_states, id)),
-                owned: cycle.owner.as_deref() == Some(&self.me.id),
-                start: cycle.start.clone(),
-                end: cycle.end.clone(),
-            }));
+            cycles.extend(
+                cache
+                    .cycles
+                    .values()
+                    .map(|cycle| self.shown_cycle(project, cycle, cache)),
+            );
             Ok(())
         })?;
         Ok(CycleList { cycles, failed })
+    }
+
+    fn shown_cycle(&self, project: &str, cycle: &RawCycle, cache: &ProjectCache) -> Cycle {
+        Cycle {
+            url: page(
+                &self.connection.site,
+                project,
+                &format!("testCycle/{}", cycle.key),
+            ),
+            key: cycle.key.clone(),
+            name: cycle.name.clone(),
+            project: project.to_owned(),
+            status: cycle.status.map(|id| status(&cache.cycle_states, id)),
+            owned: cycle.owner.as_deref() == Some(&self.me.id),
+            start: cycle.start.clone(),
+            end: cycle.end.clone(),
+        }
     }
 
     /// One project the person can't open must not hide the others.
@@ -953,19 +1016,21 @@ impl Client<'_> {
 
     /// Instructions written as text. A test with steps, or without either, has none.
     fn script(&self, case: &str) -> Result<Option<String>> {
+        Ok(self.raw_script(case)?.map(|script| script.plain()))
+    }
+
+    fn raw_script(&self, case: &str) -> Result<Option<RawScript>> {
         let response = self.send(Request::get(format!("/testcases/{case}/testscript")))?;
         if response.status == 404 {
             return Ok(None);
         }
         response.check()?;
         let script = response.json()?;
-        let text = script["text"].as_str().unwrap_or_default();
-        let text = if script["type"] == "plain" {
-            text::plain(text).text
-        } else {
-            text.trim().to_owned()
+        let script = RawScript {
+            kind: script["type"].as_str().unwrap_or("bdd").to_owned(),
+            text: script["text"].as_str().unwrap_or_default().to_owned(),
         };
-        Ok((!text.is_empty()).then_some(text))
+        Ok((!script.plain().is_empty()).then_some(script))
     }
 
     fn test(&self, id: &str) -> Result<TestDetail> {
@@ -1007,6 +1072,10 @@ impl Client<'_> {
             keep_newest(&mut cache.mine, run.clone(), |run| self.is_mine(run));
             let known: &mut ProjectCache = cache;
             keep_latest(&mut known.latest, run, &known.results);
+            let fresh = time(-RECENT_DAYS * 86_400);
+            keep_newest(&mut known.recent, run.clone(), |run| {
+                is_recent(run, &known.results, &fresh)
+            });
         }
         let test = self
             .tests(std::slice::from_ref(run), cache)
@@ -1048,8 +1117,7 @@ impl Client<'_> {
     }
 
     /// Zephyr takes results by name, and only those of the test's own project.
-    fn choice(&self, run: &Execution, id: u64) -> Result<Status> {
-        let project = project_of(&run.case);
+    fn choice(&self, project: &str, id: u64) -> Result<Status> {
         let cache = self.project(project);
         let cache = &mut lock(&cache);
         self.statuses(project, cache)?;
@@ -1075,7 +1143,7 @@ impl Client<'_> {
 
     fn set_result(&self, id: &str, choice: u64) -> Result<TestDetail> {
         let run = self.execution(id)?;
-        let choice = self.choice(&run, choice)?;
+        let choice = self.choice(project_of(&run.case), choice)?;
         // Left out, Zephyr may take the result for one from an automated run.
         let mut body = json!({ "statusName": choice.name, "automated": false });
         if !matches!(choice.outcome, Outcome::Todo | Outcome::Active) {
@@ -1111,7 +1179,10 @@ impl Client<'_> {
             ));
         }
         for change in changes {
-            let choice = change.status.map(|id| self.choice(&run, id)).transpose()?;
+            let choice = change
+                .status
+                .map(|id| self.choice(project_of(&run.case), id))
+                .transpose()?;
             let target = steps
                 .get_mut(change.index)
                 .filter(|found| found.id.map(|id| id.to_string()) == change.step)
@@ -1173,6 +1244,11 @@ fn keep_newest(runs: &mut Runs, run: Execution, wanted: impl Fn(&Execution) -> b
     } else {
         runs.remove(&key);
     }
+}
+
+fn is_recent(run: &Execution, results: &[Status], since: &str) -> bool {
+    status(results, run.status).outcome != Outcome::Todo
+        && run.ended.as_deref().is_some_and(|ended| ended >= since)
 }
 
 /// A test that is only planned has no result yet, so the one before it still counts.

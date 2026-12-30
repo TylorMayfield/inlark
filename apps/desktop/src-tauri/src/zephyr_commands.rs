@@ -2,8 +2,8 @@
 use inlark_tauri_preview::{
     jira::{Error, Result},
     zephyr::{
-        Connected, CycleList, CycleTests, EntryDetail, Library, Project, StepChange, TestDetail,
-        TestList, ZephyrState,
+        CaseChange, Connected, Cycle, CycleDraft, CycleList, CycleTests, EntryDetail, Form,
+        Library, Options, Project, RunDraft, Saved, StepChange, TestDetail, TestList, ZephyrState,
     },
 };
 use std::sync::Arc;
@@ -88,4 +88,56 @@ pub async fn zephyr_steps(
     changes: Vec<StepChange>,
 ) -> Result<TestDetail> {
     run(zephyr, move |zephyr| zephyr.set_steps(&id, &changes)).await
+}
+
+#[tauri::command]
+pub async fn zephyr_recent(zephyr: Zephyr<'_>, projects: Vec<String>) -> Result<TestList> {
+    run(zephyr, move |zephyr| zephyr.recent(&projects)).await
+}
+
+#[tauri::command]
+pub async fn zephyr_options(zephyr: Zephyr<'_>, project: String, form: Form) -> Result<Options> {
+    run(zephyr, move |zephyr| zephyr.options(&project, form)).await
+}
+
+#[tauri::command]
+pub async fn zephyr_create_case(
+    zephyr: Zephyr<'_>,
+    project: String,
+    change: CaseChange,
+) -> Result<Saved> {
+    run(zephyr, move |zephyr| zephyr.create_case(&project, &change)).await
+}
+
+#[tauri::command]
+pub async fn zephyr_save_case(
+    zephyr: Zephyr<'_>,
+    key: String,
+    revision: String,
+    change: CaseChange,
+) -> Result<Saved> {
+    run(zephyr, move |zephyr| {
+        zephyr.save_case(&key, &revision, &change)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn zephyr_create_cycle(zephyr: Zephyr<'_>, draft: CycleDraft) -> Result<Cycle> {
+    run(zephyr, move |zephyr| zephyr.create_cycle(&draft)).await
+}
+
+#[tauri::command]
+pub async fn zephyr_plan(
+    zephyr: Zephyr<'_>,
+    cycle: String,
+    case: String,
+    assign: bool,
+) -> Result<()> {
+    run(zephyr, move |zephyr| zephyr.plan(&cycle, &case, assign)).await
+}
+
+#[tauri::command]
+pub async fn zephyr_log_run(zephyr: Zephyr<'_>, draft: RunDraft) -> Result<TestDetail> {
+    run(zephyr, move |zephyr| zephyr.log_run(&draft)).await
 }

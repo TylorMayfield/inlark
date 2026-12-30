@@ -43,6 +43,30 @@ export function groupCycle(tests: ZephyrTest[]): ZephyrGroup[] {
   ].filter((group) => group.tests.length)
 }
 
+/** What was run lately, a day at a time. */
+export function groupRecent(tests: ZephyrTest[], now = new Date()): ZephyrGroup[] {
+  const day = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate())
+  const yesterday = day(now)
+  yesterday.setDate(yesterday.getDate() - 1)
+  const groups = new Map<number, ZephyrGroup>()
+  for (const test of [...tests].sort(newest)) {
+    const date = day(new Date(test.ended ?? 0))
+    const time = date.getTime()
+    const label =
+      time === day(now).getTime()
+        ? 'Today'
+        : time === yesterday.getTime()
+          ? 'Yesterday'
+          : date.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })
+    const group = groups.get(time) ?? { id: `day-${time}`, label, tests: [] }
+    group.tests.push(test)
+    groups.set(time, group)
+  }
+  return [...groups.values()]
+}
+/** Runs the person did, whoever they were meant for. */
+export const ranByMe = (test: ZephyrTest) => (test.ranBy ?? test.assignee)?.me === true
+
 export type ZephyrCycleGroup = { id: string; label: string; cycles: ZephyrCycle[] }
 export function groupCycles(cycles: ZephyrCycle[]): ZephyrCycleGroup[] {
   const finished = (cycle: ZephyrCycle) => cycle.status?.outcome === 'pass'
@@ -154,6 +178,12 @@ export function chosenProjects(all: ZephyrProject[], saved: string | null): stri
   return usual.slice(0, 5).map((project) => project.key)
 }
 export const canAddProject = (chosen: string[]) => chosen.length < projectsMax
+
+/** Adds a run that was just logged, once. */
+export const addTest = (tests: ZephyrTest[], added: ZephyrTest) => [
+  added,
+  ...tests.filter((test) => test.id !== added.id),
+]
 
 /** Shows a changed test in a list that is already loaded, without asking for the list again. */
 export const replaceTest = (tests: ZephyrTest[], changed: ZephyrTest) =>

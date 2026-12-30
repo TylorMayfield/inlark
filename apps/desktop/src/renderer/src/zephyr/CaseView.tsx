@@ -1,10 +1,11 @@
-import { Avatar, IconButton, Notice } from '@inlark/ui'
-import { ArrowLeft, ExternalLink, UserRound } from '@inlark/ui/icons'
+import { Avatar, Button, IconButton, Notice } from '@inlark/ui'
+import { ArrowLeft, ExternalLink, PencilEdit, Play, UserRound } from '@inlark/ui/icons'
 import { useState } from 'react'
 import type { JiraAccount } from '../jira/contracts'
 import { jiraError } from '../jira/model'
 import { LoadingState } from '../LoadingStates'
 import { shortDate } from '../mail-date'
+import { readCaseDraft } from './CaseEditor'
 import type { ZephyrCase, ZephyrCaseDetail } from './contracts'
 import { OutcomeMark } from './OutcomeMark'
 import { useCase, useZephyr } from './runtime'
@@ -31,7 +32,7 @@ export function CaseView({
   openCase: (key: string) => void
   openTicket: (key: string) => void
 }) {
-  const { services } = useZephyr()
+  const { services, setEditing, setForm } = useZephyr()
   const { data: detail, error, refetch } = useCase(account, id)
   const [problem, setProblem] = useState('')
   const item = detail ?? preview
@@ -48,6 +49,25 @@ export function CaseView({
           </span>
         )}
         <span className="flex-1" />
+        {item && (
+          <Button
+            size="small"
+            data-zephyr-action="log"
+            title="Log a run (L)"
+            onClick={() => setForm({ kind: 'run', test: { key: id, name: item.name } })}
+          >
+            <Play size={12} aria-hidden /> Log run
+          </Button>
+        )}
+        {detail && (
+          <IconButton
+            label="Edit test case (E)"
+            data-zephyr-action="edit"
+            onClick={() => setEditing(id)}
+          >
+            <PencilEdit size={15} aria-hidden />
+          </IconButton>
+        )}
         {detail && (
           <IconButton
             label="Open in browser (O)"
@@ -112,6 +132,15 @@ export function CaseView({
             {problem && (
               <Notice className="mt-4" onDismiss={() => setProblem('')}>
                 {problem}
+              </Notice>
+            )}
+            {readCaseDraft(account.site, id) && (
+              <Notice
+                tone="info"
+                className="mt-4"
+                action={{ label: 'Continue editing', run: () => setEditing(id) }}
+              >
+                You have changes here that aren’t in Zephyr yet.
               </Notice>
             )}
             {detail ? (
@@ -231,7 +260,7 @@ function Content({
             })}
           </ul>
         ) : (
-          <p className="zephyr-note">It isn’t part of a test cycle yet.</p>
+          <p className="zephyr-note">It hasn’t been run, and isn’t part of a test cycle yet.</p>
         )}
         {detail.moreRuns && <p className="zephyr-note">Older runs are in Jira.</p>}
       </section>

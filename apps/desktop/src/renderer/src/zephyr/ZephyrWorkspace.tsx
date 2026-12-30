@@ -1,5 +1,5 @@
-import { ContextMenuTarget, EmptyState, IconButton, Notice } from '@inlark/ui'
-import { ArrowLeft, ExternalLink, List, Search, TestTube } from '@inlark/ui/icons'
+import { Button, ContextMenuTarget, EmptyState, IconButton, Notice } from '@inlark/ui'
+import { ArrowLeft, ExternalLink, List, Play, Plus, Search, TestTube } from '@inlark/ui/icons'
 import { useEffect, useRef } from 'react'
 import { copyContextText } from '../ContextMenus'
 import type { JiraAccount } from '../jira/contracts'
@@ -9,7 +9,8 @@ import { useJira } from '../jira/runtime'
 import { MailListLoading } from '../LoadingStates'
 import { shortDate } from '../mail-date'
 import { ScreenHeader } from '../ScreenHeader'
-import type { ZephyrCycle, ZephyrFailed, ZephyrTest } from './contracts'
+import { CycleForm } from './CycleForm'
+import type { ZephyrCycle, ZephyrFailed, ZephyrTest, ZephyrView } from './contracts'
 import {
   digest,
   filterCycles,
@@ -17,10 +18,21 @@ import {
   groupCycle,
   groupCycles,
   groupMine,
+  groupRecent,
   progress,
+  ranByMe,
 } from './model'
 import { OutcomeMark } from './OutcomeMark'
-import { useCycle, useCycles, useMyTests, useProjects, useZephyr, useZephyrKey } from './runtime'
+import { RunForm } from './RunForm'
+import {
+  useCycle,
+  useCycles,
+  useMyTests,
+  useProjects,
+  useRecent,
+  useZephyr,
+  useZephyrKey,
+} from './runtime'
 import { TestView } from './TestView'
 import { ZephyrConnect } from './ZephyrConnect'
 import { ZephyrLibraryScreen } from './ZephyrLibrary'
@@ -65,16 +77,19 @@ export function ZephyrWorkspace({ active, openJira }: { active: boolean; openJir
           </JiraConnectForm>
         </div>
       ) : ready && !replacing ? (
-        <Screen
-          key={account.site + account.id}
-          account={account}
-          active={active}
-          openTicket={(key) => {
-            jiraTab.setSearch('')
-            jiraTab.select(key)
-            openJira()
-          }}
-        />
+        <>
+          <Screen
+            key={account.site + account.id}
+            account={account}
+            active={active}
+            openTicket={(key) => {
+              jiraTab.setSearch('')
+              jiraTab.select(key)
+              openJira()
+            }}
+          />
+          <Forms account={account} />
+        </>
       ) : (
         <ZephyrConnect
           account={account}
@@ -91,6 +106,42 @@ export function ZephyrWorkspace({ active, openJira }: { active: boolean; openJir
         />
       )}
     </div>
+  )
+}
+
+/** The dialogs that write to Zephyr. What they saved is then shown where it belongs. */
+function Forms({ account }: { account: JiraAccount }) {
+  const { form, setForm, view, setView, openCycle, selected, openRun, select } = useZephyr()
+  const close = () => setForm(null)
+  if (!form) return null
+  if (form.kind === 'run')
+    return (
+      <RunForm
+        account={account}
+        test={form.test}
+        close={close}
+        done={(run) => {
+          close()
+          if (view === 'library' && selected === run.case) openRun(run.id)
+          else {
+            setView('recent')
+            select(run.id)
+          }
+        }}
+      />
+    )
+  return (
+    <CycleForm
+      key={form.kind}
+      account={account}
+      cycle={form.kind === 'fill' ? form.cycle : undefined}
+      close={close}
+      done={(key) => {
+        close()
+        setView('cycles')
+        openCycle(key)
+      }}
+    />
   )
 }
 
@@ -111,14 +162,29 @@ function Connected({
 
   const projects = useProjects(account)
   const mine = useMyTests(account)
+  const recent = useRecent(account, view === 'recent')
   const cycles = useCycles(account, view === 'cycles')
   const cycle = useCycle(account, view === 'cycles' ? cycleKey : '')
   const choosing = view === 'cycles' && !cycleKey
-  const current = view === 'mine' ? mine : cycleKey ? cycle : cycles
+  const current = view === 'mine' ? mine : view === 'recent' ? recent : cycleKey ? cycle : cycles
+  const { onlyMine, setOnlyMine, setForm } = zephyr
   const about = cycles.data?.cycles.find((item) => item.key === cycleKey)
 
-  const all = (view === 'mine' ? mine.data?.tests : cycleKey ? cycle.data?.tests : undefined) ?? []
-  const groups = (view === 'mine' ? groupMine : groupCycle)(filterTests(all, filter))
+  const all =
+    (view === 'mine'
+      ? mine.data?.tests
+      : view === 'recent'
+        ? recent.data?.tests.filter((test) => !onlyMine || ranByMe(test))
+        : cycleKey
+          ? cycle.data?.tests
+          : undefined) ?? []
+  const matching = filterTests(all, filter)
+  const groups =
+    view === 'mine'
+      ? groupMine(matching)
+      : view === 'recent'
+        ? groupRecent(matching)
+        : groupCycle(matching)
   const tests = groups.flatMap((group) => group.tests)
   const cycleGroups = choosing ? groupCycles(filterCycles(cycles.data?.cycles ?? [], filter)) : []
   const shown = choosing ? cycleGroups.length : tests.length
@@ -127,12 +193,23 @@ function Connected({
   const cause = projects.error ?? current.error
   const failure = cause ? jiraError(cause) : null
   const failed: ZephyrFailed[] =
-    (view === 'mine' ? mine.data?.failed : choosing ? cycles.data?.failed : undefined) ?? []
-  const title = view === 'mine' ? 'My tests' : cycleKey ? (about?.name ?? cycleKey) : 'Test cycles'
+    (view === 'cycles' && !choosing
+      ? undefined
+      : (current as { data?: { failed?: ZephyrFailed[] } }).data?.failed) ?? []
+  const title =
+    view === 'mine'
+      ? 'My tests'
+      : view === 'recent'
+        ? 'Recent runs'
+        : cycleKey
+          ? (about?.name ?? cycleKey)
+          : 'Test cycles'
   const subtitle =
     choosing || !loaded
       ? undefined
-      : digest(all) + (view === 'cycles' && about?.end ? ` · Ends ${shortDate(about.end)}` : '')
+      : view === 'recent'
+        ? `${all.length === 1 ? '1 run' : `${all.length} runs`} in the last ${recent.data?.days} days`
+        : digest(all) + (view === 'cycles' && about?.end ? ` · Ends ${shortDate(about.end)}` : '')
 
   function step(direction: 1 | -1) {
     if (choosing) {
@@ -163,7 +240,7 @@ function Connected({
       else if (cycleKey) openCycle('')
       else return false
     } else if (key === 'j' || key === 'k') step(key === 'j' ? 1 : -1)
-    else return !!selected && pressAction(root.current, key, event)
+    else return (key === 'n' || !!selected) && pressAction(root.current, key, event)
     return true
   })
   useEffect(() => {
@@ -190,7 +267,35 @@ function Connected({
           subtitle={subtitle}
           bordered={false}
         >
-          <Refresh updatedAt={current.dataUpdatedAt} fetching={current.isFetching} />
+          <div className="flex shrink-0 items-center gap-1.5">
+            <Refresh updatedAt={current.dataUpdatedAt} fetching={current.isFetching} />
+            {view === 'recent' && !nothingChosen && (
+              <Button
+                size="small"
+                data-zephyr-action="new"
+                title="Log a run (N)"
+                onClick={() => setForm({ kind: 'run' })}
+              >
+                <Plus size={13} aria-hidden /> Log run
+              </Button>
+            )}
+            {view === 'cycles' && !nothingChosen && (
+              <Button
+                size="small"
+                data-zephyr-action="new"
+                title={cycleKey ? 'Add tests (N)' : 'New test cycle (N)'}
+                onClick={() =>
+                  setForm(
+                    cycleKey
+                      ? { kind: 'fill', cycle: { key: cycleKey, name: about?.name ?? cycleKey } }
+                      : { kind: 'cycle' },
+                  )
+                }
+              >
+                <Plus size={13} aria-hidden /> {cycleKey ? 'Add tests' : 'New'}
+              </Button>
+            )}
+          </div>
         </ScreenHeader>
         {cycleKey && view === 'cycles' && all.length > 0 && <Progress tests={all} />}
         <div className="jira-tools">
@@ -209,6 +314,25 @@ function Connected({
             />
           )}
         </div>
+        {view === 'recent' && !!recent.data?.tests.length && (
+          <div className="zephyr-facets" role="group" aria-label="Filters">
+            {[false, true].map((mine) => (
+              <button
+                key={String(mine)}
+                type="button"
+                className="zephyr-facet"
+                aria-pressed={onlyMine === mine}
+                data-on={onlyMine === mine || undefined}
+                onClick={() => {
+                  setOnlyMine(mine)
+                  select('')
+                }}
+              >
+                {mine ? 'Yours' : 'Everyone'}
+              </button>
+            ))}
+          </div>
+        )}
         {failure && (
           <Notice
             layout="bar"
@@ -263,7 +387,9 @@ function Connected({
                       ? 'No test cycles'
                       : view === 'mine'
                         ? 'No tests for you'
-                        : 'This cycle is empty'
+                        : view === 'recent'
+                          ? 'No recent runs'
+                          : 'This cycle is empty'
                 }
                 description={
                   filter
@@ -272,7 +398,9 @@ function Connected({
                       ? 'Test cycles of your projects will show up here.'
                       : view === 'mine'
                         ? 'Tests assigned to you will show up here.'
-                        : 'Tests added to it in Zephyr will show up here.'
+                        : view === 'recent'
+                          ? 'Runs from the last two weeks will show up here.'
+                          : 'Add the tests that should be run in this cycle.'
                 }
               />
             )
@@ -300,7 +428,7 @@ function Connected({
                     <TestRow
                       key={test.id}
                       test={test}
-                      shared={view === 'cycles'}
+                      about={view}
                       current={test.id === selected}
                       open={() => select(test.id)}
                     />
@@ -401,22 +529,28 @@ function CycleRow({ cycle, open }: { cycle: ZephyrCycle; open: () => void }) {
 
 function TestRow({
   test,
-  shared,
+  about,
   current,
   open,
 }: {
   test: ZephyrTest
-  /** In a cycle, where people matter and its own name doesn't. */
-  shared: boolean
+  /** The list it is in. In a cycle people matter, and its own name doesn't. */
+  about: ZephyrView
   current: boolean
   open: () => void
 }) {
-  const { services } = useZephyr()
+  const { services, setForm } = useZephyr()
+  const person = test.ranBy ?? test.assignee
   return (
     <ContextMenuTarget
       label="Test actions"
       items={[
         { label: 'Open test', icon: <TestTube size={14} />, onSelect: open },
+        {
+          label: 'Log another run',
+          icon: <Play size={14} />,
+          onSelect: () => setForm({ kind: 'run', test: { key: test.case, name: test.name } }),
+        },
         {
           label: 'Open in browser',
           icon: <ExternalLink size={14} />,
@@ -441,12 +575,15 @@ function TestRow({
           <span className="jira-row-line jira-row-about">
             <span className="jira-key">{test.case}</span>
             <span className="truncate">
-              {shared
+              {about === 'cycles'
                 ? test.assignee?.me
                   ? 'You'
                   : (test.assignee?.name ?? 'Unassigned')
                 : (test.cycle?.name ?? 'No cycle')}
             </span>
+            {about === 'recent' && person && (
+              <span className="shrink-0">{person.me ? 'You' : person.name}</span>
+            )}
             {test.ended && test.status.outcome !== 'todo' && (
               <time className="jira-row-time" dateTime={test.ended}>
                 {shortDate(test.ended)}
