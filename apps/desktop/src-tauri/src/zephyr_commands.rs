@@ -2,7 +2,8 @@
 use inlark_tauri_preview::{
     jira::{Error, Result},
     zephyr::{
-        Connected, CycleList, CycleTests, Project, StepChange, TestDetail, TestList, ZephyrState,
+        Connected, CycleList, CycleTests, EntryDetail, Library, Project, StepChange, TestDetail,
+        TestList, ZephyrState,
     },
 };
 use std::sync::Arc;
@@ -53,6 +54,16 @@ pub async fn zephyr_cycles(zephyr: Zephyr<'_>, projects: Vec<String>) -> Result<
 #[tauri::command]
 pub async fn zephyr_cycle(zephyr: Zephyr<'_>, key: String) -> Result<CycleTests> {
     run(zephyr, move |zephyr| zephyr.cycle(&key)).await
+}
+
+#[tauri::command]
+pub async fn zephyr_library(zephyr: Zephyr<'_>, projects: Vec<String>) -> Result<Library> {
+    run(zephyr, move |zephyr| zephyr.library(&projects)).await
+}
+
+#[tauri::command]
+pub async fn zephyr_case(zephyr: Zephyr<'_>, key: String) -> Result<EntryDetail> {
+    run(zephyr, move |zephyr| zephyr.entry(&key)).await
 }
 
 #[tauri::command]

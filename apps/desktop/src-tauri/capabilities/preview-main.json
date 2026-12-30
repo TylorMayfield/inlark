@@ -64,6 +64,8 @@
     "allow-zephyr-mine",
     "allow-zephyr-cycles",
     "allow-zephyr-cycle",
+    "allow-zephyr-library",
+    "allow-zephyr-case",
     "allow-zephyr-test",
     "allow-zephyr-result",
     "allow-zephyr-comment",

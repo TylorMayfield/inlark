@@ -5,6 +5,7 @@
 //! that, and names are filled in here. All of it stays in memory.
 mod credentials;
 mod http;
+mod library;
 mod model;
 #[cfg(test)]
 mod tests;
@@ -12,8 +13,8 @@ mod text;
 
 pub use credentials::{Connection, CredentialStore};
 pub use model::{
-    Cycle, CycleList, CycleName, CycleTests, Failed, Outcome, Project, Status, Step, Test,
-    TestDetail, TestList,
+    Cycle, CycleList, CycleName, CycleTests, Entry, EntryDetail, EntryStep, Failed, Folder,
+    Library, Outcome, Project, Status, Step, Test, TestDetail, TestList,
 };
 
 use crate::jira::{
@@ -129,6 +130,13 @@ struct Synced {
     days: u32,
 }
 
+#[derive(Clone)]
+struct Latest {
+    run: u64,
+    status: u64,
+    ended: Option<String>,
+}
+
 #[derive(Default)]
 struct ProjectCache {
     results: Vec<Status>,
@@ -138,8 +146,10 @@ struct ProjectCache {
     cycles_synced: Option<Synced>,
     mine: Runs,
     mine_synced: Option<Synced>,
+    /// The newest result of every test case, whoever it was for.
+    latest: HashMap<String, Latest>,
+    shelf: library::Shelf,
     names: HashMap<String, String>,
-    names_listed: bool,
     cases: HashMap<(String, u64), (Case, Instant)>,
 }
 
@@ -255,6 +265,14 @@ impl ZephyrState {
 
     pub fn cycle(&self, key: &str) -> Result<CycleTests> {
         self.client()?.cycle(key)
+    }
+
+    pub fn library(&self, projects: &[String]) -> Result<Library> {
+        self.client()?.library(projects)
+    }
+
+    pub fn entry(&self, key: &str) -> Result<EntryDetail> {
+        self.client()?.entry(key)
     }
 
     pub fn test(&self, id: &str) -> Result<TestDetail> {
@@ -560,48 +578,60 @@ impl Client<'_> {
         Ok(())
     }
 
-    fn sync_cycles(&self, project: &str, cache: &mut ProjectCache) -> Result<()> {
-        let ProjectCache {
-            cycles,
-            cycles_synced,
-            ..
-        } = cache;
-        // Cycles are few, and an old one can still be running, so their age doesn't matter.
-        let since = cycles_synced
+    /// Reads everything a project has of one kind, and only what changed after that. Tells whether
+    /// that was all of it, unless only changes were read.
+    fn changes<T>(
+        &self,
+        path: &str,
+        project: &str,
+        known: &mut HashMap<u64, T>,
+        synced: &mut Option<Synced>,
+        parse: impl Fn(&Value) -> Option<(u64, T)>,
+    ) -> Result<Option<bool>> {
+        // Age says nothing about whether these still matter, so there is no window as with runs.
+        let since = synced
             .as_ref()
             .filter(|last| last.full.elapsed() < FULL_EVERY)
             .map(|last| last.since.clone());
         let next = time(-OVERLAP);
         let mut found = HashMap::new();
-        self.walk(
+        let whole = self.walk(
             || {
-                let request = Request::get("/testcycles/nextgen").query("projectKey", project);
+                let request = Request::get(path).query("projectKey", project);
                 match &since {
                     Some(since) => request.query("updatedAfter", since),
                     None => request,
                 }
             },
             PAGES_MAX,
-            |value| {
-                if let Some(cycle) = model::cycle(value) {
-                    found.insert(cycle.id, cycle);
-                }
-            },
+            |value| found.extend(parse(value)),
         )?;
-        match cycles_synced {
+        match synced {
             Some(last) if since.is_some() => {
-                cycles.extend(found);
+                known.extend(found);
                 last.since = next;
+                Ok(None)
             }
             _ => {
-                *cycles = found;
-                *cycles_synced = Some(Synced {
+                *known = found;
+                *synced = Some(Synced {
                     full: Instant::now(),
                     since: next,
                     days: 0,
                 });
+                Ok(Some(whole))
             }
         }
+    }
+
+    fn sync_cycles(&self, project: &str, cache: &mut ProjectCache) -> Result<()> {
+        self.changes(
+            "/testcycles/nextgen",
+            project,
+            &mut cache.cycles,
+            &mut cache.cycles_synced,
+            |value| model::cycle(value).map(|cycle| (cycle.id, cycle)),
+        )?;
         Ok(())
     }
 
@@ -614,10 +644,15 @@ impl Client<'_> {
 
     fn sync_mine(&self, project: &str, cache: &mut ProjectCache) -> Result<()> {
         let ProjectCache {
-            mine, mine_synced, ..
+            mine,
+            mine_synced,
+            latest,
+            results,
+            ..
         } = cache;
         self.sync(mine_synced, |since, full| {
             let mut found = if full { Runs::new() } else { mine.clone() };
+            let mut last = if full { HashMap::new() } else { latest.clone() };
             let whole = self.walk(
                 || {
                     Request::get("/testexecutions/nextgen")
@@ -628,11 +663,13 @@ impl Client<'_> {
                 PAGES_MAX,
                 |value| {
                     if let Some(run) = model::execution(value) {
+                        keep_latest(&mut last, &run, results);
                         keep_newest(&mut found, run, |run| self.is_mine(run));
                     }
                 },
             )?;
             *mine = found;
+            *latest = last;
             Ok(whole)
         })
     }
@@ -766,19 +803,8 @@ impl Client<'_> {
                 .collect();
             unique.into_iter().cloned().collect()
         };
-        if missing(cache).len() > NAMES_ONE_BY_ONE && !cache.names_listed {
-            let names = &mut cache.names;
-            self.walk(
-                || Request::get("/testcases/nextgen").query("projectKey", project),
-                PAGES_MAX,
-                |value| {
-                    if let (Some(key), Some(name)) = (value["key"].as_str(), value["name"].as_str())
-                    {
-                        names.insert(key.to_owned(), name.to_owned());
-                    }
-                },
-            )?;
-            cache.names_listed = true;
+        if missing(cache).len() > NAMES_ONE_BY_ONE {
+            self.sync_cases(project, cache)?;
         }
         for group in missing(cache)
             .iter()
@@ -856,15 +882,7 @@ impl Client<'_> {
                 .flat_map(|run| [run.assigned.clone(), run.ran_by.clone()])
                 .flatten(),
         );
-        let person = |id: &Option<String>| {
-            id.as_ref().map(|id| {
-                people.get(id).cloned().unwrap_or_else(|| Person {
-                    id: id.clone(),
-                    name: "Someone".into(),
-                    me: false,
-                })
-            })
-        };
+        let person = |id: &Option<String>| id.as_ref().map(|id| named(&people, id));
         runs.iter()
             .map(|run| {
                 let project = project_of(&run.case).to_owned();
@@ -933,8 +951,8 @@ impl Client<'_> {
     }
 
     /// Instructions written as text. A test with steps, or without either, has none.
-    fn script(&self, run: &Execution) -> Result<Option<String>> {
-        let response = self.send(Request::get(format!("/testcases/{}/testscript", run.case)))?;
+    fn script(&self, case: &str) -> Result<Option<String>> {
+        let response = self.send(Request::get(format!("/testcases/{case}/testscript")))?;
         if response.status == 404 {
             return Ok(None);
         }
@@ -958,7 +976,7 @@ impl Client<'_> {
     fn detail(&self, run: &Execution, steps: Vec<RawStep>) -> Result<TestDetail> {
         let case = self.case(run)?;
         let script = if steps.is_empty() {
-            self.script(run)?
+            self.script(&run.case)?
         } else {
             None
         };
@@ -986,6 +1004,8 @@ impl Client<'_> {
         // A change made here shows in the list at once, without asking for the list again.
         if cache.mine_synced.is_some() {
             keep_newest(&mut cache.mine, run.clone(), |run| self.is_mine(run));
+            let known: &mut ProjectCache = cache;
+            keep_latest(&mut known.latest, run, &known.results);
         }
         let test = self
             .tests(std::slice::from_ref(run), cache)
@@ -1152,6 +1172,37 @@ fn keep_newest(runs: &mut Runs, run: Execution, wanted: impl Fn(&Execution) -> b
     } else {
         runs.remove(&key);
     }
+}
+
+/// A test that is only planned has no result yet, so the one before it still counts.
+fn keep_latest(latest: &mut HashMap<String, Latest>, run: &Execution, results: &[Status]) {
+    let planned = status(results, run.status).outcome == Outcome::Todo;
+    match latest.get(&run.case) {
+        Some(before) if before.run > run.id => {}
+        // The result was taken back.
+        Some(before) if before.run == run.id && planned => {
+            latest.remove(&run.case);
+        }
+        _ if planned => {}
+        _ => {
+            latest.insert(
+                run.case.clone(),
+                Latest {
+                    run: run.id,
+                    status: run.status,
+                    ended: run.ended.clone(),
+                },
+            );
+        }
+    }
+}
+
+fn named(people: &HashMap<String, Person>, id: &str) -> Person {
+    people.get(id).cloned().unwrap_or_else(|| Person {
+        id: id.to_owned(),
+        name: "Someone".into(),
+        me: false,
+    })
 }
 
 fn status(known: &[Status], id: u64) -> Status {

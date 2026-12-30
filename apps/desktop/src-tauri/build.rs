@@ -123,6 +123,8 @@ fn main() {
             "zephyr_mine",
             "zephyr_cycles",
             "zephyr_cycle",
+            "zephyr_library",
+            "zephyr_case",
             "zephyr_test",
             "zephyr_result",
             "zephyr_comment",

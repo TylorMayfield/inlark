@@ -131,6 +131,89 @@ pub struct TestDetail {
     pub choices: Vec<Status>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Folder {
+    pub id: u64,
+    pub parent: Option<u64>,
+    pub name: String,
+    pub index: i64,
+    pub project: String,
+}
+
+/// A test case in the list of all of them.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Entry {
+    pub key: String,
+    pub name: String,
+    pub project: String,
+    pub folder: Option<u64>,
+    /// Such as Draft or Approved.
+    pub state: Option<String>,
+    pub priority: Option<String>,
+    pub labels: Vec<String>,
+    pub owner: Option<Person>,
+    /// How it last went, in any cycle and for anyone.
+    pub last: Option<Status>,
+    pub last_at: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Library {
+    pub folders: Vec<Folder>,
+    pub cases: Vec<Entry>,
+    /// Projects with more test cases than were read.
+    pub more: Vec<String>,
+    /// Results older than this many days are not known.
+    pub days: Option<u32>,
+    pub failed: Vec<Failed>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct EntryStep {
+    pub action: String,
+    pub data: String,
+    pub expected: String,
+    /// Another test case whose steps are run here.
+    pub calls: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EntryDetail {
+    #[serde(flatten)]
+    pub entry: Entry,
+    pub objective: String,
+    pub precondition: String,
+    pub script: Option<String>,
+    pub steps: Vec<EntryStep>,
+    pub tickets: Vec<Ticket>,
+    pub hidden_tickets: usize,
+    pub runs: Vec<Test>,
+    pub more_runs: bool,
+    pub url: String,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct LibraryCase {
+    pub id: u64,
+    pub key: String,
+    pub name: String,
+    pub folder: Option<u64>,
+    pub state: Option<u64>,
+    pub priority: Option<u64>,
+    pub labels: Vec<String>,
+    pub owner: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct RawFolder {
+    pub id: u64,
+    pub parent: Option<u64>,
+    pub name: String,
+    pub index: i64,
+}
+
 /// An execution as Zephyr describes it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Execution {
@@ -281,6 +364,46 @@ pub(super) fn step(value: &Value) -> RawStep {
         actual: field("actualResult"),
         status: inline["status"]["id"].as_u64(),
         from_test_data: !inline["testDataRowNumber"].is_null(),
+    }
+}
+
+pub(super) fn library_case(value: &Value) -> Option<LibraryCase> {
+    Some(LibraryCase {
+        id: value["id"].as_u64()?,
+        key: super::case_key(value["key"].as_str()?).ok()?.to_owned(),
+        name: text(&value["name"])?,
+        folder: value["folder"]["id"].as_u64(),
+        state: value["status"]["id"].as_u64(),
+        priority: value["priority"]["id"].as_u64(),
+        labels: value["labels"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(text)
+            .collect(),
+        owner: text(&value["owner"]["accountId"]),
+    })
+}
+
+pub(super) fn folder(value: &Value) -> Option<RawFolder> {
+    Some(RawFolder {
+        id: value["id"].as_u64()?,
+        parent: value["parentId"].as_u64(),
+        name: text(&value["name"])?,
+        index: value["index"].as_i64().unwrap_or_default(),
+    })
+}
+
+pub(super) fn case_step(value: &Value) -> EntryStep {
+    let field = |name: &str| plain(value["inline"][name].as_str().unwrap_or_default()).text;
+    EntryStep {
+        action: field("description"),
+        data: field("testData"),
+        expected: field("expectedResult"),
+        calls: value["testCase"]["testCaseKey"]
+            .as_str()
+            .and_then(|key| super::case_key(key).ok())
+            .map(str::to_owned),
     }
 }
 

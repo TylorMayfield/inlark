@@ -378,7 +378,7 @@ fn a_huge_project_is_read_for_a_shorter_time_and_says_so() {
 fn many_unknown_names_are_read_as_one_list() {
     let runs = (1..=30).map(|n| run(n.into(), n, 1, "robin")).collect();
     let names = (1..=30)
-        .map(|n| json!({ "key": format!("SHOP-T{n}"), "name": format!("Name {n}") }))
+        .map(|n| json!({ "id": n, "key": format!("SHOP-T{n}"), "name": format!("Name {n}") }))
         .collect();
     let zephyr =
         shop()
@@ -572,4 +572,123 @@ fn text_keeps_what_people_wrote() {
     assert!(text::plain("<b>One</b>").formatted);
     let typed = "One <b>\n\"Two\" & more";
     assert_eq!(plain(&text::html(typed)), typed);
+}
+
+fn case(id: u64, folder: Option<u64>) -> Value {
+    json!({
+        "id": id, "key": format!("SHOP-T{id}"), "name": format!("Case {id}"),
+        "folder": folder.map(|id| json!({ "id": id })), "status": { "id": 40 },
+        "priority": { "id": 50 }, "labels": ["smoke"], "owner": { "accountId": "robin" }
+    })
+}
+
+/// Test cases in two folders, of which the first one was run.
+fn shelf() -> FakeZephyr {
+    let zephyr = FakeZephyr::default()
+        .reply(
+            "/testcases/nextgen",
+            200,
+            page_of(vec![case(1, Some(8)), case(2, None)]),
+        )
+        .reply(
+            "/folders",
+            200,
+            page_of(vec![
+                json!({ "id": 7, "parentId": null, "name": "Checkout", "index": 0 }),
+                json!({ "id": 8, "parentId": 7, "name": "Cards", "index": 1 }),
+            ]),
+        )
+        .reply(
+            "/priorities",
+            200,
+            page_of(vec![json!({ "id": 50, "name": "High" })]),
+        );
+    // Asked for results first, then cycles, then the test cases' own states.
+    let named = |id: u64, name: &str| page_of(vec![json!({ "id": id, "name": name })]);
+    zephyr
+        .reply(
+            "/statuses",
+            200,
+            page_of(vec![
+                json!({ "id": 1, "name": "Not Executed" }),
+                json!({ "id": 3, "name": "Fail" }),
+            ]),
+        )
+        .reply("/statuses", 200, named(30, "Done"))
+        .reply("/statuses", 200, named(40, "Approved"))
+}
+
+#[test]
+fn all_test_cases_have_their_folder_and_last_result() {
+    let zephyr = shelf().reply(
+        RUNS,
+        200,
+        // Failed, and then planned again for someone else.
+        page_of(vec![run(21, 1, 3, "robin"), {
+            let mut planned = run(22, 1, 1, "robin");
+            planned["testCycle"] = json!({ "id": 9 });
+            planned
+        }]),
+    );
+    let mut library = zephyr.client().library(&["SHOP".into()]).unwrap();
+    library.cases.sort_by(|a, b| a.key.cmp(&b.key));
+    let first = &library.cases[0];
+    assert_eq!(first.folder, Some(8));
+    assert_eq!(first.state.as_deref(), Some("Approved"));
+    assert_eq!(first.priority.as_deref(), Some("High"));
+    assert_eq!(first.owner.as_ref().unwrap().name, "Robin Example");
+    assert_eq!(first.last.as_ref().unwrap().outcome, Outcome::Fail);
+    assert_eq!(library.cases[1].last, None);
+    assert_eq!(library.folders.len(), 2);
+    assert!(library.more.is_empty());
+    assert_eq!(library.days, Some(180));
+}
+
+#[test]
+fn refreshing_all_test_cases_only_asks_for_changes() {
+    let zephyr = shelf()
+        .reply("/testcases/nextgen", 200, page_of(vec![case(3, Some(7))]))
+        .reply(RUNS, 200, page_of(vec![]));
+    let client = zephyr.client();
+    assert_eq!(client.library(&["SHOP".into()]).unwrap().cases.len(), 2);
+    assert_eq!(client.library(&["SHOP".into()]).unwrap().cases.len(), 3);
+    let asked = zephyr.sent("/testcases/nextgen");
+    let since = |sent: &Sent| sent.2.iter().any(|(name, _)| *name == "updatedAfter");
+    assert!(!since(&asked[0]) && since(&asked[1]));
+    for once in ["/folders", "/priorities"] {
+        assert_eq!(zephyr.sent(once).len(), 1);
+    }
+    assert_eq!(zephyr.sent("/statuses").len(), 3);
+}
+
+#[test]
+fn a_test_case_opens_with_its_steps_and_newest_runs_first() {
+    let zephyr = shelf()
+        .reply("/testcases/SHOP-T1", 200, case(1, Some(8)))
+        .reply(
+            "/testcases/SHOP-T1/teststeps",
+            200,
+            page_of(vec![
+                json!({ "inline": { "description": "Pay<br>now", "expectedResult": "Paid" } }),
+                json!({ "inline": null, "testCase": { "testCaseKey": "SHOP-T5" } }),
+            ]),
+        )
+        .reply(
+            RUNS,
+            200,
+            page_of(vec![run(21, 1, 1, "me-1"), {
+                let mut other = run(25, 1, 3, "robin");
+                other["testCycle"] = json!({ "id": 9 });
+                other
+            }]),
+        )
+        .reply("/testcycles/nextgen", 200, page_of(vec![]));
+    let client = zephyr.client();
+    let test = client.entry("SHOP-T1").unwrap();
+    assert_eq!(test.steps[0].action, "Pay\nnow");
+    assert_eq!(test.steps[1].calls.as_deref(), Some("SHOP-T5"));
+    let runs: Vec<_> = test.runs.iter().map(|run| run.id.as_str()).collect();
+    assert_eq!(runs, ["25", "21"]);
+    assert_eq!(test.entry.folder, Some(8));
+    assert!(client.entry("SHOP-T1/../x").is_err());
 }
