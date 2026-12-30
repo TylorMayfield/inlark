@@ -190,7 +190,7 @@ export function releaseDay({ date, released }: Omit<JiraRelease, 'name'>, now: n
   const shown = new Date(time).toLocaleDateString(undefined, {
     month: 'short',
     day: 'numeric',
-    ...(new Date(time).getFullYear() !== new Date(now).getFullYear() && { year: 'numeric' }),
+    ...(Math.abs(days) > 300 && { year: 'numeric' }),
   })
   if (released) return `Released ${shown}`
   if (days < 0) return `Was due ${shown}`
