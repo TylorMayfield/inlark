@@ -7,10 +7,17 @@ import {
   digest,
   findMedia,
   dueLabel,
+  groupBoard,
   groupResults,
   groupTickets,
   isUnseen,
   jiraHealth,
+  ofPerson,
+  peopleChoices,
+  projectsOf,
+  savedPlaces,
+  sprintSummary,
+  toggleStar,
   labelChoices,
   labelText,
   refreshOptions,
@@ -258,4 +265,85 @@ it('sends each Jira action to its native command', async () => {
     ['jira_comment', { key: 'SHOP-1', text: 'hello', internal: true }],
     ['jira_tickets', { query: { view: 'mine' } }],
   ])
+})
+
+describe('Jira boards and teams', () => {
+  const columns = [
+    { name: 'Next', statuses: ['1', '2'] },
+    { name: 'Doing', statuses: ['3'] },
+  ]
+  const at = (key: string, id: string, stage: 'todo' | 'active' | 'done' = 'todo') =>
+    ticket(key, { status: { id, name: `Status ${id}`, stage } })
+
+  it('keeps the board’s columns, order and empty ones', () => {
+    const tickets = [at('A-2', '2'), at('A-1', '1')]
+    expect(outline(groupBoard({ columns, sprints: [] }, tickets))).toEqual([
+      ['Next', ['A-2', 'A-1']],
+      ['Doing', []],
+    ])
+    expect(outline(groupBoard({ columns, sprints: [] }, [at('A-3', '9')])).at(-1)).toEqual([
+      'Not on the board',
+      ['A-3'],
+    ])
+  })
+
+  it('falls back to progress when the board’s setup is private', () => {
+    const tickets = [at('A-1', '1', 'active'), at('A-2', '2', 'done')]
+    expect(outline(groupBoard({ columns: [], sprints: [] }, tickets))).toEqual([
+      ['To do', []],
+      ['In progress', ['A-1']],
+      ['Done', ['A-2']],
+    ])
+  })
+
+  it('says how a sprint is going', () => {
+    const sprint = (end: Date | null) => ({
+      columns,
+      sprints: [{ id: '1', name: 'Sprint 7', end: end?.toISOString() ?? null }],
+    })
+    const tickets = [at('A-1', '1'), at('A-2', '5', 'done')]
+    const says = (end: Date | null) => sprintSummary(sprint(end), tickets, now)
+    expect(says(new Date(2027, 0, 5, 1))).toBe('Sprint 7 · 7 days left · 1 of 2 done')
+    expect(says(new Date(2026, 11, 29, 9))).toBe('Sprint 7 · ends today · 1 of 2 done')
+    expect(says(new Date(2026, 11, 26))).toBe('Sprint 7 · ended 3 days ago · 1 of 2 done')
+    expect(says(null)).toBe('Sprint 7 · 1 of 2 done')
+    const long = {
+      columns,
+      sprints: [{ id: '1', name: 'Make checkout reliable '.repeat(4), end: null }],
+    }
+    expect(sprintSummary(long, tickets, now)).toMatch(/^.{35}… · 1 of 2 done$/)
+    expect(sprintSummary({ columns, sprints: [] }, tickets, now)).toBe('')
+  })
+
+  it('filters by the people on screen, me first', () => {
+    const tickets = [
+      ticket('A-1', { assignee: { id: 'z', name: 'Zoe', me: false } }),
+      ticket('A-2', { assignee: { id: 'me', name: 'Sam', me: true } }),
+      ticket('A-3'),
+    ]
+    expect(peopleChoices(tickets).map(({ label }) => label)).toEqual([
+      'Everyone',
+      'Me',
+      'Zoe',
+      'Unassigned',
+    ])
+    const keys = (person: string) => ofPerson(tickets, person).map(({ key }) => key)
+    expect(keys('everyone')).toHaveLength(3)
+    expect(keys('z')).toEqual(['A-1'])
+    expect(keys('nobody')).toEqual(['A-3'])
+  })
+
+  it('finds the projects the person works in most', () => {
+    const keys = ['B-1', 'A_X-1', 'B-2', 'C-1'].map((key) => ({ key }))
+    expect(projectsOf(keys, 2)).toEqual(['B', 'A_X'])
+  })
+
+  it('remembers stars and survives damaged settings', () => {
+    const place = { kind: 'board', id: '1', name: 'Shop' } as const
+    const starred = toggleStar({ open: null, starred: [] }, place)
+    expect(savedPlaces(JSON.stringify(starred)).starred).toEqual([place])
+    expect(toggleStar(starred, place).starred).toEqual([])
+    for (const saved of [null, '{', '{}', '{"open":5,"starred":[{"kind":"x"},null]}'])
+      expect(savedPlaces(saved)).toEqual({ open: null, starred: [] })
+  })
 })

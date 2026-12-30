@@ -1,4 +1,4 @@
-import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useInfiniteQuery, useQueries, useQuery } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import type { JiraQuery } from './contracts'
 import { refreshOptions } from './model'
@@ -24,7 +24,7 @@ export function useTickets(query: JiraQuery, enabled: boolean) {
       getNextPageParam: (page) => page.next ?? undefined,
       ...refreshOptions(refresh),
       // Old results stay while typing, instead of the list flashing empty on every letter.
-      placeholderData: query.view ? undefined : keepPreviousData,
+      placeholderData: query.text === undefined ? undefined : keepPreviousData,
       enabled,
     },
     client,
@@ -64,6 +64,57 @@ export function useComments(key: string) {
     },
     client,
   )
+}
+
+export function useBoards(text: string) {
+  const { client, services } = useJira()
+  const result = useInfiniteQuery(
+    {
+      queryKey: ['boards', text],
+      queryFn: ({ pageParam }) => services.boards(text, pageParam),
+      initialPageParam: 0,
+      getNextPageParam: (page) => page.next ?? undefined,
+      staleTime: 5 * 60_000,
+      placeholderData: keepPreviousData,
+    },
+    client,
+  )
+  return { ...result, boards: result.data?.pages.flatMap((page) => page.boards) }
+}
+
+/** Boards of the projects the person works in. Undefined until all of them are known. */
+export function useProjectBoards(projects: string[] | undefined) {
+  const { client, services } = useJira()
+  const results = useQueries(
+    {
+      queries: (projects ?? []).map((project) => ({
+        queryKey: ['boards', '', project],
+        queryFn: () => services.boards('', 0, project),
+        staleTime: 5 * 60_000,
+      })),
+    },
+    client,
+  )
+  if (!projects || results.some((result) => result.isPending)) return undefined
+  return results.flatMap((result) => result.data?.boards ?? [])
+}
+
+export function useBoard(id: string | undefined) {
+  const { client, services } = useJira()
+  return useQuery(
+    {
+      queryKey: ['board', id],
+      queryFn: () => services.board(id!),
+      staleTime: 5 * 60_000,
+      enabled: !!id,
+    },
+    client,
+  )
+}
+
+export function useTeams() {
+  const { client, services } = useJira()
+  return useQuery({ queryKey: ['teams'], queryFn: services.teams, staleTime: 10 * 60_000 }, client)
 }
 
 export function useRelations(enabled: boolean) {

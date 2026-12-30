@@ -1,5 +1,5 @@
 export type JiraStage = 'todo' | 'active' | 'done'
-export type JiraStatus = { name: string; stage: JiraStage }
+export type JiraStatus = { id?: string; name: string; stage: JiraStage }
 export type JiraPerson = { id: string; name: string; me: boolean }
 export type JiraAccount = { site: string; id: string; name: string; email: string }
 
@@ -74,8 +74,22 @@ export type JiraTransition = {
 }
 
 export type JiraView = 'mine' | 'watching' | 'reported'
+export type JiraBoardName = { id: string; name: string; project: string | null }
+export type JiraBoard = {
+  /** Empty when Jira doesn't share the board's setup with this person. */
+  columns: { name: string; statuses: string[] }[]
+  /** The sprints running now. */
+  sprints: { id: string; name: string; end: string | null }[]
+}
+export type JiraTeam = { id: string; name: string; mine: boolean }
+/** A board or team, or without an id the list to pick one from. */
+export type JiraPlace = { kind: 'board' | 'team'; id?: string; name: string }
 export type JiraQuery = {
   view?: JiraView
+  board?: string
+  /** Of the board: only what is in these. */
+  sprints?: string[]
+  team?: string
   text?: string
   /** Only tickets assigned to, reported by or watched by the person. */
   involved?: boolean
@@ -103,6 +117,13 @@ export type JiraServices = {
   transition: (key: string, id: string, resolution?: string) => Promise<JiraTicket>
   watch: (key: string, watching: boolean) => Promise<JiraTicket>
   assignToMe: (key: string) => Promise<JiraTicket>
+  boards: (
+    text: string,
+    start: number,
+    project?: string,
+  ) => Promise<{ boards: JiraBoardName[]; next: number | null }>
+  board: (id: string) => Promise<JiraBoard>
+  teams: () => Promise<JiraTeam[]>
   relations: () => Promise<JiraRelation[]>
   link: (
     key: string,

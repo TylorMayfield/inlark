@@ -209,6 +209,13 @@ caches are unaffected. Unsent comments are kept in local storage on the device.
 How often tickets refresh is the person's choice, kept in local storage and applied to every live
 query by `refreshOptions`. Nothing refreshes while the Jira tab is closed.
 
+Boards show their own columns, matched by status id, and only the running sprints when they have
+any. Their tickets come from `/rest/software/1.0`, because the older Agile ticket endpoints stop
+working on 30 January 2027. Listing teams needs an organization id that only administrators can
+look up, so `Client::teams` collects them from the Team field of recent tickets; a team without
+any isn't listed. The open board or team and the starred ones are kept in local storage by name
+and id.
+
 Links and labels are changed one at a time, so edits made by others meanwhile are kept. When a
 link is created, Jira's `inwardIssue` is the ticket that reads "blocks", which is the opposite of
 what the name suggests; `Client::link` is the only place that maps the direction.

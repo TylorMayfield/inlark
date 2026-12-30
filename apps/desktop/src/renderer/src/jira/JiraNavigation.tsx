@@ -1,10 +1,19 @@
 import { ContextMenuTarget, IconButton } from '@inlark/ui'
-import { Eye, Unlink, PenLine, UserRound, type IconComponent } from '@inlark/ui/icons'
+import {
+  Eye,
+  Kanban,
+  PenLine,
+  Star,
+  Unlink,
+  UserRound,
+  Users,
+  type IconComponent,
+} from '@inlark/ui/icons'
 import { useState } from 'react'
 import { SidebarItem } from '../native-mail/navigation/WorkspaceSidebar'
-import type { JiraView } from './contracts'
+import type { JiraPlace, JiraView } from './contracts'
 import { JiraDisconnect } from './JiraDisconnect'
-import { isUnseen } from './model'
+import { isUnseen, samePlace } from './model'
 import { useTickets } from './queries'
 import { useJira, useJiraAccount } from './runtime'
 
@@ -14,7 +23,12 @@ export const jiraViews: { id: JiraView; label: string; icon: IconComponent }[] =
   { id: 'reported', label: 'Reported by me', icon: PenLine },
 ]
 
-/** The Jira part of the sidebar: the person's lists and the connected site. */
+const directories: { kind: JiraPlace['kind']; label: string; icon: IconComponent }[] = [
+  { kind: 'board', label: 'Boards', icon: Kanban },
+  { kind: 'team', label: 'Teams', icon: Users },
+]
+
+/** The Jira part of the sidebar: the person's lists, boards and teams, and the connected site. */
 export function JiraNavigation({ disabled, close }: { disabled: boolean; close: () => void }) {
   const jira = useJira()
   const account = useJiraAccount().data
@@ -23,6 +37,12 @@ export function JiraNavigation({ disabled, close }: { disabled: boolean; close: 
   const [leaving, setLeaving] = useState(false)
   if (!account) return null
   const seen = jira.seenFor(account)
+  const places = jira.placesFor(account)
+  const isStarred = places.starred.some((place) => samePlace(place, places.open))
+  const go = (place: JiraPlace) => {
+    jira.setPlace(account, place)
+    close()
+  }
   const open = mine?.filter((ticket) => ticket.status.stage !== 'done').length ?? 0
   const news = watching?.filter((ticket) => isUnseen(ticket, seen)).length ?? 0
   const badge: Partial<Record<JiraView, [number, string]>> = {
@@ -37,10 +57,10 @@ export function JiraNavigation({ disabled, close }: { disabled: boolean; close: 
           return (
             <SidebarItem
               key={id}
-              aria-current={jira.view === id && !jira.search ? 'page' : undefined}
+              aria-current={jira.view === id && !places.open && !jira.search ? 'page' : undefined}
               disabled={disabled}
               onClick={() => {
-                jira.setView(id)
+                jira.setView(account, id)
                 close()
               }}
             >
@@ -59,7 +79,52 @@ export function JiraNavigation({ disabled, close }: { disabled: boolean; close: 
             </SidebarItem>
           )
         })}
+        {directories.map(({ kind, label, icon: Icon }) => (
+          <SidebarItem
+            key={kind}
+            // An open board that isn't listed below still shows where it came from.
+            aria-current={
+              places.open?.kind === kind && !isStarred && !jira.search ? 'page' : undefined
+            }
+            disabled={disabled}
+            onClick={() => go({ kind, name: label })}
+          >
+            <Icon size={16} strokeWidth={1.65} aria-hidden />
+            <span className="min-w-0 flex-1 truncate">{label}</span>
+          </SidebarItem>
+        ))}
       </nav>
+      {places.starred.length > 0 && (
+        <nav aria-label="Starred boards and teams" className="mt-4 grid grid-cols-1 gap-0.5">
+          <h2 className="px-2 pb-1 text-[10px] font-medium text-faint">Starred</h2>
+          {places.starred.map((place) => {
+            const Icon = place.kind === 'board' ? Kanban : Users
+            return (
+              <ContextMenuTarget
+                key={place.kind + place.id}
+                label={`${place.name} actions`}
+                items={[
+                  {
+                    label: 'Remove from sidebar',
+                    icon: <Star size={14} />,
+                    onSelect: () => jira.star(account, place),
+                  },
+                ]}
+              >
+                <SidebarItem
+                  aria-current={samePlace(place, places.open) && !jira.search ? 'page' : undefined}
+                  disabled={disabled}
+                  title={place.name}
+                  onClick={() => go(place)}
+                >
+                  <Icon size={16} strokeWidth={1.65} aria-hidden />
+                  <span className="min-w-0 flex-1 truncate">{place.name}</span>
+                </SidebarItem>
+              </ContextMenuTarget>
+            )
+          })}
+        </nav>
+      )}
       <div className="mt-4 grid gap-1.5 px-2 pt-1">
         <h2 className="text-[10px] font-medium text-faint">Connected to</h2>
         <ContextMenuTarget

@@ -8,12 +8,21 @@ import {
   Switch,
 } from '@inlark/ui'
 import { ChevronDown, RefreshCw } from '@inlark/ui/icons'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { refreshChoices, updatedLabel } from './model'
 import { useJira } from './runtime'
 
 /** When the list was last updated, how often that happens, and a way to do it now. */
-export function JiraRefresh({ updatedAt, fetching }: { updatedAt: number; fetching: boolean }) {
+export function JiraRefresh({
+  updatedAt,
+  fetching,
+  children,
+}: {
+  updatedAt: number
+  fetching: boolean
+  /** More actions for the same list, placed first. */
+  children?: ReactNode
+}) {
   const { refresh, setRefresh, refreshNow, returned } = useJira()
   const [, tick] = useState(0)
   useEffect(() => {
@@ -34,10 +43,22 @@ export function JiraRefresh({ updatedAt, fetching }: { updatedAt: number; fetchi
   }, [refresh.onReturn, returned])
   return (
     <div className="jira-refresh">
+      {children}
       <Dropdown
         trigger={
-          <button type="button" className="jira-updated" title="Choose when tickets refresh">
-            {updatedAt ? updatedLabel(updatedAt, Date.now()) : 'Not updated yet'}
+          <button
+            type="button"
+            className="jira-updated"
+            title="Last updated. Choose when tickets refresh"
+          >
+            {updatedAt ? (
+              <span>
+                <span className="jira-updated-word">Updated </span>
+                {updatedLabel(updatedAt, Date.now()).replace('Updated ', '')}
+              </span>
+            ) : (
+              'Not updated yet'
+            )}
             <ChevronDown size={11} aria-hidden />
           </button>
         }

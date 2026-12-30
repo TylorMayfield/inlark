@@ -28,6 +28,108 @@
   min-height: 0;
 }
 
+/* A board without an open ticket gets the whole screen, with its columns side by side. The same
+   list folds into rows beside a ticket, so nothing is reloaded in between. */
+.jira-groups > [data-empty] {
+  display: none;
+}
+
+@container (min-width: 820px) {
+  .jira-split[data-columns]:not([data-open]) {
+    grid-template-columns: minmax(0, 1fr);
+
+    > .jira-reader {
+      display: none;
+    }
+
+    > .jira-list {
+      border-right: 0;
+    }
+
+    .jira-search {
+      flex: 0 1 380px;
+    }
+
+    .jira-rows {
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      padding: 0 0 8px;
+    }
+
+    .jira-groups {
+      display: flex;
+      flex: 1;
+      gap: 8px;
+      min-height: 0;
+      overflow-x: auto;
+      padding: 6px 12px 4px;
+    }
+
+    .jira-groups > section {
+      display: flex;
+      flex: 1 1 0;
+      flex-direction: column;
+      min-width: 236px;
+      max-width: 400px;
+      min-height: 0;
+      border-radius: 10px;
+      background: color-mix(in srgb, var(--hover) 45%, transparent);
+    }
+
+    .jira-groups ul {
+      flex: 1;
+      align-content: start;
+      gap: 6px;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 2px 6px 8px;
+    }
+
+    .jira-rows h3 {
+      margin: 10px 12px 8px;
+    }
+
+    .jira-row {
+      align-items: start;
+      padding: 10px 11px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+    }
+
+    .jira-row:hover {
+      background: var(--hover);
+    }
+
+    .jira-row .jira-mark {
+      margin-top: 2px;
+    }
+
+    .jira-row-line:not(.jira-row-about) {
+      align-items: start;
+    }
+
+    .jira-row-about {
+      flex-wrap: wrap;
+      gap: 2px 10px;
+    }
+
+    /* Cards are small, so only deadlines earn a place next to the name. */
+    .jira-row time {
+      display: none;
+    }
+
+    .jira-row-title {
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 3;
+      line-height: 1.4;
+      overflow-wrap: anywhere;
+      white-space: normal;
+    }
+  }
+}
+
 /* Too narrow for both: an open ticket takes the whole screen, like an open email. */
 @container (max-width: 819px) {
   .jira-split {
@@ -44,18 +146,50 @@
   }
 }
 
-/* Beside the title only, so the summary below keeps the full width and never wraps for it. */
+/* The actions sit beside the title only, so the summary below keeps the full width. A long name
+   ends before them. */
 .jira-list > .screen-header {
-  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 12px;
+
+  > .notch-tab {
+    display: contents;
+
+    > p {
+      grid-column: 1 / -1;
+      grid-row: 2;
+    }
+  }
+}
+
+/* In the notched style title and summary share a tab, and the actions stay clear of it. */
+.inbox-notched .jira-list > .screen-header {
+  display: flex;
+
+  > .notch-tab {
+    display: block;
+  }
+
+  .jira-updated-word {
+    display: none;
+  }
+
+  .jira-updated > span {
+    display: inline-block;
+  }
+
+  .jira-updated > span::first-letter {
+    text-transform: uppercase;
+  }
 }
 
 .jira-refresh {
-  position: absolute;
-  top: 14px;
-  right: 20px;
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   gap: 2px;
+  height: 28px;
 }
 
 .jira-updated {
@@ -76,12 +210,91 @@
   color: var(--text);
 }
 
+.jira-tools {
+  display: flex;
+  gap: 8px;
+  margin: 0 12px 6px;
+}
+
+.jira-tools > .jira-search {
+  flex: 1;
+  min-width: 0;
+}
+
+.jira-person.select-trigger {
+  flex-shrink: 0;
+  width: auto;
+  max-width: 170px;
+  height: 34px;
+}
+
+.jira-directory {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  width: 100%;
+  max-width: 760px;
+  min-height: 0;
+}
+
+.jira-directory > .jira-search {
+  margin: 0 12px 6px;
+}
+
+.jira-place {
+  display: flex;
+  align-items: center;
+  border-radius: 8px;
+}
+
+.jira-place:hover {
+  background: var(--hover);
+}
+
+.jira-place > button[data-place] {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  min-height: 40px;
+  padding: 0 12px;
+  border-radius: 8px;
+  color: var(--text);
+  font-size: 13px;
+  text-align: left;
+}
+
+.jira-place > button[data-place]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.jira-place svg {
+  flex-shrink: 0;
+  color: var(--muted);
+}
+
+.jira-place svg.text-star {
+  color: var(--star);
+}
+
+.jira-place-about {
+  flex-shrink: 0;
+  max-width: 40%;
+  margin-left: auto;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .jira-search {
   display: flex;
   align-items: center;
   gap: 8px;
   min-height: 34px;
-  margin: 0 12px 6px;
   padding: 0 6px 0 11px;
   border: 1px solid transparent;
   border-radius: 7px;

@@ -1,7 +1,7 @@
 //! Native adapters for Jira. All HTTP and credential store work stays off the UI thread.
 use inlark_tauri_preview::jira::{
-    Account, Comment, CommentPage, Error, JiraState, Relation, Result, Ticket, TicketDetail,
-    TicketPage, TicketQuery, Transition,
+    Account, Board, BoardNames, Comment, CommentPage, Error, JiraState, Relation, Result, Team,
+    Ticket, TicketDetail, TicketPage, TicketQuery, Transition,
 };
 use std::{collections::HashMap, sync::Arc};
 use tauri::{ipc::Response, State};
@@ -104,6 +104,29 @@ pub async fn jira_watch(jira: Jira<'_>, key: String, watching: bool) -> Result<T
 #[tauri::command]
 pub async fn jira_assign_to_me(jira: Jira<'_>, key: String) -> Result<Ticket> {
     run(jira, move |jira| jira.assign_to_me(&key)).await
+}
+
+#[tauri::command]
+pub async fn jira_boards(
+    jira: Jira<'_>,
+    text: String,
+    project: Option<String>,
+    start: u32,
+) -> Result<BoardNames> {
+    run(jira, move |jira| {
+        jira.boards(&text, project.as_deref(), start)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn jira_board(jira: Jira<'_>, id: String) -> Result<Board> {
+    run(jira, move |jira| jira.board(&id)).await
+}
+
+#[tauri::command]
+pub async fn jira_teams(jira: Jira<'_>) -> Result<Vec<Team>> {
+    run(jira, |jira| jira.teams()).await
 }
 
 #[tauri::command]

@@ -22,6 +22,8 @@ pub enum Stage {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Status {
+    /// Boards place tickets by this; names can repeat between projects.
+    pub id: String,
     pub name: String,
     pub stage: Stage,
 }
@@ -58,6 +60,49 @@ pub struct Ticket {
 pub struct TicketPage {
     pub tickets: Vec<Ticket>,
     pub next: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct BoardName {
+    pub id: String,
+    pub name: String,
+    /// The project it belongs to. Personal boards have none.
+    pub project: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct BoardNames {
+    pub boards: Vec<BoardName>,
+    pub next: Option<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Column {
+    pub name: String,
+    pub statuses: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Sprint {
+    pub id: String,
+    pub name: String,
+    pub end: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Board {
+    /// Empty when Jira doesn't share the board's setup with this person.
+    pub columns: Vec<Column>,
+    /// The sprints running now.
+    pub sprints: Vec<Sprint>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Team {
+    pub id: String,
+    pub name: String,
+    /// It has recent tickets assigned to or reported by the person.
+    pub mine: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -165,6 +210,7 @@ fn list(value: &Value) -> impl Iterator<Item = &Value> {
 
 fn status(value: &Value) -> Status {
     Status {
+        id: text(&value["id"]).unwrap_or_default(),
         name: text(&value["name"]).unwrap_or_else(|| "Unknown".into()),
         stage: match value["statusCategory"]["key"].as_str() {
             Some("done") => Stage::Done,
@@ -210,8 +256,12 @@ pub(super) fn ticket_page(value: &Value, connection: &Connection) -> TicketPage 
         tickets: list(&value["issues"])
             .filter_map(|issue| ticket(issue, connection))
             .collect(),
-        next: text(&value["nextPageToken"]).filter(|_| value["isLast"] != true),
+        next: next_page(value),
     }
+}
+
+pub(super) fn next_page(value: &Value) -> Option<String> {
+    text(&value["nextPageToken"]).filter(|_| value["isLast"] != true)
 }
 
 pub(super) fn ticket_detail(value: &Value, connection: &Connection) -> Option<TicketDetail> {
@@ -278,6 +328,81 @@ pub(super) fn ticket_detail(value: &Value, connection: &Connection) -> Option<Ti
             })
             .collect(),
     })
+}
+
+/// Jira sends ids as numbers in some answers and as text in others.
+fn id(value: &Value) -> Option<String> {
+    text(value).or_else(|| value.as_u64().map(|id| id.to_string()))
+}
+
+pub(super) fn board_names(value: &Value) -> BoardNames {
+    let received = list(&value["values"]).count() as u64;
+    BoardNames {
+        boards: list(&value["values"])
+            .filter_map(|board| {
+                Some(BoardName {
+                    id: id(&board["id"])?,
+                    name: text(&board["name"])?,
+                    project: text(&board["location"]["projectName"]),
+                })
+            })
+            .collect(),
+        next: (value["isLast"] == false && received > 0)
+            .then(|| value["startAt"].as_u64().unwrap_or_default() + received),
+    }
+}
+
+pub(super) fn columns(value: &Value) -> Vec<Column> {
+    list(&value["columnConfig"]["columns"])
+        .filter_map(|column| {
+            Some(Column {
+                name: text(&column["name"])?,
+                statuses: list(&column["statuses"])
+                    .filter_map(|status| id(&status["id"]))
+                    .collect(),
+            })
+        })
+        .filter(|column| !column.statuses.is_empty())
+        .collect()
+}
+
+pub(super) fn sprints(value: &Value) -> Vec<Sprint> {
+    list(&value["values"])
+        .filter(|sprint| sprint["state"] == "active")
+        .filter_map(|sprint| {
+            Some(Sprint {
+                id: id(&sprint["id"])?,
+                name: text(&sprint["name"])?,
+                end: Some(time(&sprint["endDate"])).filter(|end| !end.is_empty()),
+            })
+        })
+        .collect()
+}
+
+/// The field that says which team a ticket belongs to. Its number differs per site.
+pub(super) fn team_field(fields: &Value) -> Option<String> {
+    list(fields)
+        .find(|field| {
+            field["schema"]["custom"].as_str().is_some_and(|kind| {
+                kind == "com.atlassian.teams:rm-teams-custom-field-team"
+                    || kind.ends_with(":atlassian-team")
+            })
+        })
+        .and_then(|field| text(&field["id"]))
+}
+
+/// The teams named by a page of tickets, in the order they first appear.
+pub(super) fn teams(page: &Value, field: &str, mine: bool) -> Vec<Team> {
+    list(&page["issues"])
+        .filter_map(|issue| {
+            let team = &issue["fields"][field];
+            Some(Team {
+                id: id(&team["id"])?,
+                name: text(&team["name"]).or_else(|| text(&team["title"]))?,
+                mine,
+            })
+        })
+        .collect()
 }
 
 /// Both ends of every kind of link, once when they read the same, such as `relates to`.

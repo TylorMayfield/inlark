@@ -57,6 +57,7 @@ import {
   LockKeyhole as LockKeyholeGlyph,
   LockKeyholeOpenIcon as LockOpenGlyph,
   LockKeyholeIcon as LockGlyph,
+  KanbanIcon as KanbanGlyph,
   Mail as MailGlyph,
   MailMinus01Icon as MailMinusGlyph,
   MailOpen as MailOpenGlyph,
@@ -99,6 +100,7 @@ import {
   Undo2 as Undo2Glyph,
   Unlink01Icon as UnlinkGlyph,
   UserCheck01Icon as UserCheckGlyph,
+  UserMultiple02Icon as UsersGlyph,
   UserRound as UserRoundGlyph,
   WifiOff as WifiOffGlyph,
   WindowsNewIcon as WindowsGlyph,
@@ -203,6 +205,8 @@ export const Sparkles = icon(SparklesGlyph)
 export const Square = icon(SquareGlyph)
 export const SquarePen = icon(SquarePenGlyph)
 export const Star = icon(StarGlyph)
+export const Kanban = icon(KanbanGlyph)
+export const Users = icon(UsersGlyph)
 export const Sun = icon(SunGlyph)
 export const Terminal = icon(TerminalGlyph)
 export const Trash2 = icon(Trash2Glyph)

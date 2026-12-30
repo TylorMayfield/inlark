@@ -8,7 +8,8 @@ mod tests;
 
 pub use credentials::{Connection, CredentialStore};
 pub use model::{
-    Account, Comment, CommentPage, Relation, Ticket, TicketDetail, TicketPage, Transition,
+    Account, Board, BoardNames, Comment, CommentPage, Relation, Team, Ticket, TicketDetail,
+    TicketPage, Transition,
 };
 
 use http::{Host, JiraHttp, Request, Transport};
@@ -16,7 +17,7 @@ use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     path::Path,
     sync::{Mutex, OnceLock},
     time::{Duration, Instant},
@@ -64,8 +65,14 @@ pub enum View {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TicketQuery {
-    /// One of the person's own lists. Without it, `text` searches everything they can see.
+    /// One of the person's own lists. Without it, a board or a team, `text` searches everything
+    /// they can see.
     pub view: Option<View>,
+    pub board: Option<String>,
+    /// The board's running sprints. Without any, a board shows its unfinished and recent work.
+    #[serde(default)]
+    pub sprints: Vec<String>,
+    pub team: Option<String>,
     #[serde(default)]
     pub text: String,
     /// Narrows a search to tickets assigned to, reported by or watched by the person.
@@ -106,6 +113,10 @@ const DETAIL_FIELDS: &[&str] = &[
 /// current values, so a ticket doesn't jump back to its old status on the next refresh.
 const RECONCILE_FOR: Duration = Duration::from_secs(300);
 const RECONCILE_MAX: usize = 50;
+/// Half a board is misleading, so several pages are read before it is shown.
+const BOARD_PAGES: usize = 3;
+const TEAM_PAGES: usize = 3;
+const RECENT: &str = "(statusCategory != Done OR updated >= -14d)";
 const MEDIA_MAX: usize = 100;
 const MEDIA_AT_ONCE: usize = 6;
 
@@ -231,6 +242,18 @@ impl JiraState {
         let client = self.client()?;
         client.assign_to_me(key)?;
         self.current(&client, key)
+    }
+
+    pub fn boards(&self, text: &str, project: Option<&str>, start: u32) -> Result<BoardNames> {
+        self.client()?.boards(text, project, start)
+    }
+
+    pub fn board(&self, id: &str) -> Result<Board> {
+        self.client()?.board(id)
+    }
+
+    pub fn teams(&self) -> Result<Vec<Team>> {
+        self.client()?.teams()
     }
 
     pub fn relations(&self) -> Result<Vec<Relation>> {
@@ -430,7 +453,12 @@ fn search_words(text: &str) -> String {
 }
 
 fn jql(query: &TicketQuery) -> Option<String> {
-    const RECENT: &str = "(statusCategory != Done OR updated >= -14d)";
+    if let Some(team) = &query.team {
+        // Jira finds teams by id only, and takes it without quotes.
+        return Some(format!(
+            "\"Team[Team]\" = {team} AND {RECENT} ORDER BY updated DESC"
+        ));
+    }
     let clause = match query.view {
         Some(View::Mine) => format!("assignee = currentUser() AND {RECENT}"),
         Some(View::Watching) => format!("watcher = currentUser() AND {RECENT}"),
@@ -457,6 +485,43 @@ fn jql(query: &TicketQuery) -> Option<String> {
         }
     };
     Some(clause + " ORDER BY updated DESC")
+}
+
+fn number(id: &str) -> Result<&str> {
+    (!id.is_empty() && id.len() <= 20 && id.bytes().all(|b| b.is_ascii_digit()))
+        .then_some(id)
+        .ok_or_else(|| Error::other("That board is no longer available."))
+}
+
+fn team_id(id: &str) -> Result<&str> {
+    (!id.is_empty()
+        && id.len() <= 64
+        && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        && id.starts_with(|c: char| c.is_ascii_alphanumeric()))
+    .then_some(id)
+    .ok_or_else(|| Error::other("That team is no longer available."))
+}
+
+/// Whether a key made with scopes lacks one, which Jira answers like an expired sign-in.
+fn lacks_scope(response: &http::Response) -> bool {
+    matches!(response.status, 401 | 403)
+        && String::from_utf8_lossy(&response.body)
+            .to_ascii_lowercase()
+            .contains("scope")
+}
+
+fn board_allowed(response: &http::Response) -> Result<()> {
+    if lacks_scope(response) {
+        return Err(Error::other(
+            "Your Jira API key can’t read boards. Use a key without scopes, or add read:board-scope:jira-software, read:board-scope.admin:jira-software, read:sprint:jira-software, read:project:jira, read:issue-details:jira and read:jql:jira.",
+        ));
+    }
+    if response.status == 404 {
+        return Err(Error::other(
+            "This board doesn’t exist any more, or you don’t have access to it.",
+        ));
+    }
+    response.check()
 }
 
 fn link_id(id: &str) -> Result<&str> {
@@ -505,11 +570,151 @@ impl Client<'_> {
             .send(&self.connection.host(), Some(&self.connection), request)
     }
 
+    fn boards(&self, text: &str, project: Option<&str>, start: u32) -> Result<BoardNames> {
+        let mut request = Request::get("/rest/agile/1.0/board")
+            .query("startAt", start.to_string())
+            .query("maxResults", PAGE.to_string())
+            .query("orderBy", "name");
+        let text: String = text.trim().chars().take(TEXT_LIMIT).collect();
+        if !text.is_empty() {
+            request = request.query("name", text);
+        }
+        if let Some(project) = project {
+            request = request.query("projectKeyOrId", project);
+        }
+        let response = self.send(request)?;
+        board_allowed(&response)?;
+        Ok(model::board_names(&response.json()?))
+    }
+
+    fn board(&self, id: &str) -> Result<Board> {
+        let id = number(id)?;
+        let columns = || -> Result<Vec<model::Column>> {
+            let response = self.send(Request::get(format!(
+                "/rest/agile/1.0/board/{id}/configuration"
+            )))?;
+            // The setup can be private while the tickets aren't. They are then shown by progress.
+            if lacks_scope(&response) || response.status == 403 {
+                return Ok(Vec::new());
+            }
+            board_allowed(&response)?;
+            Ok(model::columns(&response.json()?))
+        };
+        let sprints = || -> Result<Vec<model::Sprint>> {
+            let response = self.send(
+                Request::get(format!("/rest/agile/1.0/board/{id}/sprint")).query("state", "active"),
+            )?;
+            // Boards that don't work in sprints refuse the question.
+            if response.status == 400 {
+                return Ok(Vec::new());
+            }
+            board_allowed(&response)?;
+            Ok(model::sprints(&response.json()?))
+        };
+        let (columns, sprints) = std::thread::scope(|scope| {
+            let columns = scope.spawn(columns);
+            (columns.join(), sprints())
+        });
+        Ok(Board {
+            columns: columns.map_err(|_| http::unreadable())??,
+            sprints: sprints?,
+        })
+    }
+
+    fn board_tickets(&self, id: &str, query: &TicketQuery, changed: &[u64]) -> Result<TicketPage> {
+        let id = number(id)?;
+        let jql = if query.sprints.is_empty() {
+            RECENT.to_owned()
+        } else {
+            let sprints = query
+                .sprints
+                .iter()
+                .map(|sprint| number(sprint))
+                .collect::<Result<Vec<_>>>()?;
+            format!("sprint in ({})", sprints.join(", "))
+        };
+        let mut all = TicketPage {
+            tickets: Vec::new(),
+            next: query.page.clone(),
+        };
+        for _ in 0..BOARD_PAGES {
+            let mut request = Request::get(format!("/rest/software/1.0/board/{id}/issue"))
+                .query("jql", jql.clone())
+                .query("fields", LIST_FIELDS.join(","))
+                .query("maxResults", LIST_PAGE.to_string());
+            if let Some(page) = all.next.take() {
+                request = request.query("nextPageToken", page);
+            }
+            for id in changed {
+                request = request.query("reconcileIssues", id.to_string());
+            }
+            let response = self.send(request)?;
+            board_allowed(&response)?;
+            let page = model::ticket_page(&response.json()?, &self.connection);
+            all.tickets.extend(page.tickets);
+            all.next = page.next;
+            if all.next.is_none() {
+                break;
+            }
+        }
+        Ok(all)
+    }
+
+    /// Listing teams needs an organisation id that only administrators can look up, so they are
+    /// collected from the tickets that name one.
+    fn teams(&self) -> Result<Vec<Team>> {
+        let response = self.send(Request::get("/rest/api/3/field"))?;
+        response.check()?;
+        let Some(field) = model::team_field(&response.json()?) else {
+            return Ok(Vec::new());
+        };
+        let collect = |who: &str, pages: usize, mine: bool| -> Result<Vec<Team>> {
+            let mut found = Vec::new();
+            let mut next: Option<String> = None;
+            for _ in 0..pages {
+                let mut body = json!({
+                    "jql": format!("\"Team[Team]\" IS NOT EMPTY{who} ORDER BY updated DESC"),
+                    "maxResults": LIST_PAGE,
+                    "fields": [&field],
+                });
+                if let Some(page) = next.take() {
+                    body["nextPageToken"] = json!(page);
+                }
+                let response =
+                    self.send(Request::json(Method::POST, "/rest/api/3/search/jql", body))?;
+                response.check()?;
+                let page = response.json()?;
+                found.extend(model::teams(&page, &field, mine));
+                next = model::next_page(&page);
+                if next.is_none() {
+                    break;
+                }
+            }
+            Ok(found)
+        };
+        let mut teams = collect(
+            " AND (assignee = currentUser() OR reporter = currentUser())",
+            1,
+            true,
+        )?;
+        teams.extend(collect("", TEAM_PAGES, false)?);
+        let mut known = HashSet::new();
+        teams.retain(|team| known.insert(team.id.clone()));
+        teams.sort_by_cached_key(|team| (!team.mine, team.name.to_lowercase()));
+        Ok(teams)
+    }
+
     fn tickets(&self, query: &TicketQuery, changed: &[u64]) -> Result<TicketPage> {
+        if let Some(board) = &query.board {
+            return self.board_tickets(board, query, changed);
+        }
+        if let Some(team) = &query.team {
+            team_id(team)?;
+        }
         let Some(jql) = jql(query) else {
             return Ok(TicketPage::default());
         };
-        let mut body = json!({ "jql": jql, "maxResults": if query.view.is_some() { LIST_PAGE } else { PAGE }, "fields": LIST_FIELDS });
+        let mut body = json!({ "jql": jql, "maxResults": if query.view.is_some() || query.team.is_some() { LIST_PAGE } else { PAGE }, "fields": LIST_FIELDS });
         if let Some(page) = &query.page {
             body["nextPageToken"] = json!(page);
         }
