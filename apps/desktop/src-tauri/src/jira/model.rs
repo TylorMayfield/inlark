@@ -8,6 +8,8 @@ pub struct Account {
     pub site: String,
     pub id: String,
     pub name: String,
+    /// Shown in Settings, and filled in when the key is replaced.
+    pub email: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

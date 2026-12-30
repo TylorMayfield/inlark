@@ -275,7 +275,7 @@ fn connect(http: &dyn Transport, site: &str, email: &str, token: &str) -> Result
         return Err(Error::other("Enter the email you use for Jira."));
     }
     if token.is_empty() || token.len() > 1024 || !token.bytes().all(|b| b.is_ascii_graphic()) {
-        return Err(Error::other("Paste the whole API token, without spaces."));
+        return Err(Error::other("Paste the whole API key, without spaces."));
     }
     let mut connection = Connection {
         site,
@@ -317,7 +317,7 @@ fn connect(http: &dyn Transport, site: &str, email: &str, token: &str) -> Result
     if response.auth_failed || matches!(response.status, 401 | 403) {
         return Err(Error::new(
             ErrorKind::SignIn,
-            "Jira did not accept that email and token. Check both. A token with scopes needs read:jira-user, read:jira-work and write:jira-work.",
+            "Jira did not accept that email and API key. Check both. A key with scopes needs read:jira-user, read:jira-work and write:jira-work.",
         ));
     }
     if response.status == 404 {

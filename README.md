@@ -59,8 +59,8 @@ directly.
   the book to Downloads as vCard or CSV. There is no cloud sync.
 - Follow your Jira Cloud tickets in the Jira tab: what's assigned to you, what you watch,
   and what you reported. Search every ticket, comment, change status, watch, and assign
-  tickets to yourself. Connect with an Atlassian API token, which is kept in your system's
-  credential store. Creating tickets and @mentions aren't supported yet.
+  tickets to yourself. Add your Atlassian API key there or in Settings → Integrations;
+  it is kept in your system's credential store. Creating tickets and @mentions aren't supported yet.
 - Create Projects for a connected Gmail account and link conversations from
   the reader. A project stores local links, not email bodies. Unlinking or
   deleting a project does not change Gmail.

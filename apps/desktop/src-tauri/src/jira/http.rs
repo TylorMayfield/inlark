@@ -120,7 +120,7 @@ impl Response {
         if self.auth_failed || self.status == 401 {
             return Err(Error::new(
                 ErrorKind::SignIn,
-                "Jira no longer accepts your sign-in. Your API token may have expired.",
+                "Jira no longer accepts your sign-in. Your API key may have expired.",
             ));
         }
         match self.status {

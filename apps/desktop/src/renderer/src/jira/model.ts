@@ -146,6 +146,23 @@ export function jiraError(cause: unknown): JiraError {
   return { kind: 'other', message: 'Something went wrong with Jira. Try again.' }
 }
 
+/** How the connection is doing, in the words Settings shows. */
+export function jiraHealth(
+  account: unknown,
+  failure: unknown,
+  checking: boolean,
+): { tone: 'ready' | 'problem' | 'neutral'; label: string } {
+  if (failure)
+    return {
+      tone: 'problem',
+      label: jiraError(failure).kind === 'signIn' ? 'Needs a new key' : 'Can’t connect',
+    }
+  if (checking) return { tone: 'neutral', label: 'Checking…' }
+  return account
+    ? { tone: 'ready', label: 'Connected' }
+    : { tone: 'neutral', label: 'Not connected' }
+}
+
 /** The ticket a link points to, when it is on the connected site. */
 export function linkedTicket(url: string, site: string) {
   try {

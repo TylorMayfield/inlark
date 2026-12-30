@@ -73,7 +73,6 @@ function Tickets({ account, active }: { account: JiraAccount; active: boolean })
   const { view, selected, select, search, setSearch, openOnly, setOpenOnly } = jira
   const text = useSettled(search.trim())
   const searching = !!search.trim()
-  const [reconnecting, setReconnecting] = useState(false)
   const root = useRef<HTMLDivElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const field = useRef<HTMLInputElement>(null)
@@ -168,7 +167,8 @@ function Tickets({ account, active }: { account: JiraAccount; active: boolean })
         ?.scrollIntoView({ block: 'nearest' })
   }, [selected])
 
-  if (reconnecting) return <JiraConnect previous={account} cancel={() => setReconnecting(false)} />
+  if (jira.reconnecting)
+    return <JiraConnect previous={account} cancel={() => jira.setReconnecting(false)} />
   return (
     <div ref={root} className="jira-split" data-open={!!selected || undefined}>
       <section aria-label={title} className="jira-list">
@@ -247,7 +247,7 @@ function Tickets({ account, active }: { account: JiraAccount; active: boolean })
             tone={failure.kind === 'network' ? 'warning' : 'error'}
             action={
               failure.kind === 'signIn'
-                ? { label: 'Reconnect', run: () => setReconnecting(true) }
+                ? { label: 'Reconnect', run: () => jira.setReconnecting(true) }
                 : {
                     label: 'Try again',
                     run: () => results.forEach((result) => void result.refetch()),

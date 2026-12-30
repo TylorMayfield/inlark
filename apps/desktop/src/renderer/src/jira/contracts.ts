@@ -1,7 +1,7 @@
 export type JiraStage = 'todo' | 'active' | 'done'
 export type JiraStatus = { name: string; stage: JiraStage }
 export type JiraPerson = { id: string; name: string; me: boolean }
-export type JiraAccount = { site: string; id: string; name: string }
+export type JiraAccount = { site: string; id: string; name: string; email: string }
 
 export type JiraTicket = {
   id: string

@@ -27,6 +27,7 @@ impl Connection {
             site: self.site.clone(),
             id: self.account_id.clone(),
             name: self.name.clone(),
+            email: self.email.clone(),
         }
     }
 }

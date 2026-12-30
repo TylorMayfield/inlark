@@ -1,9 +1,10 @@
-import { Button, ContextMenuTarget, IconButton, Modal } from '@inlark/ui'
+import { ContextMenuTarget, IconButton } from '@inlark/ui'
 import { Eye, Unlink, PenLine, UserRound, type IconComponent } from '@inlark/ui/icons'
 import { useState } from 'react'
 import { SidebarItem } from '../native-mail/navigation/WorkspaceSidebar'
 import type { JiraView } from './contracts'
-import { isUnseen, jiraError } from './model'
+import { JiraDisconnect } from './JiraDisconnect'
+import { isUnseen } from './model'
 import { useTickets } from './queries'
 import { useJira, useJiraAccount } from './runtime'
 
@@ -20,7 +21,6 @@ export function JiraNavigation({ disabled, close }: { disabled: boolean; close: 
   const { tickets: mine, hasNextPage: more } = useTickets({ view: 'mine' }, !!account)
   const watching = useTickets({ view: 'watching' }, !!account).tickets
   const [leaving, setLeaving] = useState(false)
-  const [problem, setProblem] = useState('')
   if (!account) return null
   const seen = jira.seenFor(account)
   const open = mine?.filter((ticket) => ticket.status.stage !== 'done').length ?? 0
@@ -28,15 +28,6 @@ export function JiraNavigation({ disabled, close }: { disabled: boolean; close: 
   const badge: Partial<Record<JiraView, [number, string]>> = {
     mine: [open, `${open} open`],
     watching: [news, `${news} with news`],
-  }
-  async function disconnect() {
-    try {
-      await jira.services.disconnect()
-      setLeaving(false)
-      jira.signedIn(null)
-    } catch (cause) {
-      setProblem(jiraError(cause).message)
-    }
   }
   return (
     <>
@@ -92,29 +83,7 @@ export function JiraNavigation({ disabled, close }: { disabled: boolean; close: 
           </div>
         </ContextMenuTarget>
       </div>
-      <Modal
-        open={leaving}
-        onOpenChange={(next) => {
-          setLeaving(next)
-          setProblem('')
-        }}
-        title="Disconnect Jira?"
-        description={`inlark forgets your sign-in for ${account.site}. You’ll need an API token to connect again. Nothing changes in Jira.`}
-      >
-        {problem && (
-          <p role="alert" className="mb-3 text-xs text-danger">
-            {problem}
-          </p>
-        )}
-        <div className="flex justify-end gap-2">
-          <Button variant="ghost" onClick={() => setLeaving(false)}>
-            Cancel
-          </Button>
-          <Button variant="danger" onClick={() => void disconnect()}>
-            Disconnect
-          </Button>
-        </div>
-      </Modal>
+      <JiraDisconnect account={account} open={leaving} onOpenChange={setLeaving} />
     </>
   )
 }

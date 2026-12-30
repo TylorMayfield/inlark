@@ -71,6 +71,8 @@ function useJiraState(services: JiraServices) {
   const [selected, select] = useState('')
   const [search, setSearch] = useState('')
   const [openOnly, setOpenOnly] = useState(false)
+  // Shared, so a new key added in Settings also closes the form left open in the Jira tab.
+  const [reconnecting, setReconnecting] = useState(false)
   const [seen, setSeen] = useState<{ account: string; value: JiraSeen }>()
 
   const setView = useCallback((next: JiraView) => {
@@ -97,6 +99,7 @@ function useJiraState(services: JiraServices) {
       client.removeQueries({ predicate: (query) => query.queryKey[0] !== 'account' })
       select('')
       setSearch('')
+      setReconnecting(false)
       client.setQueryData(['account'], account)
     },
     [client],
@@ -136,12 +139,27 @@ function useJiraState(services: JiraServices) {
       setSearch,
       openOnly,
       setOpenOnly,
+      reconnecting,
+      setReconnecting,
       seenFor,
       see,
       signedIn,
       changed,
     }),
-    [services, client, view, setView, selected, search, openOnly, seenFor, see, signedIn, changed],
+    [
+      services,
+      client,
+      view,
+      setView,
+      selected,
+      search,
+      openOnly,
+      reconnecting,
+      seenFor,
+      see,
+      signedIn,
+      changed,
+    ],
   )
 }
 

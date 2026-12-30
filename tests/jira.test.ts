@@ -9,6 +9,7 @@ import {
   groupResults,
   groupTickets,
   isUnseen,
+  jiraHealth,
   linkedTicket,
   markSeen,
 } from '../apps/desktop/src/renderer/src/jira/model'
@@ -154,6 +155,15 @@ describe('text written in Jira', () => {
     const media = { type: 'mediaSingle', content: [{ type: 'media', attrs: { alt: 'a.png' } }] }
     expect(hasContent({ type: 'doc', content: [media] })).toBe(true)
   })
+})
+
+it('says in Settings whether the saved key works', () => {
+  const account = { site: 'example-team.atlassian.net' }
+  expect(jiraHealth(null, null, false).label).toBe('Not connected')
+  expect(jiraHealth(account, null, true).label).toBe('Checking…')
+  expect(jiraHealth(account, null, false)).toEqual({ tone: 'ready', label: 'Connected' })
+  expect(jiraHealth(account, { kind: 'signIn', message: '' }, false).label).toBe('Needs a new key')
+  expect(jiraHealth(account, { kind: 'network', message: '' }, false).label).toBe('Can’t connect')
 })
 
 it('sends each Jira action to its native command', async () => {

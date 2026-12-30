@@ -128,6 +128,9 @@ fn connects_with_a_plain_token_on_the_site_itself() {
         Host::Site("example-team.atlassian.net".into())
     );
     assert_eq!(connection.account().name, "Sam");
+    assert_eq!(connection.account().email, "sam@example.test");
+    let shared = serde_json::to_value(connection.account()).unwrap();
+    assert!(shared.get("token").is_none());
 }
 
 #[test]

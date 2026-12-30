@@ -725,7 +725,14 @@
   color: var(--red);
 }
 
-.jira-connect .jira-connect-note {
+.jira-settings-form {
+  display: grid;
+  gap: 14px;
+  max-width: 420px;
+}
+
+.jira-connect .jira-connect-note,
+.jira-settings-form .jira-connect-note {
   display: flex;
   align-items: center;
   gap: 6px;
