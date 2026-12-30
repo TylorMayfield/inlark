@@ -73,6 +73,7 @@ impl Jira for JiraState {
                     board: None,
                     sprints: Vec::new(),
                     team: None,
+                    release: None,
                     text: String::new(),
                     involved: false,
                     open_only: false,

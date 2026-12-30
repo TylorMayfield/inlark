@@ -2,6 +2,7 @@ import { ContextMenuTarget, IconButton } from '@inlark/ui'
 import {
   Eye,
   Kanban,
+  Package,
   PenLine,
   Star,
   Unlink,
@@ -26,9 +27,10 @@ export const jiraViews: { id: JiraView; label: string; icon: IconComponent }[] =
 const directories: { kind: JiraPlace['kind']; label: string; icon: IconComponent }[] = [
   { kind: 'board', label: 'Boards', icon: Kanban },
   { kind: 'team', label: 'Teams', icon: Users },
+  { kind: 'release', label: 'Releases', icon: Package },
 ]
 
-/** The Jira part of the sidebar: the person's lists, boards and teams, and the connected site. */
+/** The Jira part of the sidebar: the person's lists, boards, teams and releases, and the connected site. */
 export function JiraNavigation({ disabled, close }: { disabled: boolean; close: () => void }) {
   const jira = useJira()
   const account = useJiraAccount().data
@@ -95,10 +97,13 @@ export function JiraNavigation({ disabled, close }: { disabled: boolean; close: 
         ))}
       </nav>
       {places.starred.length > 0 && (
-        <nav aria-label="Starred boards and teams" className="mt-4 grid grid-cols-1 gap-0.5">
+        <nav
+          aria-label="Starred boards, teams and releases"
+          className="mt-4 grid grid-cols-1 gap-0.5"
+        >
           <h2 className="px-2 pb-1 text-[10px] font-medium text-faint">Starred</h2>
           {places.starred.map((place) => {
-            const Icon = place.kind === 'board' ? Kanban : Users
+            const Icon = directories.find(({ kind }) => kind === place.kind)!.icon
             return (
               <ContextMenuTarget
                 key={place.kind + place.id}

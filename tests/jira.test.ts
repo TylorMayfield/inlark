@@ -8,6 +8,7 @@ import {
   findMedia,
   dueLabel,
   groupBoard,
+  groupRelease,
   groupResults,
   groupTickets,
   isUnseen,
@@ -15,6 +16,9 @@ import {
   ofPerson,
   peopleChoices,
   projectsOf,
+  releaseDay,
+  releaseSections,
+  releaseSummary,
   savedPlaces,
   sprintSummary,
   toggleStar,
@@ -47,6 +51,7 @@ const ticket = (key: string, change: Partial<JiraTicket> = {}): JiraTicket => ({
   due: null,
   watching: false,
   serviceDesk: false,
+  releases: [],
   ...change,
 })
 const active = { name: 'In Review', stage: 'active' } as const
@@ -347,5 +352,87 @@ describe('Jira boards and teams', () => {
     expect(toggleStar(starred, place).starred).toEqual([])
     for (const saved of [null, '{', '{}', '{"open":5,"starred":[{"kind":"x"},null]}'])
       expect(savedPlaces(saved)).toEqual({ open: null, starred: [] })
+  })
+})
+
+describe('Jira releases', () => {
+  const spring = (date: string | null, released = false) => ({
+    releases: [{ name: 'Spring', date, released }],
+  })
+  const tickets = [
+    ticket('SHOP-1', { ...spring('2027-01-10'), status: done }),
+    ticket('SHOP-2', { ...spring('2027-01-10'), due: '2026-12-20' }),
+    ticket('SHOP-3', { ...spring('2027-01-10'), status: active }),
+    ticket('APP-1', { ...spring('2026-12-01', true), project: 'App', status: done }),
+    ticket('PAY-1', { ...spring('2027-01-10'), project: 'Billing' }),
+  ]
+
+  it('shows a release by project, with work left first and finished work folded', () => {
+    const groups = groupRelease(tickets, 'Spring', [], '', now)
+    expect(outline(groups)).toEqual([
+      ['Billing', ['PAY-1']],
+      ['Shop', ['SHOP-3', 'SHOP-2']],
+      ['App', []],
+    ])
+    expect(groups.map(({ done, total, folded }) => [done, total, folded])).toEqual([
+      [0, 1, 0],
+      [1, 3, 1],
+      [1, 1, 1],
+    ])
+    expect(groups.map(({ note }) => note)).toEqual(['', '', expect.stringMatching(/^Released /)])
+    expect(releaseSummary(tickets, 'Spring', true, now)).toMatch(/^Due .+ · 2 of 5 done · 1 late$/)
+    expect(releaseSummary(tickets, 'Spring', false, now)).toContain('2 of the latest 5 done')
+  })
+
+  it('unfolds one project, and keeps the open ticket in view once it is done', () => {
+    const shown = (unfolded: string[], keep: string) =>
+      groupRelease(tickets, 'Spring', unfolded, keep, now).flatMap((group) =>
+        group.tickets.map(({ key }) => key),
+      )
+    expect(shown(['APP'], '')).toEqual(['PAY-1', 'SHOP-3', 'SHOP-2', 'APP-1'])
+    expect(shown([], 'SHOP-1')).toEqual(['PAY-1', 'SHOP-3', 'SHOP-2', 'SHOP-1'])
+  })
+
+  it('says when a release goes out', () => {
+    const day = (date: string | null, released = false) => releaseDay({ date, released }, now)
+    expect(day('2026-12-29')).toBe('Due today')
+    expect(day('2026-12-30')).toBe('Due tomorrow')
+    expect(day('2026-12-01')).toMatch(/^Was due /)
+    expect(day(null)).toBe('')
+    expect(day(null, true)).toBe('Released')
+  })
+
+  it('lists what is coming up by date, and only recent releases after it', () => {
+    const named = (name: string, date: string | null, released = false, mine = false) => ({
+      name,
+      date,
+      released,
+      mine,
+      projects: ['Shop'],
+    })
+    const sections = releaseSections(
+      [
+        named('Later', null),
+        named('March', '2027-03-01'),
+        named('January', '2027-01-10'),
+        named('Mine', '2027-02-01', false, true),
+        named('Ancient', '2024-01-01', true),
+        named('November', '2026-11-20', true),
+        named('December', '2026-12-10', true),
+      ],
+      now,
+    )
+    const names = (list: { name: string }[]) => list.map(({ name }) => name)
+    expect(names(sections.mine)).toEqual(['Mine'])
+    expect(names(sections.others)).toEqual(['January', 'March', 'Later'])
+    expect(names(sections.out)).toEqual(['December', 'November'])
+  })
+
+  it('keeps a starred release in the sidebar', () => {
+    const place = { kind: 'release', id: 'Spring', name: 'Spring' }
+    expect(savedPlaces(JSON.stringify({ open: place, starred: [place] }))).toEqual({
+      open: place,
+      starred: [place],
+    })
   })
 })

@@ -91,6 +91,8 @@
     "allow-jira-board",
     "allow-jira-branches",
     "allow-jira-teams",
+    "allow-jira-releases",
+    "allow-jira-release-names",
     "allow-jira-label",
     "allow-jmap-connect",
     "allow-jmap-disconnect",

@@ -216,6 +216,11 @@ look up, so `Client::teams` collects them from the Team field of recent tickets;
 any isn't listed. The open board or team and the starred ones are kept in local storage by name
 and id.
 
+A release is Jira's fix version. Each one belongs to a single project, so releases with exactly the
+same name are treated as one: `fixVersion = "name"` finds its tickets in every project.
+`Client::releases` collects the list from recently changed tickets, because Jira has no list across
+projects, and typing a name also asks Jira for older ones.
+
 A ticket's branches and pull requests come from `/rest/dev-status`, which Jira's own pages use but
 Atlassian doesn't document, so it can change without notice. The summary names each code host by
 the key the detail request needs; GitHub's isn't always `GitHub`. A refusal there is shown beside the ticket and

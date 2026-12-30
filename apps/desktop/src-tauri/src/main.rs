@@ -189,6 +189,8 @@ fn main() {
             jira_commands::jira_board,
             jira_commands::jira_branches,
             jira_commands::jira_teams,
+            jira_commands::jira_releases,
+            jira_commands::jira_release_names,
             jira_commands::jira_label,
             jmap_commands::jmap_connect,
             jmap_commands::jmap_disconnect,

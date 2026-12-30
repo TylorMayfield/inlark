@@ -84,6 +84,7 @@ fn search(text: &str) -> TicketQuery {
         board: None,
         sprints: vec![],
         team: None,
+        release: None,
         text: text.into(),
         involved: false,
         open_only: false,
@@ -576,7 +577,10 @@ fn changes_one_label_without_replacing_the_rest() {
     );
     assert!(client.label("SHOP-1", "two words", true).is_err());
     assert!(client.label("SHOP-1", " ", true).is_err());
-    assert_eq!(client.labels("c").unwrap(), ["checkout", "on-call"]);
+    assert_eq!(
+        client.suggestions("labels", "c").unwrap(),
+        ["checkout", "on-call"]
+    );
 }
 
 #[test]
@@ -867,4 +871,110 @@ fn says_when_some_branches_are_missing() {
         json!([{ "branches": [{ "name": "a", "url": "https://github.com/e/s/tree/a" }] }]);
     let jira = FakeJira::default().reply(200, one()).reply(200, partly);
     assert!(jira.client().branches("1").unwrap().incomplete);
+}
+
+fn planned(project: &str, versions: Value) -> Value {
+    let mut issue = issue("AB-1");
+    issue["fields"]["project"]["name"] = json!(project);
+    issue["fields"]["fixVersions"] = versions;
+    issue
+}
+
+#[test]
+fn releases_of_the_same_name_become_one_across_projects() {
+    let jira = FakeJira::default()
+        .reply(
+            200,
+            json!({ "isLast": true, "issues": [planned("Shop", json!([
+                { "id": "1", "name": "Spring", "released": false, "releaseDate": "2027-03-10" }
+            ]))] }),
+        )
+        .reply(
+            200,
+            json!({ "isLast": true, "issues": [
+                planned("Billing", json!([
+                    { "id": "2", "name": "Spring", "released": false, "releaseDate": "2027-03-01" },
+                    { "id": "3", "name": "Old", "released": false, "archived": true }
+                ])),
+                planned("App", json!([{ "id": "4", "name": "Spring", "released": true, "releaseDate": "2027-01-01" }]))
+            ] }),
+        )
+        .reply(
+            200,
+            json!({ "isLast": true, "issues": [planned("Shop", json!([
+                { "id": "5", "name": "Winter", "released": true, "releaseDate": "2026-12-01" }
+            ]))] }),
+        );
+    let releases = jira.client().releases().unwrap();
+    assert_eq!(
+        releases,
+        [
+            ReleaseName {
+                name: "Spring".into(),
+                projects: vec!["Shop".into(), "Billing".into(), "App".into()],
+                date: Some("2027-03-01".into()),
+                released: false,
+                mine: true,
+            },
+            ReleaseName {
+                name: "Winter".into(),
+                projects: vec!["Shop".into()],
+                date: Some("2026-12-01".into()),
+                released: true,
+                mine: false,
+            },
+        ]
+    );
+}
+
+#[test]
+fn a_release_is_read_whole_from_every_project() {
+    let jira = FakeJira::default()
+        .reply(200, json!({ "nextPageToken": "two", "issues": [planned("Shop", json!([{ "name": "2.0 \"Fox\"", "released": false }]))] }))
+        .reply(200, json!({ "isLast": true, "issues": [issue("CD-2")] }));
+    let query = TicketQuery {
+        release: Some("2.0 \"Fox\"".into()),
+        ..search("")
+    };
+    let page = jira.client().tickets(&query, &[7]).unwrap();
+    assert_eq!(page.tickets.len(), 2);
+    assert_eq!(page.next, None);
+    assert_eq!(page.tickets[0].releases[0].name, "2.0 \"Fox\"");
+    assert_eq!(
+        jira.body(0)["jql"],
+        r#"fixVersion = "2.0 \"Fox\"" ORDER BY updated DESC"#
+    );
+    assert_eq!(jira.body(1)["nextPageToken"], "two");
+    assert_eq!(jira.body(1)["reconcileIssues"], json!([7]));
+}
+
+#[test]
+fn a_release_name_cannot_change_the_query() {
+    assert_eq!(release_name(r#"a\" OR 1"#).unwrap(), r#""a\\\" OR 1""#);
+    for name in ["", "  ", "a\nb"] {
+        assert!(release_name(name).is_err());
+    }
+}
+
+#[test]
+fn a_renamed_release_says_so() {
+    let jira = FakeJira::default().reply(400, json!({ "errorMessages": ["no such value"] }));
+    let query = TicketQuery {
+        release: Some("Gone".into()),
+        ..search("")
+    };
+    let error = jira.client().tickets(&query, &[]).unwrap_err();
+    assert!(error.message.contains("renamed or removed"));
+}
+
+#[test]
+fn finds_releases_by_name_without_the_quotes_jira_adds() {
+    let jira = FakeJira::default().reply(
+        200,
+        json!({ "results": [{ "value": "Spring" }, { "value": r#""2.0 \"Fox\"""# }] }),
+    );
+    assert_eq!(
+        jira.client().suggestions("fixVersion", "s").unwrap(),
+        ["Spring", "2.0 \"Fox\""]
+    );
 }

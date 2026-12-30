@@ -16,6 +16,7 @@ import {
   dueLabel,
   everyone,
   groupBoard,
+  groupRelease,
   groupResults,
   groupTeam,
   groupTickets,
@@ -23,6 +24,7 @@ import {
   jiraError,
   ofPerson,
   peopleChoices,
+  releaseSummary,
   sprintSummary,
 } from './model'
 import type { JiraGroup } from './model'
@@ -99,7 +101,7 @@ function Tickets({
 }: {
   account: JiraAccount
   active: boolean
-  /** The open board or team, instead of one of the person's own lists. */
+  /** The open board, team or release, instead of one of the person's own lists. */
   place: Required<JiraPlace> | null
 }) {
   const jira = useJira()
@@ -112,13 +114,17 @@ function Tickets({
   const before = useRef('')
 
   const [person, setPerson] = useState(everyone)
+  /** Projects of a release whose finished tickets are shown too. */
+  const [unfolded, setUnfolded] = useState<string[]>([])
   const board = useBoard(place?.kind === 'board' ? place.id : undefined)
   const listed = useTickets(
     place?.kind === 'board'
       ? { board: place.id, sprints: board.data?.sprints.map((sprint) => sprint.id) ?? [] }
-      : place
-        ? { team: place.id }
-        : { view },
+      : place?.kind === 'release'
+        ? { release: place.id }
+        : place
+          ? { team: place.id }
+          : { view },
     !searching && (place?.kind !== 'board' || !!board.data),
   )
   const involved = useTickets({ text, openOnly, involved: true }, searching && !!text)
@@ -135,16 +141,25 @@ function Tickets({
   // Someone whose last ticket left the list can't keep the rest hidden.
   const chosen = people.some((choice) => choice.value === person) ? person : everyone
   const columns = place?.kind === 'board' && !searching
+  const release = place?.kind === 'release' && !searching ? place.id : undefined
+  const parts =
+    release && loaded
+      ? groupRelease(ofPerson(listed.tickets ?? [], chosen), release, unfolded, selected, now)
+      : []
   const groups: JiraGroup[] = !loaded
     ? []
     : searching
       ? groupResults(involved.tickets ?? [], everything.tickets ?? [])
       : columns
         ? groupBoard(board.data!, ofPerson(listed.tickets ?? [], chosen))
-        : place
-          ? groupTeam(ofPerson(listed.tickets ?? [], chosen), now)
-          : groupTickets(view, listed.tickets ?? [], now)
+        : release
+          ? parts
+          : place
+            ? groupTeam(ofPerson(listed.tickets ?? [], chosen), now)
+            : groupTickets(view, listed.tickets ?? [], now)
   const tickets = groups.flatMap((group) => group.tickets)
+  /** Finished tickets can be folded away, which doesn't make the list empty. */
+  const filled = tickets.length > 0 || parts.length > 0
   const fetching = results.some((result) => result.isFetching)
   const title = searching
     ? 'Search'
@@ -153,15 +168,19 @@ function Tickets({
   const subtitle = columns
     ? // Its place is kept while loading, so the board doesn't move down when it arrives.
       (loaded && sprintSummary(board.data!, listed.tickets ?? [], now)) || '\u00a0'
-    : whole && (place || view === 'mine')
-      ? digest(listed.tickets ?? [], now)
-      : undefined
+    : release
+      ? (loaded && releaseSummary(listed.tickets ?? [], release, whole, now)) || '\u00a0'
+      : whole && (place || view === 'mine')
+        ? digest(listed.tickets ?? [], now)
+        : undefined
 
   const nothing = !place
     ? empty[view]
     : columns
       ? ['This board is empty', 'Its unfinished and recently finished tickets show up here.']
-      : ['Nothing going on', 'This team has no open or recently finished tickets.']
+      : place.kind === 'release'
+        ? ['Nothing in this release', 'Tickets with this fix version in Jira will show up here.']
+        : ['Nothing going on', 'This team has no open or recently finished tickets.']
 
   function step(direction: 1 | -1) {
     if (!tickets.length) return
@@ -373,7 +392,7 @@ function Tickets({
         >
           {!loaded
             ? !failure && <MailListLoading label="Loading tickets" />
-            : !tickets.length && (
+            : !filled && (
                 <EmptyState
                   icon={searching ? Search : Ticket}
                   title={searching ? 'No matching tickets' : nothing[0]}
@@ -393,35 +412,65 @@ function Tickets({
                 </EmptyState>
               )}
           <div className="jira-groups">
-            {(tickets.length ? groups : []).map((group) => (
-              <section
-                key={group.id}
-                data-empty={!group.tickets.length || undefined}
-                aria-labelledby={`jira-group-${group.id}`}
-              >
-                <h3 id={`jira-group-${group.id}`}>
-                  {group.label} <span>{group.tickets.length}</span>
-                </h3>
-                <ul>
-                  {group.tickets.map((ticket) => (
-                    <TicketRow
-                      key={ticket.key}
-                      ticket={ticket}
-                      now={now}
-                      unseen={isUnseen(ticket, seen)}
-                      shared={!!place && !searching}
-                      showStatus={
-                        !columns ||
-                        group.id === 'others' ||
-                        new Set(group.tickets.map((item) => item.status.name)).size > 1
+            {(filled ? groups : []).map((group) => {
+              const part = parts.find((part) => part === group)
+              return (
+                <section
+                  key={group.id}
+                  data-empty={(!part && !group.tickets.length) || undefined}
+                  aria-labelledby={`jira-group-${group.id}`}
+                >
+                  <h3 id={`jira-group-${group.id}`}>
+                    {group.label}{' '}
+                    <span>
+                      {part ? `${part.done} of ${part.total} done` : group.tickets.length}
+                    </span>
+                    {part && (
+                      <>
+                        <i className="jira-progress" aria-hidden>
+                          <i style={{ width: `${(part.done / part.total) * 100}%` }} />
+                        </i>
+                        {part.note && <span className="jira-part-note">{part.note}</span>}
+                      </>
+                    )}
+                  </h3>
+                  <ul>
+                    {group.tickets.map((ticket) => (
+                      <TicketRow
+                        key={ticket.key}
+                        ticket={ticket}
+                        now={now}
+                        unseen={isUnseen(ticket, seen)}
+                        shared={!!place && !searching}
+                        showStatus={
+                          !columns ||
+                          group.id === 'others' ||
+                          new Set(group.tickets.map((item) => item.status.name)).size > 1
+                        }
+                        current={ticket.key === selected}
+                        open={() => select(ticket.key)}
+                      />
+                    ))}
+                  </ul>
+                  {part && (part.folded > 0 || unfolded.includes(part.id)) && (
+                    <button
+                      type="button"
+                      className="jira-fold"
+                      aria-expanded={!part.folded}
+                      onClick={() =>
+                        setUnfolded(
+                          part.folded
+                            ? [...unfolded, part.id]
+                            : unfolded.filter((id) => id !== part.id),
+                        )
                       }
-                      current={ticket.key === selected}
-                      open={() => select(ticket.key)}
-                    />
-                  ))}
-                </ul>
-              </section>
-            ))}
+                    >
+                      {part.folded ? `Show ${part.folded} done` : 'Hide done'}
+                    </button>
+                  )}
+                </section>
+              )
+            })}
           </div>
           {loaded && main.hasNextPage && (
             <Button

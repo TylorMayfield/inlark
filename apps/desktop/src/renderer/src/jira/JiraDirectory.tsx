@@ -1,18 +1,26 @@
 import { Button, EmptyState, Notice } from '@inlark/ui'
-import { Kanban, Search, Users, X } from '@inlark/ui/icons'
+import { Kanban, Package, Search, Users, X } from '@inlark/ui/icons'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { MailListLoading } from '../LoadingStates'
 import { ScreenHeader } from '../ScreenHeader'
-import type { JiraAccount, JiraPlace } from './contracts'
+import type { JiraAccount, JiraPlace, JiraReleaseName } from './contracts'
 import { JiraStar } from './JiraStar'
-import { jiraError, projectsOf } from './model'
-import { useBoards, useProjectBoards, useSettled, useTeams, useTickets } from './queries'
+import { jiraError, projectsOf, releaseDay, releaseSections } from './model'
+import {
+  useBoards,
+  useProjectBoards,
+  useReleaseNames,
+  useReleases,
+  useSettled,
+  useTeams,
+  useTickets,
+} from './queries'
 import { useJira } from './runtime'
 
 type Entry = { place: Required<JiraPlace>; about?: string | null }
 type Section = { id: string; label: string; entries: Entry[] }
 
-/** Every board or team, those close to the person first. */
+/** Every board, team or release, those close to the person first. */
 export function JiraDirectory({
   account,
   kind,
@@ -22,11 +30,8 @@ export function JiraDirectory({
   kind: JiraPlace['kind']
   active: boolean
 }) {
-  return kind === 'board' ? (
-    <Boards account={account} active={active} />
-  ) : (
-    <Teams account={account} active={active} />
-  )
+  const List = { board: Boards, team: Teams, release: Releases }[kind]
+  return <List account={account} active={active} />
 }
 
 function Boards({ account, active }: { account: JiraAccount; active: boolean }) {
@@ -111,6 +116,73 @@ function Teams({ account, active }: { account: JiraAccount; active: boolean }) {
         },
       ]}
       nothing={['No teams found', 'A team shows up here once a ticket has it in its Team field.']}
+    />
+  )
+}
+
+function Releases({ account, active }: { account: JiraAccount; active: boolean }) {
+  const [typed, setTyped] = useState('')
+  const text = useSettled(typed.trim())
+  const releases = useReleases()
+  const names = useReleaseNames(text)
+  const now = Date.now()
+  const match = typed.trim().toLowerCase()
+  const known = releases.data ?? []
+  const { mine, others, out } = releaseSections(
+    known.filter(
+      ({ name, projects }) =>
+        name.toLowerCase().includes(match) ||
+        projects.some((project) => project.toLowerCase().includes(match)),
+    ),
+    now,
+  )
+  const listed = new Set([...mine, ...others, ...out].map(({ name }) => name))
+  const entry = (release: JiraReleaseName): Entry => ({
+    place: { kind: 'release', id: release.name, name: release.name },
+    about: [
+      release.projects.length > 2
+        ? `${release.projects.length} projects`
+        : release.projects.join(', '),
+      releaseDay(release, now),
+    ]
+      .filter(Boolean)
+      .join(' · '),
+  })
+  return (
+    <Directory
+      account={account}
+      active={active}
+      title="Releases"
+      subtitle="Projects that use the same release name are shown together"
+      find="Find a release or project"
+      icon={Package}
+      typed={typed}
+      setTyped={setTyped}
+      loaded={!!releases.data && !(match && !listed.size && names.isLoading)}
+      failure={releases.error}
+      retry={() => void releases.refetch()}
+      sections={[
+        { id: 'mine', label: 'With your tickets', entries: mine.map(entry) },
+        {
+          id: 'others',
+          label: mine.length ? 'Also coming up' : 'Coming up',
+          entries: others.map(entry),
+        },
+        { id: 'out', label: 'Recently released', entries: out.map(entry) },
+        {
+          id: 'names',
+          label: 'More matches',
+          entries: match
+            ? [...new Set(names.data)]
+                .filter((name) => !listed.has(name) && name.toLowerCase().includes(match))
+                .map((name): Entry => ({ place: { kind: 'release', id: name, name } }))
+            : [],
+        },
+      ]}
+      nothing={[
+        'No releases yet',
+        'A release shows up here once a ticket has it as its fix version in Jira.',
+      ]}
     />
   )
 }

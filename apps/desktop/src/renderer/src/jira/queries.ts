@@ -131,6 +131,29 @@ export function useTeams() {
   return useQuery({ queryKey: ['teams'], queryFn: services.teams, staleTime: 10 * 60_000 }, client)
 }
 
+export function useReleases() {
+  const { client, services } = useJira()
+  return useQuery(
+    { queryKey: ['releases'], queryFn: services.releases, staleTime: 5 * 60_000 },
+    client,
+  )
+}
+
+/** Releases of any age by name, for those the list above doesn't reach. */
+export function useReleaseNames(text: string) {
+  const { client, services } = useJira()
+  return useQuery(
+    {
+      queryKey: ['release-names', text],
+      queryFn: () => services.releaseNames(text),
+      staleTime: 5 * 60_000,
+      placeholderData: keepPreviousData,
+      enabled: !!text,
+    },
+    client,
+  )
+}
+
 export function useRelations(enabled: boolean) {
   const { client, services } = useJira()
   return useQuery(

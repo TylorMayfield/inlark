@@ -8,8 +8,8 @@ mod tests;
 
 pub use credentials::{Connection, CredentialStore};
 pub use model::{
-    Account, Board, BoardNames, Branches, Comment, CommentPage, Person, Relation, Stage, Status,
-    Team, Ticket, TicketDetail, TicketPage, Transition,
+    Account, Board, BoardNames, Branches, Comment, CommentPage, Person, Relation, Release,
+    ReleaseName, Stage, Status, Team, Ticket, TicketDetail, TicketPage, Transition,
 };
 
 use http::{Host, JiraHttp, Request, Transport};
@@ -65,7 +65,7 @@ pub enum View {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TicketQuery {
-    /// One of the person's own lists. Without it, a board or a team, `text` searches everything
+    /// One of the person's own lists. Without it, a board, a team or a release, `text` searches everything
     /// they can see.
     pub view: Option<View>,
     pub board: Option<String>,
@@ -73,6 +73,8 @@ pub struct TicketQuery {
     #[serde(default)]
     pub sprints: Vec<String>,
     pub team: Option<String>,
+    /// By name, which finds the release in every project that has one called this.
+    pub release: Option<String>,
     #[serde(default)]
     pub text: String,
     /// Narrows a search to tickets assigned to, reported by or watched by the person.
@@ -100,6 +102,7 @@ const LIST_FIELDS: &[&str] = &[
     "created",
     "duedate",
     "watches",
+    "fixVersions",
 ];
 const DETAIL_FIELDS: &[&str] = &[
     "description",
@@ -116,6 +119,9 @@ const RECONCILE_MAX: usize = 50;
 /// Half a board is misleading, so several pages are read before it is shown.
 const BOARD_PAGES: usize = 3;
 const TEAM_PAGES: usize = 3;
+/// What is left in a release only means something once all of it is counted.
+const RELEASE_PAGES: usize = 5;
+const UPCOMING_PAGES: usize = 3;
 /// A ticket rarely has code in more than one place, such as GitHub and Bitbucket.
 const CODE_HOSTS: usize = 4;
 const RECENT: &str = "(statusCategory != Done OR updated >= -14d)";
@@ -263,6 +269,15 @@ impl JiraState {
         self.client()?.teams()
     }
 
+    pub fn releases(&self) -> Result<Vec<ReleaseName>> {
+        self.client()?.releases()
+    }
+
+    /// Names of any release, however old, that match what is typed.
+    pub fn release_names(&self, text: &str) -> Result<Vec<String>> {
+        self.client()?.suggestions("fixVersion", text)
+    }
+
     pub fn relations(&self) -> Result<Vec<Relation>> {
         self.client()?.relations()
     }
@@ -278,7 +293,7 @@ impl JiraState {
     }
 
     pub fn labels(&self, text: &str) -> Result<Vec<String>> {
-        self.client()?.labels(text)
+        self.client()?.suggestions("labels", text)
     }
 
     pub fn link(&self, key: &str, other: &str, kind: &str, outward: bool) -> Result<TicketDetail> {
@@ -467,6 +482,17 @@ fn search_words(text: &str) -> String {
         })
         .collect();
     words.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// A release name as a query value. Teams call releases anything, quotes included.
+fn release_name(name: &str) -> Result<String> {
+    if name.trim().is_empty() || name.chars().count() > 255 || name.chars().any(char::is_control) {
+        return Err(Error::other("That release is no longer available."));
+    }
+    Ok(format!(
+        "\"{}\"",
+        name.replace('\\', "\\\\").replace('"', "\\\"")
+    ))
 }
 
 fn jql(query: &TicketQuery) -> Option<String> {
@@ -799,7 +825,89 @@ impl Client<'_> {
         Ok(teams)
     }
 
+    /// Releases belong to one project each, and Jira has no list of all of them. They are collected
+    /// from the tickets in them, and those with the same name become one.
+    fn releases(&self) -> Result<Vec<ReleaseName>> {
+        let mut found: Vec<ReleaseName> = Vec::new();
+        let mut collect = |clause: &str, pages: usize, mine: bool| -> Result<()> {
+            let mut next: Option<String> = None;
+            for _ in 0..pages {
+                let mut body = json!({
+                    "jql": format!("{clause} ORDER BY updated DESC"),
+                    "maxResults": LIST_PAGE,
+                    "fields": ["fixVersions", "project"],
+                });
+                if let Some(page) = next.take() {
+                    body["nextPageToken"] = json!(page);
+                }
+                let response =
+                    self.send(Request::json(Method::POST, "/rest/api/3/search/jql", body))?;
+                response.check()?;
+                let page = response.json()?;
+                model::add_releases(&mut found, &page, mine);
+                next = model::next_page(&page);
+                if next.is_none() {
+                    break;
+                }
+            }
+            Ok(())
+        };
+        collect(
+            "fixVersion in unreleasedVersions() AND (assignee = currentUser() OR reporter = currentUser())",
+            1,
+            true,
+        )?;
+        collect("fixVersion in unreleasedVersions()", UPCOMING_PAGES, false)?;
+        collect(
+            "fixVersion in releasedVersions() AND updated >= -60d",
+            1,
+            false,
+        )?;
+        Ok(found)
+    }
+
+    fn release_tickets(
+        &self,
+        name: &str,
+        query: &TicketQuery,
+        changed: &[u64],
+    ) -> Result<TicketPage> {
+        let jql = format!("fixVersion = {} ORDER BY updated DESC", release_name(name)?);
+        let mut all = TicketPage {
+            tickets: Vec::new(),
+            next: query.page.clone(),
+        };
+        for _ in 0..RELEASE_PAGES {
+            let mut body = json!({ "jql": jql, "maxResults": LIST_PAGE, "fields": LIST_FIELDS });
+            if let Some(page) = all.next.take() {
+                body["nextPageToken"] = json!(page);
+            }
+            if !changed.is_empty() {
+                body["reconcileIssues"] = json!(changed);
+            }
+            let response =
+                self.send(Request::json(Method::POST, "/rest/api/3/search/jql", body))?;
+            // Jira refuses a name that no release has.
+            if response.status == 400 {
+                return Err(Error::other(
+                    "This release was renamed or removed, or you don’t have access to it.",
+                ));
+            }
+            response.check()?;
+            let page = model::ticket_page(&response.json()?, &self.connection);
+            all.tickets.extend(page.tickets);
+            all.next = page.next;
+            if all.next.is_none() {
+                break;
+            }
+        }
+        Ok(all)
+    }
+
     fn tickets(&self, query: &TicketQuery, changed: &[u64]) -> Result<TicketPage> {
+        if let Some(release) = &query.release {
+            return self.release_tickets(release, query, changed);
+        }
         if let Some(board) = &query.board {
             return self.board_tickets(board, query, changed);
         }
@@ -1028,15 +1136,16 @@ impl Client<'_> {
         Ok(model::relations(&response.json()?))
     }
 
-    fn labels(&self, text: &str) -> Result<Vec<String>> {
+    /// Known values of a field that match what is typed.
+    fn suggestions(&self, field: &str, text: &str) -> Result<Vec<String>> {
         let text: String = text.trim().chars().take(TEXT_LIMIT).collect();
         let response = self.send(
             Request::get("/rest/api/3/jql/autocompletedata/suggestions")
-                .query("fieldName", "labels")
+                .query("fieldName", field)
                 .query("fieldValue", text),
         )?;
         response.check()?;
-        Ok(model::labels(&response.json()?))
+        Ok(model::suggestions(&response.json()?))
     }
 
     /// `outward` reads "key blocks other"; otherwise it is "key is blocked by other".

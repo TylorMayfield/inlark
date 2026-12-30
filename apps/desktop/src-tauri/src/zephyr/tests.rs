@@ -102,6 +102,7 @@ fn ticket(id: u64, key: &str) -> Ticket {
         due: None,
         watching: false,
         service_desk: false,
+        releases: vec![],
     }
 }
 

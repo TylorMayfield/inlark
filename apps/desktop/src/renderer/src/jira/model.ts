@@ -3,11 +3,21 @@ import type {
   JiraBoard,
   JiraError,
   JiraPlace,
+  JiraRelease,
+  JiraReleaseName,
   JiraTicket,
   JiraView,
 } from './contracts'
 
 export type JiraGroup = { id: string; label: string; tickets: JiraTicket[] }
+/** One project's part of a release. Its finished tickets are folded away until asked for. */
+export type JiraReleaseGroup = JiraGroup & {
+  done: number
+  total: number
+  folded: number
+  /** Where this project differs from the release as a whole. */
+  note: string
+}
 export type JiraSeen = {
   /** Anything that changed before inlark first looked counts as already read. */
   since: number
@@ -159,6 +169,108 @@ export function sprintSummary({ sprints }: JiraBoard, tickets: JiraTicket[], now
     .join(' · ')
 }
 
+const sameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
+const releaseOf = (tickets: JiraTicket[], name: string) => {
+  const parts = tickets.flatMap((ticket) =>
+    ticket.releases.filter((release) => sameName(release.name, name)),
+  )
+  const ahead = parts.filter((release) => !release.released)
+  const dates = (ahead.length ? ahead : parts).flatMap(({ date }) => date ?? []).sort()
+  return {
+    released: parts.length > 0 && !ahead.length,
+    date: (ahead.length ? dates[0] : dates.at(-1)) ?? null,
+  }
+}
+
+/** When a release goes out, or did. */
+export function releaseDay({ date, released }: Omit<JiraRelease, 'name'>, now: number) {
+  const time = date ? dueDay(date) : NaN
+  if (!Number.isFinite(time)) return released ? 'Released' : ''
+  const days = Math.round((time - midnight(now)) / day)
+  const shown = new Date(time).toLocaleDateString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    ...(new Date(time).getFullYear() !== new Date(now).getFullYear() && { year: 'numeric' }),
+  })
+  if (released) return `Released ${shown}`
+  if (days < 0) return `Was due ${shown}`
+  if (days === 0) return 'Due today'
+  if (days === 1) return 'Due tomorrow'
+  return `Due ${shown}`
+}
+
+/** How far along a release is, over all its projects. */
+export function releaseSummary(tickets: JiraTicket[], name: string, whole: boolean, now: number) {
+  const done = tickets.filter((ticket) => ticket.status.stage === 'done').length
+  const late = tickets.filter((ticket) => dueLabel(ticket, now)?.tone === 'late').length
+  return [
+    releaseDay(releaseOf(tickets, name), now),
+    tickets.length &&
+      (whole
+        ? `${done} of ${tickets.length} done`
+        : `${done} of the latest ${tickets.length} done`),
+    late && `${late} late`,
+  ]
+    .filter(Boolean)
+    .join(' · ')
+}
+
+/** A release by project, those with work left first. `keep` stays visible once it is done. */
+export function groupRelease(
+  tickets: JiraTicket[],
+  name: string,
+  unfolded: string[],
+  keep: string,
+  now: number,
+): JiraReleaseGroup[] {
+  const projects = new Map<string, JiraTicket[]>()
+  for (const ticket of tickets) {
+    const id = ticket.key.slice(0, ticket.key.lastIndexOf('-'))
+    projects.set(id, [...(projects.get(id) ?? []), ticket])
+  }
+  const whole = releaseDay(releaseOf(tickets, name), now)
+  return [...projects]
+    .map(([id, all]) => {
+      const [active, todo, done] = byStage(all, now).map((group) => group.tickets) as [
+        JiraTicket[],
+        JiraTicket[],
+        JiraTicket[],
+      ]
+      const shown = unfolded.includes(id) ? done : done.filter((ticket) => ticket.key === keep)
+      const own = releaseDay(releaseOf(all, name), now)
+      return {
+        id,
+        label: all[0]!.project || id,
+        tickets: [...active, ...todo, ...shown],
+        done: done.length,
+        total: all.length,
+        folded: done.length - shown.length,
+        note: own === whole ? '' : own,
+      }
+    })
+    .sort(
+      (a, b) =>
+        Number(a.done === a.total) - Number(b.done === b.total) || a.label.localeCompare(b.label),
+    )
+}
+
+/** Releases to pick from: what is coming up by date, then what went out lately. */
+export function releaseSections(releases: JiraReleaseName[], now: number) {
+  const byDate = (direction: 1 | -1) => (a: JiraReleaseName, b: JiraReleaseName) =>
+    Number(!a.date) - Number(!b.date) ||
+    direction * (a.date ?? '').localeCompare(b.date ?? '') ||
+    a.name.localeCompare(b.name, undefined, { numeric: true })
+  const coming = releases.filter((release) => !release.released).sort(byDate(1))
+  return {
+    mine: coming.filter((release) => release.mine),
+    others: coming.filter((release) => !release.mine),
+    // Old releases also turn up when one of their tickets is edited.
+    out: releases
+      .filter(({ released, date }) => released && date && now - dueDay(date) < 90 * day)
+      .sort(byDate(-1)),
+  }
+}
+
 export const everyone = 'everyone'
 export const nobody = 'nobody'
 /** The people whose tickets are on screen, the person themself first. */
@@ -197,12 +309,12 @@ export function projectsOf(tickets: Pick<JiraTicket, 'key'>[], limit = 4) {
     .map(([project]) => project)
 }
 
-/** Which board or team is open, and those kept in the sidebar. */
+/** Which board, team or release is open, and those kept in the sidebar. */
 export type JiraPlaces = { open: JiraPlace | null; starred: Required<JiraPlace>[] }
 const isPlace = (place: unknown): place is JiraPlace => {
   const { kind, id, name } = (place ?? {}) as Record<string, unknown>
   return (
-    (kind === 'board' || kind === 'team') &&
+    (kind === 'board' || kind === 'team' || kind === 'release') &&
     typeof name === 'string' &&
     (id === undefined || typeof id === 'string')
   )

@@ -21,6 +21,20 @@ export type JiraTicket = {
   watching: boolean
   /** Customers can see public comments on these tickets. */
   serviceDesk: boolean
+  releases: JiraRelease[]
+}
+/** A release as one project plans it. */
+export type JiraRelease = {
+  name: string
+  /** A calendar day, planned or past. */
+  date: string | null
+  released: boolean
+}
+/** Every project's release of the same name, taken together. */
+export type JiraReleaseName = JiraRelease & {
+  projects: string[]
+  /** It has tickets assigned to or reported by the person. */
+  mine: boolean
 }
 export type JiraTicketPage = { tickets: JiraTicket[]; next: string | null }
 
@@ -100,14 +114,15 @@ export type JiraBranches = {
   incomplete: boolean
 }
 export type JiraTeam = { id: string; name: string; mine: boolean }
-/** A board or team, or without an id the list to pick one from. */
-export type JiraPlace = { kind: 'board' | 'team'; id?: string; name: string }
+/** A board, team or release, or without an id the list to pick one from. A release's id is its name. */
+export type JiraPlace = { kind: 'board' | 'team' | 'release'; id?: string; name: string }
 export type JiraQuery = {
   view?: JiraView
   board?: string
   /** Of the board: only what is in these. */
   sprints?: string[]
   team?: string
+  release?: string
   text?: string
   /** Only tickets assigned to, reported by or watched by the person. */
   involved?: boolean
@@ -144,6 +159,8 @@ export type JiraServices = {
   /** Takes the ticket's id, not its key. */
   branches: (id: string) => Promise<JiraBranches>
   teams: () => Promise<JiraTeam[]>
+  releases: () => Promise<JiraReleaseName[]>
+  releaseNames: (text: string) => Promise<string[]>
   relations: () => Promise<JiraRelation[]>
   link: (
     key: string,

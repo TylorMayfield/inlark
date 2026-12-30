@@ -1,5 +1,13 @@
 import { Avatar, Button, Dropdown, IconButton, MenuItem, Notice } from '@inlark/ui'
-import { ArrowLeft, ChevronDown, ExternalLink, Eye, LockKeyhole, UserRound } from '@inlark/ui/icons'
+import {
+  ArrowLeft,
+  ChevronDown,
+  ExternalLink,
+  Eye,
+  LockKeyhole,
+  Package,
+  UserRound,
+} from '@inlark/ui/icons'
 import { useMutation } from '@tanstack/react-query'
 import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from 'react'
 import { LoadingState } from '../LoadingStates'
@@ -38,7 +46,7 @@ export function TicketView({
   account: JiraAccount
   close: () => void
 }) {
-  const { services, see, select, changed } = useJira()
+  const { services, see, select, setPlace, changed } = useJira()
   const { data: detail, error, refetch } = useTicket(ticketKey)
   const ticket = detail ?? preview
   const transitions = useTransitions(ticketKey)
@@ -149,6 +157,22 @@ export function TicketView({
                   </span>
                 )}
                 <Due ticket={ticket} />
+                {ticket.releases.map(({ name, released }) => (
+                  <button
+                    key={name}
+                    type="button"
+                    className="jira-fact jira-text-button"
+                    title={`See everything in ${name}`}
+                    onClick={() => {
+                      setPlace(account, { kind: 'release', id: name, name })
+                      select(ticket.key)
+                    }}
+                  >
+                    <Package size={14} aria-hidden />
+                    <span className="jira-release truncate">{name}</span>
+                    {released && <span className="text-faint">released</span>}
+                  </button>
+                ))}
               </div>
               {problem && (
                 <Notice className="mt-4" onDismiss={() => setProblem('')}>

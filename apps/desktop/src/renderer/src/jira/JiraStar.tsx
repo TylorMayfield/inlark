@@ -4,7 +4,7 @@ import type { JiraAccount, JiraPlace } from './contracts'
 import { samePlace } from './model'
 import { useJira } from './runtime'
 
-/** Keeps a board or team in the sidebar. */
+/** Keeps a board, team or release in the sidebar. */
 export function JiraStar({ account, place }: { account: JiraAccount; place: Required<JiraPlace> }) {
   const jira = useJira()
   const starred = jira.placesFor(account).starred.some((other) => samePlace(other, place))

@@ -75,6 +75,8 @@ fn main() {
             "jira_board",
             "jira_branches",
             "jira_teams",
+            "jira_releases",
+            "jira_release_names",
             "jira_label",
             "jmap_connect",
             "jmap_disconnect",

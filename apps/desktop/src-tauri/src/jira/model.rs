@@ -54,6 +54,30 @@ pub struct Ticket {
     pub watching: bool,
     /// Customers can see public comments on these tickets.
     pub service_desk: bool,
+    /// Jira's fix versions.
+    pub releases: Vec<Release>,
+}
+
+/// A release as one project plans it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Release {
+    pub name: String,
+    /// A calendar day, planned or past.
+    pub date: Option<String>,
+    pub released: bool,
+}
+
+/// Every project's release of the same name, taken together.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ReleaseName {
+    pub name: String,
+    pub projects: Vec<String>,
+    /// The next planned day, or the last one once it is out everywhere.
+    pub date: Option<String>,
+    /// Out in every project.
+    pub released: bool,
+    /// It has tickets assigned to or reported by the person.
+    pub mine: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -288,8 +312,56 @@ pub(super) fn ticket(value: &Value, connection: &Connection) -> Option<Ticket> {
         due: text(&fields["duedate"]),
         watching: fields["watches"]["isWatching"] == true,
         service_desk: fields["project"]["projectTypeKey"] == "service_desk",
+        releases: list(&fields["fixVersions"]).filter_map(release).collect(),
         key,
     })
+}
+
+fn release(value: &Value) -> Option<Release> {
+    Some(Release {
+        name: text(&value["name"])?,
+        date: text(&value["releaseDate"]),
+        released: value["released"] == true,
+    })
+}
+
+/// Adds the releases named by a page of tickets. Archived ones are left out.
+pub(super) fn add_releases(found: &mut Vec<ReleaseName>, page: &Value, mine: bool) {
+    for fields in list(&page["issues"]).map(|issue| &issue["fields"]) {
+        let project = text(&fields["project"]["name"]);
+        for release in list(&fields["fixVersions"])
+            .filter(|version| version["archived"] != true)
+            .filter_map(release)
+        {
+            let Some(known) = found.iter_mut().find(|known| known.name == release.name) else {
+                found.push(ReleaseName {
+                    name: release.name,
+                    projects: project.clone().into_iter().collect(),
+                    date: release.date,
+                    released: release.released,
+                    mine,
+                });
+                continue;
+            };
+            known.mine |= mine;
+            known.date = match (known.released, release.released) {
+                // What is still to come matters more than what is already out.
+                (true, false) => release.date,
+                (false, true) => known.date.take(),
+                (true, true) => known.date.take().max(release.date),
+                (false, false) => match (known.date.take(), release.date) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (a, b) => a.or(b),
+                },
+            };
+            known.released &= release.released;
+            if let Some(project) = &project {
+                if !known.projects.contains(project) {
+                    known.projects.push(project.clone());
+                }
+            }
+        }
+    }
 }
 
 pub(super) fn ticket_page(value: &Value, connection: &Connection) -> TicketPage {
@@ -569,12 +641,20 @@ pub(super) fn relations(value: &Value) -> Vec<Relation> {
         .collect()
 }
 
-pub(super) fn labels(value: &Value) -> Vec<String> {
+pub(super) fn suggestions(value: &Value) -> Vec<String> {
     list(&value["results"])
         .filter_map(|item| text(&item["value"]))
         // Jira quotes values that a query would otherwise misread.
-        .map(|label| label.trim_matches('"').to_owned())
-        .filter(|label| !label.is_empty())
+        .map(|value| {
+            value
+                .strip_prefix('"')
+                .and_then(|value| value.strip_suffix('"'))
+                .map_or_else(
+                    || value.clone(),
+                    |value| value.replace("\\\"", "\"").replace("\\\\", "\\"),
+                )
+        })
+        .filter(|value| !value.is_empty())
         .collect()
 }
 

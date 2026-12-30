@@ -1,7 +1,7 @@
 //! Native adapters for Jira. All HTTP and credential store work stays off the UI thread.
 use inlark_tauri_preview::jira::{
-    Account, Board, BoardNames, Branches, Comment, CommentPage, Error, JiraState, Relation, Result,
-    Team, Ticket, TicketDetail, TicketPage, TicketQuery, Transition,
+    Account, Board, BoardNames, Branches, Comment, CommentPage, Error, JiraState, Relation,
+    ReleaseName, Result, Team, Ticket, TicketDetail, TicketPage, TicketQuery, Transition,
 };
 use std::{collections::HashMap, sync::Arc};
 use tauri::{ipc::Response, State};
@@ -132,6 +132,16 @@ pub async fn jira_branches(jira: Jira<'_>, id: String) -> Result<Branches> {
 #[tauri::command]
 pub async fn jira_teams(jira: Jira<'_>) -> Result<Vec<Team>> {
     run(jira, |jira| jira.teams()).await
+}
+
+#[tauri::command]
+pub async fn jira_releases(jira: Jira<'_>) -> Result<Vec<ReleaseName>> {
+    run(jira, |jira| jira.releases()).await
+}
+
+#[tauri::command]
+pub async fn jira_release_names(jira: Jira<'_>, text: String) -> Result<Vec<String>> {
+    run(jira, move |jira| jira.release_names(&text)).await
 }
 
 #[tauri::command]
