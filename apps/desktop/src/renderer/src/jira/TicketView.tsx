@@ -5,11 +5,12 @@ import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps } fro
 import { LoadingState } from '../LoadingStates'
 import { longDate, shortDate } from '../mail-date'
 import type { JiraAccount, JiraPerson, JiraTicket, JiraTicketDetail } from './contracts'
+import { JiraBranches } from './JiraBranches'
 import { JiraDocument, hasContent } from './JiraDocument'
 import { JiraAttachments, JiraMedia, JiraPictures } from './JiraPictures'
 import { JiraLabels, JiraLinks } from './JiraRelations'
 import { dueLabel, jiraError, linkedTicket } from './model'
-import { useComments, useTicket, useTransitions } from './queries'
+import { useBranches, useComments, useTicket, useTransitions } from './queries'
 import { commentDraft, useJira } from './runtime'
 import { PriorityMark, StatusMark } from './StatusMark'
 
@@ -41,6 +42,8 @@ export function TicketView({
   const { data: detail, error, refetch } = useTicket(ticketKey)
   const ticket = detail ?? preview
   const transitions = useTransitions(ticketKey)
+  const branches = useBranches(ticket?.id)
+  const waited = useWaited(ticketKey, 900)
   const [problem, setProblem] = useState('')
   const scroller = useRef<HTMLDivElement>(null)
   const change = useMutation(
@@ -152,8 +155,9 @@ export function TicketView({
                   {problem}
                 </Notice>
               )}
-              {detail ? (
-                <Details detail={detail} open={openUrl} />
+              {/* Branches sit above the text, so it waits a moment rather than being pushed down. */}
+              {detail && (!branches.isPending || waited) ? (
+                <Details detail={detail} open={openUrl} browse={openUrlInBrowser} />
               ) : (
                 <LoadingState label="Loading ticket" className="jira-loading">
                   {[88, 94, 72, 0, 81, 46].map((width, index) => (
@@ -178,6 +182,16 @@ export function TicketView({
   function openUrlInBrowser(url: string) {
     void services.open(url).catch(() => setProblem('Could not open this in your browser.'))
   }
+}
+
+/** Whether this long has passed since `key` was opened. */
+function useWaited(key: string, delay: number) {
+  const [done, setDone] = useState('')
+  useEffect(() => {
+    const timer = setTimeout(() => setDone(key), delay)
+    return () => clearTimeout(timer)
+  }, [key, delay])
+  return done === key
 }
 
 function StatusMenu({
@@ -293,7 +307,15 @@ function Due({ ticket }: { ticket: JiraTicket }) {
   return due && <span className={`jira-fact jira-due jira-due-${due.tone}`}>{due.label}</span>
 }
 
-function Details({ detail, open }: { detail: JiraTicketDetail; open: (url: string) => void }) {
+function Details({
+  detail,
+  open,
+  browse,
+}: {
+  detail: JiraTicketDetail
+  open: (url: string) => void
+  browse: (url: string) => void
+}) {
   return (
     <>
       <p className="jira-origin">
@@ -302,6 +324,7 @@ function Details({ detail, open }: { detail: JiraTicketDetail; open: (url: strin
         <span title={longDate(detail.created)}>, {shortDate(detail.created)}</span>
       </p>
       <JiraLabels detail={detail} />
+      <JiraBranches ticketId={detail.id} open={browse} />
       {hasContent(detail.description) ? (
         <JiraDocument body={detail.description} open={open} media={drawMedia} />
       ) : (

@@ -1,7 +1,7 @@
 //! Native adapters for Jira. All HTTP and credential store work stays off the UI thread.
 use inlark_tauri_preview::jira::{
-    Account, Board, BoardNames, Comment, CommentPage, Error, JiraState, Relation, Result, Team,
-    Ticket, TicketDetail, TicketPage, TicketQuery, Transition,
+    Account, Board, BoardNames, Branches, Comment, CommentPage, Error, JiraState, Relation, Result,
+    Team, Ticket, TicketDetail, TicketPage, TicketQuery, Transition,
 };
 use std::{collections::HashMap, sync::Arc};
 use tauri::{ipc::Response, State};
@@ -122,6 +122,11 @@ pub async fn jira_boards(
 #[tauri::command]
 pub async fn jira_board(jira: Jira<'_>, id: String) -> Result<Board> {
     run(jira, move |jira| jira.board(&id)).await
+}
+
+#[tauri::command]
+pub async fn jira_branches(jira: Jira<'_>, id: String) -> Result<Branches> {
+    run(jira, move |jira| jira.branches(&id)).await
 }
 
 #[tauri::command]

@@ -977,6 +977,95 @@
   white-space: nowrap;
 }
 
+.jira-branches {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  margin: 0 0 18px;
+}
+
+.jira-branches > .jira-related {
+  width: 100%;
+}
+
+.jira-branches-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin: 0;
+  color: var(--faint);
+  font-size: 12px;
+}
+
+.jira-labels + .jira-branches-note {
+  margin-bottom: 16px;
+}
+
+.jira-branch-name {
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jira-branch-repository {
+  flex-shrink: 0;
+  max-width: 35%;
+  overflow: hidden;
+  color: var(--faint);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jira-branch-open {
+  flex-shrink: 0;
+  color: var(--faint);
+  opacity: 0;
+}
+
+.jira-related-row > button:first-child:hover .jira-branch-open,
+.jira-related-row > button:first-child:focus-visible .jira-branch-open {
+  opacity: 1;
+}
+
+.jira-pull {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 7px;
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.jira-pull:hover {
+  background: var(--hover);
+}
+
+.jira-pull[data-state='open'] > svg {
+  color: #4fa77c;
+}
+
+.jira-pull[data-state='merged'] > svg {
+  color: #9384e8;
+}
+
+.jira-pull[data-state='closed'] > svg {
+  color: #d9706f;
+}
+
+.jira-branch-copy {
+  flex-shrink: 0;
+  width: 26px;
+  height: 26px;
+}
+
 .jira-comments {
   display: grid;
   gap: 20px;

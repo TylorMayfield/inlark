@@ -81,6 +81,24 @@ export type JiraBoard = {
   /** The sprints running now. */
   sprints: { id: string; name: string; end: string | null }[]
 }
+export type JiraBranch = {
+  name: string
+  repository: string
+  /** Null when only a finished pull request names the branch, as it is usually deleted. */
+  url: string | null
+  pull: {
+    /** As the code host writes it, such as #12. */
+    id: string
+    title: string
+    url: string
+    state: 'open' | 'draft' | 'merged' | 'closed'
+  } | null
+}
+export type JiraBranches = {
+  branches: JiraBranch[]
+  /** Some of them could not be read. */
+  incomplete: boolean
+}
 export type JiraTeam = { id: string; name: string; mine: boolean }
 /** A board or team, or without an id the list to pick one from. */
 export type JiraPlace = { kind: 'board' | 'team'; id?: string; name: string }
@@ -123,6 +141,8 @@ export type JiraServices = {
     project?: string,
   ) => Promise<{ boards: JiraBoardName[]; next: number | null }>
   board: (id: string) => Promise<JiraBoard>
+  /** Takes the ticket's id, not its key. */
+  branches: (id: string) => Promise<JiraBranches>
   teams: () => Promise<JiraTeam[]>
   relations: () => Promise<JiraRelation[]>
   link: (

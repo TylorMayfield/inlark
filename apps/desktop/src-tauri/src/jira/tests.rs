@@ -741,3 +741,130 @@ fn a_team_is_searched_by_its_id_only() {
         assert!(jira.client().tickets(&query, &[]).is_err());
     }
 }
+
+fn hosts(branches: Value, pulls: Value) -> Value {
+    json!({ "errors": [], "summary": {
+        "branch": { "byInstanceType": branches },
+        "pullrequest": { "byInstanceType": pulls }
+    }})
+}
+
+#[test]
+fn finds_branches_under_the_name_jira_gives_the_code_host() {
+    let app = "oAuth-com.github.integration.production";
+    let jira = FakeJira::default()
+        .reply(
+            200,
+            hosts(
+                json!({ app: { "count": 1, "name": "GitHub" }, "bitbucket": { "count": 0 } }),
+                json!({}),
+            ),
+        )
+        .reply(
+            200,
+            json!({ "errors": [], "detail": [{ "branches": [{
+        "name": "fix/AB-1-safari", "url": "https://github.com/example/shop/tree/fix/AB-1-safari",
+        "repository": { "name": "example/shop", "url": "https://github.com/example/shop" }
+    }], "pullRequests": [] }] }),
+        );
+    let found = jira.client().branches("10001").unwrap();
+    assert!(!found.incomplete);
+    assert_eq!(found.branches.len(), 1);
+    assert_eq!(found.branches[0].name, "fix/AB-1-safari");
+    assert_eq!(found.branches[0].repository, "example/shop");
+    assert_eq!(
+        found.branches[0].url.as_deref(),
+        Some("https://github.com/example/shop/tree/fix/AB-1-safari")
+    );
+    let sent = jira.sent.lock().unwrap();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0].3, "/rest/dev-status/latest/issue/summary");
+    assert!(sent[1].4.contains(&("applicationType", app.into())));
+    assert!(sent[1].4.contains(&("dataType", "branch".into())));
+}
+
+#[test]
+fn joins_branches_with_their_pull_requests() {
+    let pull = |id: &str, branch: &str, status: &str| {
+        json!({ "id": id, "name": "Fix it", "status": status,
+            "url": format!("https://github.com/example/shop/pull/{}", &id[1..]),
+            "source": { "branch": branch, "url": format!("https://github.com/example/shop/tree/{branch}"),
+                "repository": { "name": "example/shop" } } })
+    };
+    let branch = |name: &str, url: &str| json!({ "name": name, "url": url, "repository": { "name": "example/shop" } });
+    let found = model::branches(&[
+        json!({ "detail": [{ "branches": [
+            branch("idle", "https://github.com/example/shop/tree/idle"),
+            branch("again", "javascript:alert(1)"),
+            branch("again", "https://github.com/example/shop/tree/again"),
+        ] }] }),
+        json!({ "detail": [{ "pullRequests": [
+            pull("#1", "gone", "MERGED"),
+            pull("#2", "again", "DECLINED"),
+            pull("#3", "again", "OPEN"),
+            pull("#4", "untracked", "OPEN"),
+        ] }] }),
+    ]);
+    let seen: Vec<_> = found
+        .iter()
+        .map(|b| {
+            (
+                b.name.as_str(),
+                b.url.is_some(),
+                b.pull.as_ref().map(|p| (p.id.as_str(), p.state)),
+            )
+        })
+        .collect();
+    use model::PullState::{Merged, Open};
+    assert_eq!(
+        seen,
+        [
+            ("again", false, Some(("#3", Open))),
+            ("untracked", true, Some(("#4", Open))),
+            ("idle", true, None),
+            ("gone", false, Some(("#1", Merged))),
+        ]
+    );
+}
+
+#[test]
+fn a_ticket_without_code_asks_only_once() {
+    let jira = FakeJira::default().reply(200, hosts(json!({}), json!({})));
+    assert_eq!(jira.client().branches("1").unwrap(), Branches::default());
+    assert_eq!(jira.sent.lock().unwrap().len(), 1);
+    assert!(jira.client().branches("1&x=2").is_err());
+}
+
+#[test]
+fn refused_branches_never_look_like_a_lost_sign_in() {
+    for status in [401, 403, 404] {
+        let jira = FakeJira::default().reply(status, json!({}));
+        assert_eq!(
+            jira.client().branches("1").unwrap_err().kind,
+            ErrorKind::Other
+        );
+    }
+    let jira = FakeJira::default().reply(401, json!({}));
+    let mut client = jira.client();
+    client.connection.cloud_id = Some("cloud".into());
+    assert!(client
+        .branches("1")
+        .unwrap_err()
+        .message
+        .contains("without scopes"));
+}
+
+#[test]
+fn says_when_some_branches_are_missing() {
+    let one = || hosts(json!({ "GitHub": { "count": 1 } }), json!({}));
+    let broken = json!({ "errors": [{ "error": "UNAUTHORIZED" }], "detail": [] });
+    let jira = FakeJira::default()
+        .reply(200, one())
+        .reply(200, broken.clone());
+    assert!(jira.client().branches("1").is_err());
+    let mut partly = broken;
+    partly["detail"] =
+        json!([{ "branches": [{ "name": "a", "url": "https://github.com/e/s/tree/a" }] }]);
+    let jira = FakeJira::default().reply(200, one()).reply(200, partly);
+    assert!(jira.client().branches("1").unwrap().incomplete);
+}

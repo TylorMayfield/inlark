@@ -22,6 +22,7 @@ export function createJiraServices(invoke: Invoke): JiraServices {
     boards: (text, start, project) =>
       invoke('jira_boards', { text, start, project: project ?? null }),
     board: (id) => invoke('jira_board', { id }),
+    branches: (id) => invoke('jira_branches', { id }),
     teams: () => invoke('jira_teams'),
     relations: () => invoke('jira_relations'),
     link: (key, other, { kind, outward }) => invoke('jira_link', { key, other, kind, outward }),

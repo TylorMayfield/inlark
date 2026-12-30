@@ -105,6 +105,41 @@ pub struct Team {
     pub mine: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PullState {
+    Open,
+    Draft,
+    Merged,
+    Closed,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Pull {
+    /// As the code host writes it, such as `#12`.
+    pub id: String,
+    pub title: String,
+    pub url: String,
+    pub state: PullState,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Branch {
+    pub name: String,
+    pub repository: String,
+    /// Missing when the branch is only known from a finished pull request, as it is usually deleted.
+    pub url: Option<String>,
+    pub pull: Option<Pull>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Branches {
+    /// What is being worked on comes first.
+    pub branches: Vec<Branch>,
+    /// Some of them could not be read.
+    pub incomplete: bool,
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct Related {
     pub relation: String,
@@ -334,6 +369,106 @@ pub(super) fn ticket_detail(value: &Value, connection: &Connection) -> Option<Ti
             })
             .collect(),
     })
+}
+
+/// Which code hosts have something for a ticket, by the name Jira wants back.
+pub(super) fn code_hosts(value: &Value, kind: &str) -> Vec<String> {
+    value["summary"][kind]["byInstanceType"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(_, found)| found["count"].as_u64() != Some(0))
+        .map(|(host, _)| match host.as_str() {
+            // Named in lower case here, but only answered in this spelling.
+            "github" => "GitHub".into(),
+            "gitlab" => "GitLab".into(),
+            _ => host.clone(),
+        })
+        .collect()
+}
+
+fn web_url(value: &Value) -> Option<String> {
+    let url = url::Url::parse(value.as_str()?).ok()?;
+    (url.scheme() == "https" && url.username().is_empty() && url.password().is_none())
+        .then(|| url.into())
+}
+
+fn repository(value: &Value, name: &Value) -> String {
+    text(&value["name"])
+        .or_else(|| text(name))
+        .unwrap_or_default()
+}
+
+/// Joins what Jira knows about branches with the pull requests made from them. A pull request can
+/// name the ticket when its branch doesn't, so its branch counts too.
+pub(super) fn branches(answers: &[Value]) -> Vec<Branch> {
+    let details = || answers.iter().flat_map(|answer| list(&answer["detail"]));
+    let mut found: Vec<Branch> = Vec::new();
+    for branch in details().flat_map(|detail| list(&detail["branches"])) {
+        let Some(name) = text(&branch["name"]) else {
+            continue;
+        };
+        let repository = repository(&branch["repository"], &Value::Null);
+        if !found
+            .iter()
+            .any(|b| b.name == name && b.repository == repository)
+        {
+            found.push(Branch {
+                name,
+                repository,
+                url: web_url(&branch["url"]),
+                pull: None,
+            });
+        }
+    }
+    for value in details().flat_map(|detail| list(&detail["pullRequests"])) {
+        let source = &value["source"];
+        let (Some(name), Some(url)) = (text(&source["branch"]), web_url(&value["url"])) else {
+            continue;
+        };
+        let state = match value["status"].as_str() {
+            Some("MERGED") => PullState::Merged,
+            Some("DECLINED" | "CLOSED") => PullState::Closed,
+            Some("DRAFT") => PullState::Draft,
+            _ => PullState::Open,
+        };
+        let pull = Pull {
+            id: id(&value["id"]).unwrap_or_default(),
+            title: text(&value["name"]).unwrap_or_default(),
+            url,
+            state,
+        };
+        let repository = repository(&source["repository"], &value["repositoryName"]);
+        if let Some(branch) = found
+            .iter_mut()
+            .find(|b| b.name == name && (b.repository == repository || repository.is_empty()))
+        {
+            // A branch can have been proposed before. The one still open matters most.
+            if branch
+                .pull
+                .as_ref()
+                .is_none_or(|known| pull.state < known.state)
+            {
+                branch.pull = Some(pull);
+            }
+            continue;
+        }
+        let live = matches!(state, PullState::Open | PullState::Draft);
+        found.push(Branch {
+            name,
+            repository,
+            url: web_url(&source["url"]).filter(|_| live),
+            pull: Some(pull),
+        });
+    }
+    found.sort_by_key(|branch| match branch.pull.as_ref().map(|pull| pull.state) {
+        Some(PullState::Open) => 0,
+        Some(PullState::Draft) => 1,
+        None => 2,
+        Some(PullState::Merged) => 3,
+        Some(PullState::Closed) => 4,
+    });
+    found
 }
 
 /// Jira sends ids as numbers in some answers and as text in others.

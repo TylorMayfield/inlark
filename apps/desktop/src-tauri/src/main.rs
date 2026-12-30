@@ -185,6 +185,7 @@ fn main() {
             jira_commands::jira_labels,
             jira_commands::jira_boards,
             jira_commands::jira_board,
+            jira_commands::jira_branches,
             jira_commands::jira_teams,
             jira_commands::jira_label,
             jmap_commands::jmap_connect,

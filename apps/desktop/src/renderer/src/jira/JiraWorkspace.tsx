@@ -218,6 +218,7 @@ function Tickets({
           c: 'comment',
           l: 'link',
           t: 'label',
+          b: 'branch',
         }[key]
         if (!action || event.repeat || !selected) return
         const control = root.current?.querySelector<HTMLElement>(`[data-jira-action="${action}"]`)

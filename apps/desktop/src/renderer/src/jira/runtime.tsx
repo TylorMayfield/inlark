@@ -108,7 +108,7 @@ function useJiraState(services: JiraServices) {
       void client.refetchQueries({
         type: 'active',
         predicate: ({ queryKey, state }) =>
-          ['tickets', 'ticket', 'comments'].includes(String(queryKey[0])) &&
+          ['tickets', 'ticket', 'comments', 'branches'].includes(String(queryKey[0])) &&
           state.fetchStatus === 'idle' &&
           isOldOnReturn(state.dataUpdatedAt, Date.now()),
       }),

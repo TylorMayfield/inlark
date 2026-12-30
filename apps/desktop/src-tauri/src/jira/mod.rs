@@ -8,8 +8,8 @@ mod tests;
 
 pub use credentials::{Connection, CredentialStore};
 pub use model::{
-    Account, Board, BoardNames, Comment, CommentPage, Person, Relation, Stage, Status, Team,
-    Ticket, TicketDetail, TicketPage, Transition,
+    Account, Board, BoardNames, Branches, Comment, CommentPage, Person, Relation, Stage, Status,
+    Team, Ticket, TicketDetail, TicketPage, Transition,
 };
 
 use http::{Host, JiraHttp, Request, Transport};
@@ -116,6 +116,8 @@ const RECONCILE_MAX: usize = 50;
 /// Half a board is misleading, so several pages are read before it is shown.
 const BOARD_PAGES: usize = 3;
 const TEAM_PAGES: usize = 3;
+/// A ticket rarely has code in more than one place, such as GitHub and Bitbucket.
+const CODE_HOSTS: usize = 4;
 const RECENT: &str = "(statusCategory != Done OR updated >= -14d)";
 const MEDIA_MAX: usize = 100;
 const MEDIA_AT_ONCE: usize = 6;
@@ -250,6 +252,11 @@ impl JiraState {
 
     pub fn board(&self, id: &str) -> Result<Board> {
         self.client()?.board(id)
+    }
+
+    /// Branches with work for a ticket, by the ticket's numeric id.
+    pub fn branches(&self, id: &str) -> Result<Branches> {
+        self.client()?.branches(id)
     }
 
     pub fn teams(&self) -> Result<Vec<Team>> {
@@ -534,6 +541,21 @@ fn board_allowed(response: &http::Response) -> Result<()> {
     response.check()
 }
 
+/// Jira offers no documented way to read a ticket's branches. This is the one its own pages use,
+/// so a refusal says nothing about the sign-in as a whole.
+fn branches_allowed(response: &http::Response, scoped: bool) -> Result<()> {
+    if !response.auth_failed && matches!(response.status, 401 | 403 | 404) {
+        return Err(Error::other(if scoped || lacks_scope(response) {
+            "Jira only shares branches with an API key made without scopes."
+        } else if response.status == 404 {
+            "Jira didn’t share this ticket’s branches."
+        } else {
+            "Your Jira account can’t see branches. An administrator can allow “View development tools”."
+        }));
+    }
+    response.check()
+}
+
 fn link_id(id: &str) -> Result<&str> {
     (!id.is_empty() && id.len() <= 20 && id.bytes().all(|b| b.is_ascii_digit()))
         .then_some(id)
@@ -668,6 +690,69 @@ impl Client<'_> {
             }
         }
         Ok(all)
+    }
+
+    fn branches(&self, id: &str) -> Result<Branches> {
+        let id = number(id).map_err(|_| Error::other("That ticket is no longer available."))?;
+        let scoped = self.connection.cloud_id.is_some();
+        let read = |request: Request| -> Result<Value> {
+            let response = self.send(request)?;
+            branches_allowed(&response, scoped)?;
+            response.json()
+        };
+        let summary = read(
+            Request::get("/rest/dev-status/latest/issue/summary").query("issueId", id.to_owned()),
+        )?;
+        let questions: Vec<_> = ["branch", "pullrequest"]
+            .into_iter()
+            .flat_map(|kind| {
+                model::code_hosts(&summary, kind)
+                    .into_iter()
+                    .take(CODE_HOSTS)
+                    .map(move |host| (kind, host))
+            })
+            .collect();
+        let ask = |(kind, host): &(&str, String)| {
+            read(
+                Request::get("/rest/dev-status/latest/issue/detail")
+                    .query("issueId", id.to_owned())
+                    .query("applicationType", host.clone())
+                    .query("dataType", *kind),
+            )
+        };
+        let answers: Vec<_> = std::thread::scope(|scope| {
+            let running: Vec<_> = questions
+                .iter()
+                .map(|question| scope.spawn(|| ask(question)))
+                .collect();
+            running.into_iter().map(|answer| answer.join()).collect()
+        });
+        let mut read = Vec::new();
+        let mut failure = None;
+        for answer in answers {
+            match answer.map_err(|_| http::unreadable())? {
+                Ok(answer) => {
+                    // A code host that can't be reached is reported inside a normal answer.
+                    if answer["errors"].as_array().is_some_and(|e| !e.is_empty()) {
+                        failure.get_or_insert_with(|| {
+                            Error::other("Jira couldn’t reach the site with this ticket’s code.")
+                        });
+                    }
+                    read.push(answer);
+                }
+                Err(error) => {
+                    failure.get_or_insert(error);
+                }
+            }
+        }
+        let branches = model::branches(&read);
+        match failure {
+            Some(error) if branches.is_empty() => Err(error),
+            failure => Ok(Branches {
+                branches,
+                incomplete: failure.is_some(),
+            }),
+        }
     }
 
     /// Listing teams needs an organisation id that only administrators can look up, so they are
