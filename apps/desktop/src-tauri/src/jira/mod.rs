@@ -3,6 +3,7 @@
 mod credentials;
 mod http;
 mod model;
+mod sprints;
 #[cfg(test)]
 mod tests;
 
@@ -11,6 +12,7 @@ pub use model::{
     Account, Board, BoardNames, Branches, Comment, CommentPage, Person, Relation, Release,
     ReleaseName, Stage, Status, Team, Ticket, TicketDetail, TicketPage, Transition,
 };
+pub use sprints::BoardSprint;
 
 use http::{Host, JiraHttp, Request, Transport};
 use reqwest::Method;

@@ -1,4 +1,5 @@
 //! What the UI gets: small, flat tickets rather than Jira's nested field maps.
+use super::sprints::{BoardSprint, SprintState};
 use super::Connection;
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -576,6 +577,27 @@ pub(super) fn columns(value: &Value) -> Vec<Column> {
             })
         })
         .filter(|column| !column.statuses.is_empty())
+        .collect()
+}
+
+/// Sprints of any kind, unlike `sprints`, which are the running ones.
+pub(super) fn board_sprints(value: &Value) -> Vec<BoardSprint> {
+    let date = |value: &Value| Some(time(value)).filter(|date| !date.is_empty());
+    list(&value["values"])
+        .filter_map(|sprint| {
+            Some(BoardSprint {
+                id: id(&sprint["id"])?,
+                name: text(&sprint["name"])?,
+                state: match sprint["state"].as_str()? {
+                    "closed" => SprintState::Closed,
+                    "active" => SprintState::Active,
+                    "future" => SprintState::Future,
+                    _ => return None,
+                },
+                start: date(&sprint["startDate"]),
+                end: date(&sprint["completeDate"]).or_else(|| date(&sprint["endDate"])),
+            })
+        })
         .collect()
 }
 

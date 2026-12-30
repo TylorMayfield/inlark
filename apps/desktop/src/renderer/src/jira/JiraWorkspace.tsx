@@ -10,6 +10,7 @@ import { JiraConnect } from './JiraConnect'
 import { JiraDirectory } from './JiraDirectory'
 import { jiraViews } from './JiraNavigation'
 import { JiraRefresh } from './JiraRefresh'
+import { JiraSprints, useSprints } from './JiraSprints'
 import { JiraStar } from './JiraStar'
 import {
   digest,
@@ -25,11 +26,11 @@ import {
   ofPerson,
   peopleChoices,
   releaseSummary,
-  sprintSummary,
 } from './model'
 import type { JiraGroup } from './model'
 import { useBoard, useSettled, useTickets } from './queries'
 import { useJira, useJiraAccount } from './runtime'
+import { current as running, sprintSteps } from './sprints'
 import { PriorityMark, StatusMark } from './StatusMark'
 import { TicketView } from './TicketView'
 import './jira.css'
@@ -117,9 +118,15 @@ function Tickets({
   /** Projects of a release whose finished tickets are shown too. */
   const [unfolded, setUnfolded] = useState<string[]>([])
   const board = useBoard(place?.kind === 'board' ? place.id : undefined)
+  const [sprint, setSprint] = useState(running)
+  const sprints = useSprints(board.data && place?.id)
+  const steps = board.data ? sprintSteps(board.data, sprints.data) : []
+  // A sprint that started or was deleted since gives way to what is going on now.
+  const shown =
+    steps.find((step) => step.id === sprint) ?? steps.find((step) => step.id === running)
   const listed = useTickets(
     place?.kind === 'board'
-      ? { board: place.id, sprints: board.data?.sprints.map((sprint) => sprint.id) ?? [] }
+      ? { board: place.id, sprints: shown?.sprints ?? [] }
       : place?.kind === 'release'
         ? { release: place.id }
         : place
@@ -165,19 +172,34 @@ function Tickets({
     ? 'Search'
     : (place?.name ?? jiraViews.find((item) => item.id === view)!.label)
   const whole = !searching && loaded && !listed.hasNextPage
-  const subtitle = columns
-    ? // Its place is kept while loading, so the board doesn't move down when it arrives.
-      (loaded && sprintSummary(board.data!, listed.tickets ?? [], now)) || '\u00a0'
-    : release
-      ? (loaded && releaseSummary(listed.tickets ?? [], release, whole, now)) || '\u00a0'
-      : whole && (place || view === 'mine')
-        ? digest(listed.tickets ?? [], now)
-        : undefined
+  const subtitle = columns ? (
+    // Its place is kept while loading, so the board doesn't move down when it arrives.
+    shown ? (
+      <JiraSprints
+        steps={steps}
+        step={shown}
+        go={setSprint}
+        tickets={loaded ? listed.tickets : undefined}
+        now={now}
+        failed={sprints.isError}
+        loading={sprints.isPending}
+        retry={() => void sprints.refetch()}
+      />
+    ) : (
+      '\u00a0'
+    )
+  ) : release ? (
+    (loaded && releaseSummary(listed.tickets ?? [], release, whole, now)) || '\u00a0'
+  ) : whole && (place || view === 'mine') ? (
+    digest(listed.tickets ?? [], now)
+  ) : undefined
 
   const nothing = !place
     ? empty[view]
     : columns
-      ? ['This board is empty', 'Its unfinished and recently finished tickets show up here.']
+      ? shown && shown.id !== running
+        ? ['Nothing in this sprint', 'Tickets planned for it in Jira will show up here.']
+        : ['This board is empty', 'Its unfinished and recently finished tickets show up here.']
       : place.kind === 'release'
         ? ['Nothing in this release', 'Tickets with this fix version in Jira will show up here.']
         : ['Nothing going on', 'This team has no open or recently finished tickets.']
@@ -228,6 +250,10 @@ function Tickets({
       } else if (key === 'r') {
         event.preventDefault()
         if (!event.repeat) jira.refreshNow()
+      } else if (columns && shown && (key === '[' || key === ']')) {
+        event.preventDefault()
+        const next = steps[steps.indexOf(shown) + (key === ']' ? 1 : -1)]
+        if (next) setSprint(next.id)
       } else {
         const action = {
           s: 'status',

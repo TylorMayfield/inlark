@@ -95,6 +95,14 @@ export type JiraBoard = {
   /** The sprints running now. */
   sprints: { id: string; name: string; end: string | null }[]
 }
+/** Any sprint of a board. An upcoming one can be without dates. */
+export type JiraBoardSprint = {
+  id: string
+  name: string
+  state: 'closed' | 'active' | 'future'
+  start: string | null
+  end: string | null
+}
 export type JiraBranch = {
   name: string
   repository: string
@@ -156,6 +164,8 @@ export type JiraServices = {
     project?: string,
   ) => Promise<{ boards: JiraBoardName[]; next: number | null }>
   board: (id: string) => Promise<JiraBoard>
+  /** In the order they were or will be worked on. */
+  sprints: (board: string) => Promise<JiraBoardSprint[]>
   /** Takes the ticket's id, not its key. */
   branches: (id: string) => Promise<JiraBranches>
   teams: () => Promise<JiraTeam[]>

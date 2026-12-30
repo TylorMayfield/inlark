@@ -211,7 +211,9 @@ query by `refreshOptions`. Nothing refreshes while the Jira tab is closed.
 
 Boards show their own columns, matched by status id, and only the running sprints when they have
 any. Their tickets come from `/rest/software/1.0`, because the older Agile ticket endpoints stop
-working on 30 January 2027. Listing teams needs an organization id that only administrators can
+working on 30 January 2027. Earlier
+and upcoming sprints are read separately in `jira/sprints.rs`, so the board doesn't wait for them.
+An earlier sprint shows the status its tickets have today, not when it ended. Listing teams needs an organization id that only administrators can
 look up, so `Client::teams` collects them from the Team field of recent tickets; a team without
 any isn't listed. The open board or team and the starred ones are kept in local storage by name
 and id.

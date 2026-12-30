@@ -163,6 +163,98 @@
   }
 }
 
+/* No taller than the text it replaces, so a board without sprints lines up the same. */
+.jira-sprint {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 4px;
+  min-width: 0;
+
+  button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 22px;
+    margin-block: -3px;
+    border-radius: 5px;
+    color: var(--muted);
+  }
+
+  button:hover:not(:disabled),
+  button[data-popup-open] {
+    background: var(--hover);
+    color: var(--text);
+  }
+
+  button:disabled {
+    opacity: 0.35;
+  }
+}
+
+.jira-sprint-arrows {
+  display: inline-flex;
+  margin-left: -5px;
+
+  button {
+    width: 22px;
+  }
+}
+
+.jira-sprint > .jira-sprint-name {
+  gap: 3px;
+  min-width: 0;
+  max-width: min(240px, 100%);
+  padding: 0 5px;
+  color: var(--text);
+
+  > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  > svg {
+    flex-shrink: 0;
+  }
+}
+
+.jira-sprint-facts {
+  white-space: nowrap;
+}
+
+.jira-sprint-menu {
+  width: 300px;
+  max-height: min(420px, var(--available-height));
+}
+
+.jira-sprint-group {
+  margin: 0;
+  padding: 8px 9px 4px;
+  color: var(--faint);
+  font-size: 11px;
+}
+
+.jira-sprint-item {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jira-sprint-dates {
+  flex-shrink: 0;
+  color: var(--faint);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.jira-sprint-check {
+  flex-shrink: 0;
+  width: 13px;
+}
+
 /* In the notched style title and summary share a tab, and the actions stay clear of it. */
 .inbox-notched .jira-list > .screen-header {
   display: flex;

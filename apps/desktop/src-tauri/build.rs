@@ -73,6 +73,7 @@ fn main() {
             "jira_labels",
             "jira_boards",
             "jira_board",
+            "jira_sprints",
             "jira_branches",
             "jira_teams",
             "jira_releases",

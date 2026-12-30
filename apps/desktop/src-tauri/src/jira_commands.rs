@@ -125,6 +125,14 @@ pub async fn jira_board(jira: Jira<'_>, id: String) -> Result<Board> {
 }
 
 #[tauri::command]
+pub async fn jira_sprints(
+    jira: Jira<'_>,
+    board: String,
+) -> Result<Vec<inlark_tauri_preview::jira::BoardSprint>> {
+    run(jira, move |jira| jira.sprints(&board)).await
+}
+
+#[tauri::command]
 pub async fn jira_branches(jira: Jira<'_>, id: String) -> Result<Branches> {
     run(jira, move |jira| jira.branches(&id)).await
 }

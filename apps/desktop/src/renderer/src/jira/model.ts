@@ -141,34 +141,6 @@ export function groupBoard({ columns }: JiraBoard, tickets: JiraTicket[]): JiraG
   ]
 }
 
-/** What the running sprint is called, when it ends and how far along it is. */
-export function sprintSummary({ sprints }: JiraBoard, tickets: JiraTicket[], now: number) {
-  if (!sprints.length) return ''
-  const end = sprints.length === 1 && sprints[0]!.end ? Date.parse(sprints[0]!.end) : NaN
-  const days = Math.round((midnight(end) - midnight(now)) / day)
-  const ends = !Number.isFinite(days)
-    ? ''
-    : days < 0
-      ? days === -1
-        ? 'ended yesterday'
-        : `ended ${-days} days ago`
-      : days === 0
-        ? 'ends today'
-        : days === 1
-          ? 'ends tomorrow'
-          : `${days} days left`
-  const done = tickets.filter((ticket) => ticket.status.stage === 'done').length
-  const names = sprints.map((sprint) => sprint.name).join(', ')
-  return [
-    // Some teams write a whole goal here. The days and progress after it matter more.
-    names.length > 36 ? `${names.slice(0, 35).trimEnd()}…` : names,
-    ends,
-    tickets.length && `${done} of ${tickets.length} done`,
-  ]
-    .filter(Boolean)
-    .join(' · ')
-}
-
 const sameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
 const releaseOf = (tickets: JiraTicket[], name: string) => {
   const parts = tickets.flatMap((ticket) =>

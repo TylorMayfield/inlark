@@ -89,6 +89,7 @@
     "allow-jira-labels",
     "allow-jira-boards",
     "allow-jira-board",
+    "allow-jira-sprints",
     "allow-jira-branches",
     "allow-jira-teams",
     "allow-jira-releases",

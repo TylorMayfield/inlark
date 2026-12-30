@@ -20,7 +20,6 @@ import {
   releaseSections,
   releaseSummary,
   savedPlaces,
-  sprintSummary,
   toggleStar,
   labelChoices,
   labelText,
@@ -301,25 +300,6 @@ describe('Jira boards and teams', () => {
       ['In progress', ['A-1']],
       ['Done', ['A-2']],
     ])
-  })
-
-  it('says how a sprint is going', () => {
-    const sprint = (end: Date | null) => ({
-      columns,
-      sprints: [{ id: '1', name: 'Sprint 7', end: end?.toISOString() ?? null }],
-    })
-    const tickets = [at('A-1', '1'), at('A-2', '5', 'done')]
-    const says = (end: Date | null) => sprintSummary(sprint(end), tickets, now)
-    expect(says(new Date(2027, 0, 5, 1))).toBe('Sprint 7 · 7 days left · 1 of 2 done')
-    expect(says(new Date(2026, 11, 29, 9))).toBe('Sprint 7 · ends today · 1 of 2 done')
-    expect(says(new Date(2026, 11, 26))).toBe('Sprint 7 · ended 3 days ago · 1 of 2 done')
-    expect(says(null)).toBe('Sprint 7 · 1 of 2 done')
-    const long = {
-      columns,
-      sprints: [{ id: '1', name: 'Make checkout reliable '.repeat(4), end: null }],
-    }
-    expect(sprintSummary(long, tickets, now)).toMatch(/^.{35}… · 1 of 2 done$/)
-    expect(sprintSummary({ columns, sprints: [] }, tickets, now)).toBe('')
   })
 
   it('filters by the people on screen, me first', () => {
