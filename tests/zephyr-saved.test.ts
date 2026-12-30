@@ -89,7 +89,7 @@ it('forgets everything when Zephyr is disconnected, also what was about to be wr
 
 it('drops what is too old or has another shape, and keeps newer answers', async () => {
   const day = 86_400_000
-  const entry = (key: unknown[], age: number, version = 1): [string, SavedQuery] => [
+  const entry = (key: unknown[], age: number, version = 2): [string, SavedQuery] => [
     JSON.stringify(key),
     { version, owner: me, key, data: 'saved', updatedAt: Date.now() - age },
   ]
@@ -97,7 +97,7 @@ it('drops what is too old or has another shape, and keeps newer answers', async 
     new Map([
       entry(['mine'], day),
       entry(['recent'], 31 * day),
-      entry(['cycles'], day, 0),
+      entry(['cycles'], day, 1),
       entry(['library'], day),
       ...Array.from({ length: 205 }, (_, index) => entry(['case', index], index)),
     ]),

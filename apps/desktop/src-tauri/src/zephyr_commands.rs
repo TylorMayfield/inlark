@@ -7,7 +7,7 @@ use inlark_tauri_preview::{
     },
 };
 use std::sync::Arc;
-use tauri::State;
+use tauri::{ipc::Response, State};
 
 type Zephyr<'a> = State<'a, Arc<ZephyrState>>;
 
@@ -69,6 +69,13 @@ pub async fn zephyr_case(zephyr: Zephyr<'_>, key: String) -> Result<EntryDetail>
 #[tauri::command]
 pub async fn zephyr_test(zephyr: Zephyr<'_>, id: String) -> Result<TestDetail> {
     run(zephyr, move |zephyr| zephyr.test(&id)).await
+}
+
+#[tauri::command]
+pub async fn zephyr_picture(zephyr: Zephyr<'_>, src: String) -> Result<Response> {
+    run(zephyr, move |zephyr| zephyr.picture(&src))
+        .await
+        .map(Response::new)
 }
 
 #[tauri::command]

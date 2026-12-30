@@ -5,7 +5,7 @@ import { openDB } from 'idb'
  * Raise this whenever what is kept changes shape (see contracts.ts), so that screens never get
  * data from an older inlark that they can't show.
  */
-const version = 1
+const version = 2
 const day = 86_400_000
 /** Older than this, it says more about the past than about the tests. */
 const maxAge = 30 * day

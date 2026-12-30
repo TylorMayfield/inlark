@@ -14,6 +14,8 @@ export function createZephyrServices(invoke: Invoke): ZephyrServices {
     library: (projects) => invoke('zephyr_library', { projects }),
     case: (key) => invoke('zephyr_case', { key }),
     test: (id) => invoke('zephyr_test', { id }),
+    picture: async (src) =>
+      new Uint8Array(await invoke<ArrayBuffer | number[]>('zephyr_picture', { src })),
     result: (id, status) => invoke('zephyr_result', { id, status }),
     comment: (id, text) => invoke('zephyr_comment', { id, text }),
     steps: (id, changes) => invoke('zephyr_steps', { id, changes }),

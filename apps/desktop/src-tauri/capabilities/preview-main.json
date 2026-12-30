@@ -67,6 +67,7 @@
     "allow-zephyr-library",
     "allow-zephyr-case",
     "allow-zephyr-test",
+    "allow-zephyr-picture",
     "allow-zephyr-result",
     "allow-zephyr-comment",
     "allow-zephyr-steps",

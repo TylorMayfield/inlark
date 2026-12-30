@@ -7,6 +7,7 @@ mod credentials;
 mod http;
 mod library;
 mod model;
+mod picture;
 #[cfg(test)]
 mod tests;
 mod text;
@@ -15,7 +16,7 @@ mod write;
 pub use credentials::{Connection, CredentialStore};
 pub use model::{
     Cycle, CycleList, CycleName, CycleTests, Entry, EntryDetail, EntryStep, Failed, Folder,
-    Library, Outcome, Project, Status, Step, Test, TestDetail, TestList,
+    Library, Outcome, Picture, Pictures, Project, Status, Step, Test, TestDetail, TestList,
 };
 pub use write::{CaseChange, CycleDraft, Form, Options, Priority, RunDraft, Saved, StepDraft};
 
@@ -60,6 +61,7 @@ trait Jira: Send + Sync {
     fn tickets(&self) -> Result<Vec<Ticket>>;
     fn tickets_by_id(&self, ids: &[u64]) -> Result<Vec<Ticket>>;
     fn people(&self, ids: &[String]) -> Result<Vec<Person>>;
+    fn picture(&self, id: &str) -> Result<Vec<u8>>;
 }
 
 impl Jira for JiraState {
@@ -92,6 +94,9 @@ impl Jira for JiraState {
     }
     fn people(&self, ids: &[String]) -> Result<Vec<Person>> {
         JiraState::people(self, ids)
+    }
+    fn picture(&self, id: &str) -> Result<Vec<u8>> {
+        self.image(id, false)
     }
 }
 
@@ -306,6 +311,10 @@ impl ZephyrState {
 
     pub fn log_run(&self, draft: &RunDraft) -> Result<TestDetail> {
         self.client()?.log_run(draft)
+    }
+
+    pub fn picture(&self, src: &str) -> Result<Vec<u8>> {
+        self.client()?.picture(src)
     }
 
     pub fn test(&self, id: &str) -> Result<TestDetail> {
@@ -1015,10 +1024,6 @@ impl Client<'_> {
     }
 
     /// Instructions written as text. A test with steps, or without either, has none.
-    fn script(&self, case: &str) -> Result<Option<String>> {
-        Ok(self.raw_script(case)?.map(|script| script.plain()))
-    }
-
     fn raw_script(&self, case: &str) -> Result<Option<RawScript>> {
         let response = self.send(Request::get(format!("/testcases/{case}/testscript")))?;
         if response.status == 404 {
@@ -1042,7 +1047,7 @@ impl Client<'_> {
     fn detail(&self, run: &Execution, steps: Vec<RawStep>) -> Result<TestDetail> {
         let case = self.case(run)?;
         let script = if steps.is_empty() {
-            self.script(&run.case)?
+            self.raw_script(&run.case)?
         } else {
             None
         };
@@ -1082,11 +1087,24 @@ impl Client<'_> {
             .pop()
             .ok_or_else(http::unreadable)?;
         let comment = text::plain(&run.comment);
+        let mut pictures = case.pictures;
+        for (name, found) in [
+            ("comment", comment.pictures),
+            (
+                "script",
+                script.as_ref().map_or_else(Vec::new, RawScript::pictures),
+            ),
+        ] {
+            if !found.is_empty() {
+                pictures.insert(name, found);
+            }
+        }
         Ok(TestDetail {
             test,
             objective: case.objective,
             precondition: case.precondition,
-            script,
+            script: script.as_ref().map(RawScript::plain),
+            pictures,
             steps_locked: steps.iter().any(|step| step.from_test_data),
             steps: steps
                 .into_iter()
@@ -1097,6 +1115,12 @@ impl Client<'_> {
                         action: text::plain(&step.action).text,
                         data: text::plain(&step.data).text,
                         expected: text::plain(&step.expected).text,
+                        pictures: model::pictures([
+                            ("action", &*step.action),
+                            ("data", &*step.data),
+                            ("expected", &*step.expected),
+                            ("actual", &*step.actual),
+                        ]),
                         actual: actual.text,
                         actual_locked: actual.formatted,
                         status: step.status.map(|id| status(&cache.results, id)),
@@ -1226,7 +1250,9 @@ impl Client<'_> {
                 })
                 .collect::<Result<Vec<_>>>()?
         };
-        self.put(run.id, "/teststeps", json!({ "steps": body }))?;
+        let body = json!({ "steps": body });
+        write::keeps_pictures(&body)?;
+        self.put(run.id, "/teststeps", body)?;
         self.steps(run.id)
             .and_then(|steps| self.detail(&run, steps))
             .map_err(|_| not_reloaded())

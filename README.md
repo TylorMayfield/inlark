@@ -71,7 +71,7 @@ directly.
   run of any test, and see everyone's runs of the last two weeks. It works with Zephyr Cloud (formerly Zephyr Scale), needs a connected
   Jira, and has its own key, added there or in Settings → Integrations. Tests are kept on your computer so the tab opens right
   away, until you disconnect Zephyr or change your Jira account. Zephyr Squad and Zephyr
-  Essential use other APIs and aren't supported.
+  Essential use other APIs and aren’t supported. Pictures in tests are shown where Zephyr lets the key load them; the others are named and open in Jira.
 - Create Projects for a connected Gmail account and link conversations from
   the reader. A project stores local links, not email bodies. Unlinking or
   deleting a project does not change Gmail.

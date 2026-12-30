@@ -40,6 +40,17 @@ export type ZephyrCycle = {
 }
 export type ZephyrCycleList = { cycles: ZephyrCycle[]; failed: ZephyrFailed[] }
 export type ZephyrCycleTests = { tests: ZephyrTest[]; more: boolean }
+/** A picture inside a text, which has `[picture]` in its place. */
+export type ZephyrPicture = {
+  /** Which `[picture]` of the text it is, counted from 0. */
+  at: number
+  src: string
+  name: string
+  width: number | null
+  height: number | null
+}
+/** The pictures of several texts, by the name of the text. */
+export type ZephyrPictures<Name extends string> = Partial<Record<Name, ZephyrPicture[]>>
 export type ZephyrStep = {
   id: string | null
   action: string
@@ -48,6 +59,7 @@ export type ZephyrStep = {
   actual: string
   /** Changing it here would lose its formatting or pictures. */
   actualLocked: boolean
+  pictures: ZephyrPictures<'action' | 'data' | 'expected' | 'actual'>
   status: ZephyrStatus | null
 }
 export type ZephyrTestDetail = ZephyrTest & {
@@ -59,6 +71,7 @@ export type ZephyrTestDetail = ZephyrTest & {
   stepsLocked: boolean
   comment: string
   commentLocked: boolean
+  pictures: ZephyrPictures<'objective' | 'precondition' | 'script' | 'comment'>
   tickets: JiraTicket[]
   /** Linked tickets that Jira didn't show. */
   hiddenTickets: number
@@ -115,6 +128,7 @@ export type ZephyrCaseDetail = ZephyrCase & {
   revision: string
   stateId: number | null
   priorityId: number | null
+  pictures: ZephyrPictures<'objective' | 'precondition' | 'script'>
   /** Which texts have formatting or pictures that a change here would lose. */
   locked: ('objective' | 'precondition' | 'script')[]
 }
@@ -124,6 +138,7 @@ export type ZephyrCaseStep = {
   expected: string
   /** Another test case whose steps are run here. */
   calls: string | null
+  pictures: ZephyrPictures<'action' | 'data' | 'expected'>
   locked: ('action' | 'data' | 'expected')[]
 }
 /** What to write in a test case. Whatever is left out stays as it is. */
@@ -183,6 +198,7 @@ export type ZephyrServices = {
   library: (projects: string[]) => Promise<ZephyrLibrary>
   case: (key: string) => Promise<ZephyrCaseDetail>
   test: (id: string) => Promise<ZephyrTestDetail>
+  picture: (src: string) => Promise<Uint8Array>
   result: (id: string, status: number) => Promise<ZephyrTestDetail>
   comment: (id: string, text: string) => Promise<ZephyrTestDetail>
   steps: (id: string, changes: ZephyrStepChange[]) => Promise<ZephyrTestDetail>

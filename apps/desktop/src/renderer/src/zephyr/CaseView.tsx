@@ -10,6 +10,7 @@ import type { ZephyrCase, ZephyrCaseDetail } from './contracts'
 import { OutcomeMark } from './OutcomeMark'
 import { useCase, useZephyr } from './runtime'
 import { LinkedTickets, Text } from './TestView'
+import { ZephyrPictures, ZephyrText } from './ZephyrText'
 
 /** A test case as it is written, with the runs it had. Results are recorded in a run. */
 export function CaseView({
@@ -36,6 +37,8 @@ export function CaseView({
   const { data: detail, error, refetch } = useCase(account, id)
   const [problem, setProblem] = useState('')
   const item = detail ?? preview
+  const browser = (url: string) =>
+    void services.open(url).catch(() => setProblem('Could not open this in your browser.'))
   return (
     <article className="jira-ticket" aria-label={`Test case ${id}`}>
       <header className="jira-ticket-bar">
@@ -72,11 +75,7 @@ export function CaseView({
           <IconButton
             label="Open in browser (O)"
             data-zephyr-action="open"
-            onClick={() =>
-              void services
-                .open(detail.url)
-                .catch(() => setProblem('Could not open this in your browser.'))
-            }
+            onClick={() => browser(detail.url)}
           >
             <ExternalLink size={15} aria-hidden />
           </IconButton>
@@ -144,12 +143,14 @@ export function CaseView({
               </Notice>
             )}
             {detail ? (
-              <Content
-                detail={detail}
-                openRun={openRun}
-                openCase={openCase}
-                openTicket={openTicket}
-              />
+              <ZephyrPictures open={() => browser(detail.url)}>
+                <Content
+                  detail={detail}
+                  openRun={openRun}
+                  openCase={openCase}
+                  openTicket={openTicket}
+                />
+              </ZephyrPictures>
             ) : (
               <LoadingState label="Loading test case" className="jira-loading">
                 {[88, 94, 72, 0, 81, 46].map((width, index) => (
@@ -177,10 +178,18 @@ function Content({
 }) {
   return (
     <>
-      {detail.objective && <Text title="Objective">{detail.objective}</Text>}
-      {detail.precondition && <Text title="Before you start">{detail.precondition}</Text>}
+      {detail.objective && (
+        <Text title="Objective" pictures={detail.pictures.objective}>
+          {detail.objective}
+        </Text>
+      )}
+      {detail.precondition && (
+        <Text title="Before you start" pictures={detail.pictures.precondition}>
+          {detail.precondition}
+        </Text>
+      )}
       {detail.script && (
-        <Text title="Instructions" code>
+        <Text title="Instructions" code pictures={detail.pictures.script}>
           {detail.script}
         </Text>
       )}
@@ -208,20 +217,29 @@ function Content({
                       </button>
                     </p>
                   ) : (
-                    <p className="zephyr-text">{step.action || 'No instructions.'}</p>
+                    <div className="zephyr-text">
+                      <ZephyrText
+                        text={step.action || 'No instructions.'}
+                        pictures={step.pictures.action}
+                      />
+                    </div>
                   )}
                   {(step.data || step.expected) && (
                     <dl>
                       {step.data && (
                         <>
                           <dt>Data</dt>
-                          <dd>{step.data}</dd>
+                          <dd>
+                            <ZephyrText text={step.data} pictures={step.pictures.data} />
+                          </dd>
                         </>
                       )}
                       {step.expected && (
                         <>
                           <dt>Expected</dt>
-                          <dd>{step.expected}</dd>
+                          <dd>
+                            <ZephyrText text={step.expected} pictures={step.pictures.expected} />
+                          </dd>
                         </>
                       )}
                     </dl>

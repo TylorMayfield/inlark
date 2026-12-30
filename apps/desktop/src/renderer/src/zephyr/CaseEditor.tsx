@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { JiraAccount } from '../jira/contracts'
 import { jiraError } from '../jira/model'
 import { LoadingState } from '../LoadingStates'
-import type { ZephyrCaseDetail, ZephyrSaved } from './contracts'
+import type { ZephyrCaseDetail, ZephyrCaseStep, ZephyrSaved } from './contracts'
 import {
   caseChange,
   caseValue,
@@ -23,6 +23,7 @@ import {
 } from './forms'
 import { draft, useCase, useOptions, useZephyr } from './runtime'
 import { Destination, Field, FolderSelect, Grow, modifier } from './ZephyrFields'
+import { ZephyrPictures } from './ZephyrText'
 
 export const newCase = 'new'
 const slot = (key: string) => `case-${key}`
@@ -223,6 +224,7 @@ function Form({
           placeholder={placeholder}
           readOnly={busy}
           disabled={locked.includes(field)}
+          pictures={detail?.pictures[field]}
           onChange={(event) => change({ [field]: event.currentTarget.value })}
         />
       )}
@@ -258,159 +260,171 @@ function Form({
           }
         }}
       >
-        {problem && !stale && <Notice onDismiss={() => setProblem('')}>{problem}</Notice>}
-        {stale && (
-          <Notice
-            tone="warning"
-            action={{
-              label: 'Use the new version',
-              run: () => {
-                keepCaseDraft(site, id, null)
-                const next = caseValue(detail!)
-                setProblem('')
-                setDraft({ revision: detail!.revision, base: next, value: next })
-                setEditing('')
-              },
-            }}
-          >
-            Someone changed these steps in Zephyr after you started, so yours can’t be saved. Copy
-            what you need before you go on.
-          </Notice>
-        )}
-        {failure && (
-          <Notice
-            tone="warning"
-            action={{ label: 'Try again', run: () => void options.refetch() }}
-          >{`The choices for this project couldn’t be read. ${failure.message}`}</Notice>
-        )}
-        <Field label="Name">
-          {(fieldId) => (
-            <input
-              id={fieldId}
-              data-first
-              type="text"
-              className="zephyr-name"
-              maxLength={255}
-              placeholder="What should work?"
-              value={value.name}
-              readOnly={busy}
-              onChange={(event) => change({ name: event.currentTarget.value })}
-            />
+        <ZephyrPictures
+          open={() =>
+            void services
+              .open(detail!.url)
+              .catch(() => setProblem('Could not open this in your browser.'))
+          }
+        >
+          {problem && !stale && <Notice onDismiss={() => setProblem('')}>{problem}</Notice>}
+          {stale && (
+            <Notice
+              tone="warning"
+              action={{
+                label: 'Use the new version',
+                run: () => {
+                  keepCaseDraft(site, id, null)
+                  const next = caseValue(detail!)
+                  setProblem('')
+                  setDraft({ revision: detail!.revision, base: next, value: next })
+                  setEditing('')
+                },
+              }}
+            >
+              Someone changed these steps in Zephyr after you started, so yours can’t be saved. Copy
+              what you need before you go on.
+            </Notice>
           )}
-        </Field>
-        <div className="zephyr-fields">
-          {isNew && projects && (
-            <Field label="Project">
+          {failure && (
+            <Notice
+              tone="warning"
+              action={{ label: 'Try again', run: () => void options.refetch() }}
+            >{`The choices for this project couldn’t be read. ${failure.message}`}</Notice>
+          )}
+          <Field label="Name">
+            {(fieldId) => (
+              <input
+                id={fieldId}
+                data-first
+                type="text"
+                className="zephyr-name"
+                maxLength={255}
+                placeholder="What should work?"
+                value={value.name}
+                readOnly={busy}
+                onChange={(event) => change({ name: event.currentTarget.value })}
+              />
+            )}
+          </Field>
+          <div className="zephyr-fields">
+            {isNew && projects && (
+              <Field label="Project">
+                {(fieldId) => (
+                  <Select
+                    id={fieldId}
+                    value={value.project}
+                    disabled={busy}
+                    options={projects.map((key) => ({ value: key, label: key }))}
+                    onValueChange={(project) =>
+                      change({ project, folder: '0', state: '', priority: '' })
+                    }
+                  />
+                )}
+              </Field>
+            )}
+            <Field label="Folder">
               {(fieldId) => (
-                <Select
+                <FolderSelect
                   id={fieldId}
-                  value={value.project}
-                  disabled={busy}
-                  options={projects.map((key) => ({ value: key, label: key }))}
-                  onValueChange={(project) =>
-                    change({ project, folder: '0', state: '', priority: '' })
-                  }
+                  folders={options.data?.folders ?? []}
+                  value={value.folder}
+                  disabled={busy || !options.data}
+                  choose={(folder) => change({ folder })}
                 />
               )}
             </Field>
-          )}
-          <Field label="Folder">
+            <Field label="Status">
+              {(fieldId) => (
+                <Select
+                  id={fieldId}
+                  value={value.state}
+                  disabled={busy || !options.data}
+                  options={[
+                    ...usual,
+                    ...(options.data?.states ?? []).map((state) => ({
+                      value: String(state.id),
+                      label: state.name,
+                    })),
+                  ]}
+                  onValueChange={(state) => change({ state })}
+                />
+              )}
+            </Field>
+            <Field label="Priority">
+              {(fieldId) => (
+                <Select
+                  id={fieldId}
+                  value={value.priority}
+                  disabled={busy || !options.data}
+                  options={[
+                    ...usual,
+                    ...(options.data?.priorities ?? []).map((priority) => ({
+                      value: String(priority.id),
+                      label: priority.name,
+                    })),
+                  ]}
+                  onValueChange={(priority) => change({ priority })}
+                />
+              )}
+            </Field>
+          </div>
+          <Field label="Labels">
             {(fieldId) => (
-              <FolderSelect
+              <input
                 id={fieldId}
-                folders={options.data?.folders ?? []}
-                value={value.folder}
-                disabled={busy || !options.data}
-                choose={(folder) => change({ folder })}
+                type="text"
+                placeholder="Separate labels with commas"
+                value={value.labels}
+                readOnly={busy}
+                onChange={(event) => change({ labels: event.currentTarget.value })}
               />
             )}
           </Field>
-          <Field label="Status">
-            {(fieldId) => (
-              <Select
-                id={fieldId}
-                value={value.state}
-                disabled={busy || !options.data}
-                options={[
-                  ...usual,
-                  ...(options.data?.states ?? []).map((state) => ({
-                    value: String(state.id),
-                    label: state.name,
-                  })),
-                ]}
-                onValueChange={(state) => change({ state })}
-              />
-            )}
-          </Field>
-          <Field label="Priority">
-            {(fieldId) => (
-              <Select
-                id={fieldId}
-                value={value.priority}
-                disabled={busy || !options.data}
-                options={[
-                  ...usual,
-                  ...(options.data?.priorities ?? []).map((priority) => ({
-                    value: String(priority.id),
-                    label: priority.name,
-                  })),
-                ]}
-                onValueChange={(priority) => change({ priority })}
-              />
-            )}
-          </Field>
-        </div>
-        <Field label="Labels">
-          {(fieldId) => (
-            <input
-              id={fieldId}
-              type="text"
-              placeholder="Separate labels with commas"
-              value={value.labels}
-              readOnly={busy}
-              onChange={(event) => change({ labels: event.currentTarget.value })}
+          {text('objective', 'Objective', 'What does this test make sure of?')}
+          {text('precondition', 'Before you start', 'What has to be in place first?')}
+          {value.script !== null ? (
+            <Field
+              label="Instructions"
+              note={
+                locked.includes('script') &&
+                'These have formatting or pictures, so they can only be changed in Jira.'
+              }
+            >
+              {(fieldId) => (
+                <Grow
+                  id={fieldId}
+                  data-code
+                  value={value.script!}
+                  readOnly={busy}
+                  disabled={locked.includes('script')}
+                  pictures={detail?.pictures.script}
+                  onChange={(event) => change({ script: event.currentTarget.value })}
+                />
+              )}
+            </Field>
+          ) : (
+            <StepsEditor
+              steps={value.steps}
+              busy={busy}
+              moved={!isNew && movesSteps(base, value)}
+              pictures={(step) =>
+                stale || step.from === null ? undefined : detail?.steps[step.from]?.pictures
+              }
+              change={(steps) => change({ steps })}
             />
           )}
-        </Field>
-        {text('objective', 'Objective', 'What does this test make sure of?')}
-        {text('precondition', 'Before you start', 'What has to be in place first?')}
-        {value.script !== null ? (
-          <Field
-            label="Instructions"
-            note={
-              locked.includes('script') &&
-              'These have formatting or pictures, so they can only be changed in Jira.'
-            }
-          >
-            {(fieldId) => (
-              <Grow
-                id={fieldId}
-                data-code
-                value={value.script!}
-                readOnly={busy}
-                disabled={locked.includes('script')}
-                onChange={(event) => change({ script: event.currentTarget.value })}
-              />
-            )}
-          </Field>
-        ) : (
-          <StepsEditor
-            steps={value.steps}
-            busy={busy}
-            moved={!isNew && movesSteps(base, value)}
-            change={(steps) => change({ steps })}
-          />
-        )}
-        <footer className="zephyr-form-bar">
-          <Destination project={value.project} account={account} />
-          <span className="flex-1" />
-          <Button variant="ghost" disabled={busy} onClick={discard}>
-            {changed ? 'Discard' : 'Cancel'}
-          </Button>
-          <Button type="submit" variant="primary" disabled={!ready} title={`${modifier}↵`}>
-            {busy ? 'Saving…' : isNew ? 'Create in Zephyr' : 'Save to Zephyr'}
-          </Button>
-        </footer>
+          <footer className="zephyr-form-bar">
+            <Destination project={value.project} account={account} />
+            <span className="flex-1" />
+            <Button variant="ghost" disabled={busy} onClick={discard}>
+              {changed ? 'Discard' : 'Cancel'}
+            </Button>
+            <Button type="submit" variant="primary" disabled={!ready} title={`${modifier}↵`}>
+              {busy ? 'Saving…' : isNew ? 'Create in Zephyr' : 'Save to Zephyr'}
+            </Button>
+          </footer>
+        </ZephyrPictures>
       </form>
     </article>
   )
@@ -426,12 +440,14 @@ function StepsEditor({
   steps,
   busy,
   moved,
+  pictures,
   change,
 }: {
   steps: StepValue[]
   busy: boolean
   /** Steps that are in Zephyr were taken out or moved. */
   moved: boolean
+  pictures: (step: StepValue) => ZephyrCaseStep['pictures'] | undefined
   change: (steps: StepValue[]) => void
 }) {
   const list = useRef<HTMLOListElement>(null)
@@ -461,31 +477,36 @@ function StepsEditor({
               <p className="zephyr-text">Do the steps of {step.calls}</p>
             ) : (
               <div className="zephyr-step-fields">
-                {parts.map(({ field, label, placeholder }) => (
-                  <label key={field}>
-                    <span>{label}</span>
-                    <Grow
-                      aria-label={`${label}, step ${index + 1}`}
-                      placeholder={placeholder}
-                      value={step[field]}
-                      readOnly={busy}
-                      disabled={step.locked.includes(field)}
-                      title={
-                        step.locked.includes(field)
-                          ? 'This has formatting or pictures, so it can only be changed in Jira.'
-                          : undefined
-                      }
-                      onChange={(event) => {
-                        const text = event.currentTarget.value
-                        change(
-                          steps.map((item) =>
-                            item.id === step.id ? { ...item, [field]: text } : item,
-                          ),
-                        )
-                      }}
-                    />
-                  </label>
-                ))}
+                {parts.map(({ field, label, placeholder }) => {
+                  // A label would press the picture inside it.
+                  const Row = pictures(step)?.[field] ? 'div' : 'label'
+                  return (
+                    <Row key={field}>
+                      <span>{label}</span>
+                      <Grow
+                        aria-label={`${label}, step ${index + 1}`}
+                        placeholder={placeholder}
+                        value={step[field]}
+                        readOnly={busy}
+                        disabled={step.locked.includes(field)}
+                        pictures={pictures(step)?.[field]}
+                        title={
+                          step.locked.includes(field)
+                            ? 'This has formatting or pictures, so it can only be changed in Jira.'
+                            : undefined
+                        }
+                        onChange={(event) => {
+                          const text = event.currentTarget.value
+                          change(
+                            steps.map((item) =>
+                              item.id === step.id ? { ...item, [field]: text } : item,
+                            ),
+                          )
+                        }}
+                      />
+                    </Row>
+                  )
+                })}
               </div>
             )}
             <span className="zephyr-step-tools">

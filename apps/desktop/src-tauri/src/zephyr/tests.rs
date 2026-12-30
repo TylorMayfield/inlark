@@ -8,6 +8,7 @@ type Sent = (Region, String, Vec<(&'static str, String)>, Option<Value>);
 struct FakeZephyr {
     sent: Mutex<Vec<Sent>>,
     replies: Mutex<HashMap<String, VecDeque<(u16, Value)>>>,
+    opened: Mutex<Vec<String>>,
     cache: Mutex<Cache>,
 }
 
@@ -77,6 +78,17 @@ impl Transport for FakeZephyr {
             },
         })
     }
+    fn open(&self, url: &url::Url) -> Result<Response> {
+        lock(&self.opened).push(url.to_string());
+        Ok(Response {
+            status: if url.path().contains("private") {
+                403
+            } else {
+                200
+            },
+            body: b"open".to_vec(),
+        })
+    }
 }
 
 struct FakeJira;
@@ -107,6 +119,9 @@ fn ticket(id: u64, key: &str) -> Ticket {
 }
 
 impl Jira for FakeJira {
+    fn picture(&self, id: &str) -> Result<Vec<u8>> {
+        Ok(format!("jira {id}").into_bytes())
+    }
     fn account(&self) -> Result<Option<Account>> {
         Ok(Some(Account {
             site: "example-team.atlassian.net".into(),
@@ -1086,4 +1101,117 @@ fn recent_runs_are_everyones_and_newest_first() {
     let shown: Vec<_> = list.tests.iter().map(|test| test.id.as_str()).collect();
     assert_eq!(shown, ["24", "22"]);
     assert_eq!(list.days, Some(14));
+}
+
+#[test]
+fn pictures_are_found_and_named() {
+    let html = r#"Typed [picture] <img src="https://d1.cloudfront.net/a/0a1b2c3d-11aa-22bb-33cc-0a1b2c3d4e5f-1735550000000-Log+in%20page.png?a=1&amp;b=2" width="320" height=180px><br/>
+        <IMG alt='The "basket"' src=../rest/7 /><img>"#;
+    let found = text::plain(html);
+    assert!(found.formatted);
+    assert_eq!(found.text.matches("[picture]").count(), 4);
+    let [first, second, third] = &found.pictures[..] else {
+        panic!("three pictures")
+    };
+    assert_eq!((first.at, second.at, third.at), (1, 2, 3));
+    assert_eq!(first.name, "Log in page.png");
+    assert!(first.src.ends_with(".png?a=1&b=2"));
+    assert_eq!((first.width, first.height), (Some(320), Some(180)));
+    assert_eq!(
+        (&*second.src, &*second.name),
+        ("../rest/7", "The \"basket\"")
+    );
+    assert_eq!((&*third.src, &*third.name), ("", "Picture"));
+    // The same picture with another signature is no change.
+    let signed = |by: &str| format!("<img src='https://x.cloudfront.net/a.png?Signature={by}'>");
+    assert_eq!(text::steady(&signed("1")), text::steady(&signed("2")));
+    assert!(text::expires(&signed("1")) && !text::expires(html));
+}
+
+#[test]
+fn the_key_only_goes_to_zephyr() {
+    let zephyr = FakeZephyr::default()
+        .reply("/testcases/SHOP-T1/attachments/12", 200, json!(1))
+        .reply("/testcases/SHOP-T1/attachments/13", 403, Value::Null);
+    let client = zephyr.client();
+    let api = "https://api.zephyrscale.smartbear.com/v2/testcases/SHOP-T1/attachments";
+    let site = "https://example-team.atlassian.net";
+    assert_eq!(client.picture("data:image/png;base64,aGk=").unwrap(), b"hi");
+    assert_eq!(client.picture(&format!("{api}/12")).unwrap(), b"1");
+    for own in [
+        format!("{site}/secure/attachment/55/login.png"),
+        "/rest/api/3/attachment/content/55".into(),
+    ] {
+        assert_eq!(client.picture(&own).unwrap(), b"jira 55");
+    }
+    let stored = "https://d1.cloudfront.net/a.png";
+    assert_eq!(client.picture(stored).unwrap(), b"open");
+    let asked = lock(&zephyr.sent).len();
+    for refused in [
+        "https://d1.cloudfront.net/private.png",
+        "https://example.com/a.png",
+        "https://notcloudfront.net/a.png",
+        "http://d1.cloudfront.net/a.png",
+        "https://d1.cloudfront.net:8443/a.png",
+        "https://127.0.0.1/a.png",
+        "file:///etc/passwd",
+        "data:text/html;base64,aGk=",
+        "../rest/tests/1.0/attachment/image/7",
+        "",
+    ] {
+        let error = client.picture(refused).unwrap_err();
+        assert!(error.message.contains("in Jira"), "{refused}");
+    }
+    assert_eq!(lock(&zephyr.sent).len(), asked);
+    assert_eq!(lock(&zephyr.opened).len(), 2);
+    assert!(client.picture(&format!("{api}/13")).is_err());
+    // Anything else on that server is not a file, and is asked for without the key.
+    client.picture(&format!("{api}/../../../projects")).unwrap();
+    assert_eq!(lock(&zephyr.sent).len(), asked + 1);
+}
+
+fn case_with_picture(src: &str) -> FakeZephyr {
+    let steps = json!([
+        { "inline": { "description": "Open", "expectedResult": format!("Shown: <img src=\"{src}\">") } },
+        { "inline": { "description": "Pay" } },
+    ]);
+    let zephyr = written_case();
+    lock(&zephyr.replies).insert(
+        "/testcases/SHOP-T1/teststeps".into(),
+        VecDeque::from([(200, json!({ "values": steps, "isLast": true }))]),
+    );
+    zephyr
+}
+
+#[test]
+fn editing_a_step_keeps_the_pictures_of_the_others() {
+    let edit = |zephyr: &FakeZephyr| {
+        let client = zephyr.client();
+        let before = client.entry("SHOP-T1").unwrap();
+        assert_eq!(before.steps[0].pictures["expected"][0].name, "login.png");
+        client.save_case(
+            "SHOP-T1",
+            &before.revision,
+            &CaseChange {
+                steps: Some(vec![
+                    draft(Some(0), "Open", "Shown: [picture]"),
+                    draft(Some(1), "Pay now", ""),
+                ]),
+                ..CaseChange::default()
+            },
+        )
+    };
+    let src = "https://d1.cloudfront.net/login.png";
+    let zephyr = case_with_picture(src);
+    edit(&zephyr).unwrap();
+    let sent = zephyr.written("/testcases/SHOP-T1/teststeps");
+    assert_eq!(
+        sent["items"][0]["inline"]["expectedResult"],
+        format!("Shown: <img src=\"{src}\">")
+    );
+    // An address that stops working must not become the only one Zephyr has.
+    let zephyr = case_with_picture(&format!("{src}?Expires=1&amp;Signature=a"));
+    let error = edit(&zephyr).err().unwrap();
+    assert!(error.message.contains("could be lost"));
+    assert_eq!(bodies(&zephyr), 0);
 }

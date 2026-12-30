@@ -163,6 +163,12 @@ impl Client<'_> {
         if written.script.as_ref().is_some_and(RawScript::formatted) {
             locked.push("script");
         }
+        let mut pictures = case.pictures;
+        if let Some(found) = written.script.as_ref().map(RawScript::pictures) {
+            if !found.is_empty() {
+                pictures.insert("script", found);
+            }
+        }
         let mut runs = Runs::new();
         self.walk(
             || {
@@ -211,6 +217,7 @@ impl Client<'_> {
             revision: written.revision(),
             state_id: about.state,
             priority_id: about.priority,
+            pictures,
             locked,
             hidden_tickets: case.issues.len().saturating_sub(tickets.len()),
             tickets,

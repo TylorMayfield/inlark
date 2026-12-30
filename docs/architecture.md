@@ -287,6 +287,15 @@ HTML in Zephyr and plain text here; text with formatting is shown but can't be c
 is lost. A change whose result is unknown is reported as unconfirmed and never repeated. Unsaved
 text stays in local storage.
 
+A picture in a text becomes `[picture]`, with its address and name in `pictures` beside the text.
+`zephyr/picture.rs` loads it. Whoever wrote the text chose the address, so the Zephyr key only goes
+to file addresses of Zephyr's own API, Jira's sign-in only to files on the connected Jira site, and
+Zephyr's file stores are asked without either. No other address is asked. According to a public
+migration tool, pictures pasted into Zephyr need the browser session of someone signed in to Jira,
+which no key replaces. The UI then shows the file name and opens the test in Jira. Pictures are not
+kept on disk. Saving sends texts with pictures back as they were, and is refused when an address
+looks like it expires, because Zephyr would be left with a picture that no longer opens.
+
 `zephyr/write.rs` creates and changes test cases, cycles and runs. Nothing is sent again by itself:
 when an answer is lost, the person is told to look before trying again. Zephyr clears every field an
 update leaves out, so `Client::save_case` reads the test case, refuses when it is no longer the

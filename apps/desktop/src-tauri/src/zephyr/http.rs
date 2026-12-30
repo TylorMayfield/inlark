@@ -24,7 +24,7 @@ pub(super) enum Region {
 impl Region {
     pub const ALL: [Self; 4] = [Self::Us, Self::Eu, Self::Au, Self::De];
 
-    fn base(self) -> &'static str {
+    pub fn base(self) -> &'static str {
         match self {
             Self::Us => "https://api.zephyrscale.smartbear.com/v2",
             Self::Eu => "https://eu.api.zephyrscale.smartbear.com/v2",
@@ -144,6 +144,8 @@ impl Response {
 
 pub(super) trait Transport: Send + Sync {
     fn send(&self, region: Region, token: &str, request: Request) -> Result<Response>;
+    /// Reads a file anyone may read. No key goes along.
+    fn open(&self, url: &Url) -> Result<Response>;
 }
 
 pub(super) struct ZephyrHttp {
@@ -168,6 +170,25 @@ impl ZephyrHttp {
     }
 }
 
+fn unreachable() -> Error {
+    Error::new(
+        ErrorKind::Network,
+        "Could not reach Zephyr. Check your connection and try again.",
+    )
+}
+
+fn read(response: reqwest::blocking::Response, lost: impl Fn() -> Error) -> Result<Vec<u8>> {
+    let mut body = Vec::new();
+    response
+        .take(LIMIT + 1)
+        .read_to_end(&mut body)
+        .map_err(|_| lost())?;
+    if body.len() as u64 > LIMIT {
+        return Err(Error::other("Zephyr sent more than inlark can read."));
+    }
+    Ok(body)
+}
+
 impl Transport for ZephyrHttp {
     fn send(&self, region: Region, token: &str, request: Request) -> Result<Response> {
         let paused = *self.paused.lock().unwrap_or_else(|e| e.into_inner());
@@ -183,7 +204,14 @@ impl Transport for ZephyrHttp {
         let mut builder = self
             .client
             .request(request.method, url)
-            .header("Accept", "application/json")
+            .header(
+                "Accept",
+                if reading {
+                    "application/json, */*;q=0.5"
+                } else {
+                    "application/json"
+                },
+            )
             .bearer_auth(token);
         if let Some(json) = request.json {
             builder = builder.json(&json);
@@ -192,10 +220,7 @@ impl Transport for ZephyrHttp {
             if sent && !reading {
                 unconfirmed()
             } else {
-                Error::new(
-                    ErrorKind::Network,
-                    "Could not reach Zephyr. Check your connection and try again.",
-                )
+                unreachable()
             }
         };
         let response = builder.send().map_err(|error| lost(!error.is_connect()))?;
@@ -211,14 +236,19 @@ impl Transport for ZephyrHttp {
             *self.paused.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now() + wait);
             return Err(limited(wait));
         }
-        let mut body = Vec::new();
-        response
-            .take(LIMIT + 1)
-            .read_to_end(&mut body)
-            .map_err(|_| lost(true))?;
-        if body.len() as u64 > LIMIT {
-            return Err(Error::other("Zephyr sent more than inlark can read."));
-        }
+        let body = read(response, || lost(true))?;
         Ok(Response { status, body })
+    }
+
+    fn open(&self, url: &Url) -> Result<Response> {
+        let response = self
+            .client
+            .get(url.clone())
+            .send()
+            .map_err(|_| unreachable())?;
+        Ok(Response {
+            status: response.status().as_u16(),
+            body: read(response, unreachable)?,
+        })
     }
 }

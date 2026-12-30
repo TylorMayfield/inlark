@@ -61,7 +61,11 @@ export const caseValue = (detail: ZephyrCaseDetail): CaseValue => ({
   folder: String(detail.folder ?? 0),
   labels: detail.labels.join(', '),
   script: detail.script,
-  steps: detail.steps.map((step, index) => ({ ...step, id: `step-${index}`, from: index })),
+  steps: detail.steps.map(({ action, data, expected, calls, locked }, index) => ({
+    ...{ action, data, expected, calls, locked },
+    id: `step-${index}`,
+    from: index,
+  })),
 })
 
 const isBlank = (step: StepValue) =>

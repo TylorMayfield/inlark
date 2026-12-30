@@ -3,6 +3,7 @@ use super::text::plain;
 use crate::jira::{Person, Ticket};
 use serde::Serialize;
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Project {
@@ -97,6 +98,28 @@ pub struct CycleTests {
     pub more: bool,
 }
 
+/// A picture inside a text, which has `[picture]` in its place.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Picture {
+    /// Which `[picture]` of the text it is, counted from 0.
+    pub at: usize,
+    pub src: String,
+    pub name: String,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+}
+
+/// The pictures of several texts, by the name of the text. Texts without any are left out.
+pub type Pictures = BTreeMap<&'static str, Vec<Picture>>;
+
+pub(super) fn pictures<'t>(texts: impl IntoIterator<Item = (&'static str, &'t str)>) -> Pictures {
+    texts
+        .into_iter()
+        .map(|(name, html)| (name, plain(html).pictures))
+        .filter(|(_, pictures)| !pictures.is_empty())
+        .collect()
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Step {
@@ -107,6 +130,7 @@ pub struct Step {
     pub actual: String,
     /// Changing it here would lose its formatting or pictures.
     pub actual_locked: bool,
+    pub pictures: Pictures,
     pub status: Option<Status>,
 }
 
@@ -124,6 +148,7 @@ pub struct TestDetail {
     pub steps_locked: bool,
     pub comment: String,
     pub comment_locked: bool,
+    pub pictures: Pictures,
     pub tickets: Vec<Ticket>,
     /// Linked tickets that Jira didn't show.
     pub hidden_tickets: usize,
@@ -176,6 +201,7 @@ pub struct EntryStep {
     pub expected: String,
     /// Another test case whose steps are run here.
     pub calls: Option<String>,
+    pub pictures: Pictures,
     /// Which of these have formatting or pictures that a change here would lose.
     pub locked: Vec<&'static str>,
 }
@@ -198,6 +224,7 @@ pub struct EntryDetail {
     pub revision: String,
     pub state_id: Option<u64>,
     pub priority_id: Option<u64>,
+    pub pictures: Pictures,
     /// Which texts have formatting or pictures that a change here would lose.
     pub locked: Vec<&'static str>,
 }
@@ -215,6 +242,14 @@ impl RawScript {
             plain(&self.text).text
         } else {
             self.text.trim().to_owned()
+        }
+    }
+
+    pub fn pictures(&self) -> Vec<Picture> {
+        if self.kind == "plain" {
+            plain(&self.text).pictures
+        } else {
+            Vec::new()
         }
     }
 
@@ -298,6 +333,7 @@ pub(super) struct Case {
     pub name: String,
     pub objective: String,
     pub precondition: String,
+    pub pictures: Pictures,
     pub issues: Vec<u64>,
 }
 
@@ -445,6 +481,14 @@ pub(super) fn case_step(value: &Value) -> EntryStep {
             .as_str()
             .and_then(|key| super::case_key(key).ok())
             .map(str::to_owned),
+        pictures: pictures(
+            [
+                ("action", "description"),
+                ("data", "testData"),
+                ("expected", "expectedResult"),
+            ]
+            .map(|(name, field)| (name, value["inline"][field].as_str().unwrap_or_default())),
+        ),
         locked: Vec::new(),
     }
 }
@@ -455,6 +499,10 @@ pub(super) fn case(value: &Value) -> Option<Case> {
         name: text(&value["name"])?,
         objective: field("objective"),
         precondition: field("precondition"),
+        pictures: pictures(
+            ["objective", "precondition"]
+                .map(|name| (name, value[name].as_str().unwrap_or_default())),
+        ),
         issues: issues(value),
     })
 }

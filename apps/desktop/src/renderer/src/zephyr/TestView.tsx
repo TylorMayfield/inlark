@@ -7,10 +7,17 @@ import { jiraError } from '../jira/model'
 import { StatusMark } from '../jira/StatusMark'
 import { LoadingState } from '../LoadingStates'
 import { longDate, shortDate } from '../mail-date'
-import type { ZephyrStatus, ZephyrStep, ZephyrTest, ZephyrTestDetail } from './contracts'
+import type {
+  ZephyrPicture,
+  ZephyrStatus,
+  ZephyrStep,
+  ZephyrTest,
+  ZephyrTestDetail,
+} from './contracts'
 import { openSteps, suggestion } from './model'
 import { OutcomeMark } from './OutcomeMark'
 import { draft, useTest, useZephyr } from './runtime'
+import { ZephyrPictures, ZephyrText } from './ZephyrText'
 
 const modifier = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl '
 
@@ -126,13 +133,19 @@ export function TestView({
                 </Notice>
               )}
               {detail ? (
-                <>
-                  {detail.objective && <Text title="Objective">{detail.objective}</Text>}
+                <ZephyrPictures open={() => browser(detail.url)}>
+                  {detail.objective && (
+                    <Text title="Objective" pictures={detail.pictures.objective}>
+                      {detail.objective}
+                    </Text>
+                  )}
                   {detail.precondition && (
-                    <Text title="Before you start">{detail.precondition}</Text>
+                    <Text title="Before you start" pictures={detail.pictures.precondition}>
+                      {detail.precondition}
+                    </Text>
                   )}
                   {detail.script && (
-                    <Text title="Instructions" code>
+                    <Text title="Instructions" code pictures={detail.pictures.script}>
                       {detail.script}
                     </Text>
                   )}
@@ -164,7 +177,9 @@ export function TestView({
                     <h3>Comment</h3>
                     {detail.commentLocked ? (
                       <>
-                        <p className="zephyr-text">{detail.comment}</p>
+                        <div className="zephyr-text">
+                          <ZephyrText text={detail.comment} pictures={detail.pictures.comment} />
+                        </div>
                         <p className="zephyr-note">
                           This comment has formatting, so it can only be changed in Jira.
                         </p>
@@ -188,7 +203,7 @@ export function TestView({
                     hidden={detail.hiddenTickets}
                     open={openTicket}
                   />
-                </>
+                </ZephyrPictures>
               ) : (
                 <LoadingState label="Loading test" className="jira-loading">
                   {[88, 94, 72, 0, 81, 46].map((width, index) => (
@@ -207,18 +222,20 @@ export function TestView({
 export function Text({
   title,
   code,
+  pictures,
   children,
 }: {
   title: string
   code?: boolean
+  pictures?: ZephyrPicture[]
   children: string
 }) {
   return (
     <section className="zephyr-section" aria-label={title}>
       <h3>{title}</h3>
-      <p className="zephyr-text" data-code={code || undefined}>
-        {children}
-      </p>
+      <div className="zephyr-text" data-code={code || undefined}>
+        <ZephyrText text={children} pictures={pictures} />
+      </div>
     </section>
   )
 }
@@ -380,19 +397,25 @@ function Step({
         {index + 1}
       </span>
       <div className="min-w-0">
-        <p className="zephyr-text">{step.action || 'No instructions.'}</p>
+        <div className="zephyr-text">
+          <ZephyrText text={step.action || 'No instructions.'} pictures={step.pictures.action} />
+        </div>
         {(step.data || step.expected) && (
           <dl>
             {step.data && (
               <>
                 <dt>Data</dt>
-                <dd>{step.data}</dd>
+                <dd>
+                  <ZephyrText text={step.data} pictures={step.pictures.data} />
+                </dd>
               </>
             )}
             {step.expected && (
               <>
                 <dt>Expected</dt>
-                <dd>{step.expected}</dd>
+                <dd>
+                  <ZephyrText text={step.expected} pictures={step.pictures.expected} />
+                </dd>
               </>
             )}
           </dl>
@@ -416,7 +439,7 @@ function Step({
           <dl>
             <dt>Actual</dt>
             <dd>
-              {step.actual}{' '}
+              <ZephyrText text={step.actual} pictures={step.pictures.actual} />{' '}
               {editable && (
                 <button type="button" className="jira-text-button" onClick={() => setWriting(true)}>
                   Edit

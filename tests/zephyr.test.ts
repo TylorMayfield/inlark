@@ -36,6 +36,8 @@ import {
   groupMine,
   groupRecent,
   openSteps,
+  splitPictures,
+  pictureAddress,
   progress,
   replaceTest,
   suggestion,
@@ -338,6 +340,7 @@ describe('Writing Zephyr test cases', () => {
       data: '',
       expected: '',
       calls: null,
+      pictures: {},
       locked: [],
     })),
     tickets: [],
@@ -345,6 +348,7 @@ describe('Writing Zephyr test cases', () => {
     runs: [],
     moreRuns: false,
     url: '',
+    pictures: {},
     revision: 'a',
     stateId: 40,
     priorityId: 50,
@@ -399,7 +403,7 @@ describe('Writing Zephyr test cases', () => {
 
   it('keeps the steps of a new test case that was made without them', () => {
     const value = { ...emptyCase('SHOP'), name: 'New', steps: [{ ...newStep(), action: 'Pay' }] }
-    const blank = { action: '', data: '', expected: '', calls: null, locked: [] }
+    const blank = { action: '', data: '', expected: '', calls: null, pictures: {}, locked: [] }
     const made = detail({ name: 'New', objective: '', labels: [], steps: [blank] })
     const next = rebase({ revision: '', base: { ...value, steps: [] }, value }, made)!
     expect(caseChange(next.base, next.value)).toEqual({
@@ -458,4 +462,17 @@ it('lists recent Zephyr runs a day at a time', () => {
     ['S-T4'],
   ])
   expect(groups.map(({ label }) => label).slice(0, 2)).toEqual(['Today', 'Yesterday'])
+})
+
+it('puts Zephyr pictures where they were in the text', () => {
+  const picture = (at: number) => ({ at, src: 'x', name: `${at}.png`, width: null, height: null })
+  const [first, last] = [picture(1), picture(2)]
+  expect(splitPictures('Type [picture], see [picture]\n[picture]', [first, last])).toEqual([
+    'Type [picture], see ',
+    first,
+    '\n',
+    last,
+  ])
+  expect(splitPictures('Only text', [])).toEqual(['Only text'])
+  expect(pictureAddress('https://x.test/a.png?Signature=1')).toBe('https://x.test/a.png')
 })

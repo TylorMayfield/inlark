@@ -6,6 +6,7 @@ import type {
   ZephyrStep,
   ZephyrTest,
   ZephyrTestDetail,
+  ZephyrPicture,
 } from './contracts'
 
 export type ZephyrGroup = { id: string; label: string; tests: ZephyrTest[] }
@@ -198,3 +199,24 @@ export const replaceTest = (tests: ZephyrTest[], changed: ZephyrTest) =>
         }
       : test,
   )
+
+/** A text in pieces: what is written, and the pictures between it. */
+export function splitPictures(text: string, pictures: ZephyrPicture[]) {
+  const parts: (string | ZephyrPicture)[] = []
+  let written = ''
+  // Someone can also have typed these words, so not every one of them is a picture.
+  text.split('[picture]').forEach((piece, index) => {
+    if (index) {
+      const picture = pictures.find(({ at }) => at === index - 1)
+      if (picture) {
+        parts.push(written, picture)
+        written = ''
+      } else written += '[picture]'
+    }
+    written += piece
+  })
+  return [...parts, written].filter((part) => part !== '')
+}
+
+/** What stays the same about a picture's address when Zephyr signs it anew. */
+export const pictureAddress = (src: string) => (src.startsWith('data:') ? src : src.split('?')[0]!)

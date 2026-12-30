@@ -117,12 +117,14 @@ impl Written {
             "estimatedTime",
             "customFields",
         ] {
-            self.value[field].to_string().hash(&mut hash);
+            steady(&self.value[field]).to_string().hash(&mut hash);
         }
-        Value::from(self.steps.clone()).to_string().hash(&mut hash);
+        for step in &self.steps {
+            steady(step).to_string().hash(&mut hash);
+        }
         self.script
             .as_ref()
-            .map(|script| (&script.kind, &script.text))
+            .map(|script| (&script.kind, text::steady(&script.text)))
             .hash(&mut hash);
         format!("{:016x}", hash.finish())
     }
@@ -272,6 +274,33 @@ impl Written {
             text.trim().to_owned()
         };
         Ok(Some(json!({ "type": script.kind, "text": body })))
+    }
+}
+
+/// The same without what changes in the address of a picture each time it is read.
+fn steady(value: &Value) -> Value {
+    match value {
+        Value::String(html) if html.contains("<img") => json!(text::steady(html)),
+        Value::Array(all) => all.iter().map(steady).collect(),
+        Value::Object(fields) => Value::Object(
+            fields
+                .iter()
+                .map(|(name, value)| (name.clone(), steady(value)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+/// Refuses to write back pictures whose addresses stop working.
+pub(super) fn keeps_pictures(value: &Value) -> Result<()> {
+    match value {
+        Value::String(html) if text::expires(html) => Err(Error::other(
+            "This has pictures that could be lost when it is saved from here. Change it in Jira.",
+        )),
+        Value::Array(all) => all.iter().try_for_each(keeps_pictures),
+        Value::Object(fields) => fields.values().try_for_each(keeps_pictures),
+        _ => Ok(()),
     }
 }
 
@@ -564,6 +593,9 @@ impl Client<'_> {
             Some(text) => now.script_body(text)?,
             None => None,
         };
+        for body in [&about, &steps, &script].into_iter().flatten() {
+            keeps_pictures(body)?;
+        }
         let details = about.is_some();
         if let Some(about) = about {
             self.send(Request::put(format!("/testcases/{key}"), about))?

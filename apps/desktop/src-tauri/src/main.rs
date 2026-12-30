@@ -166,6 +166,7 @@ fn main() {
             zephyr_commands::zephyr_library,
             zephyr_commands::zephyr_case,
             zephyr_commands::zephyr_test,
+            zephyr_commands::zephyr_picture,
             zephyr_commands::zephyr_result,
             zephyr_commands::zephyr_comment,
             zephyr_commands::zephyr_steps,

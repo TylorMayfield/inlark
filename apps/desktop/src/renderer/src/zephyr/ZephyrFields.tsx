@@ -9,24 +9,36 @@ import {
   type TextareaHTMLAttributes,
 } from 'react'
 import type { JiraAccount } from '../jira/contracts'
-import type { ZephyrFolder } from './contracts'
+import type { ZephyrFolder, ZephyrPicture } from './contracts'
 import { parsed } from './forms'
 import { places } from './library'
 import { draft } from './runtime'
+import { ZephyrText } from './ZephyrText'
 
 export const modifier = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl '
 
 /** A text field that is as tall as what is in it. */
 export function Grow({
   value,
+  pictures,
   ...props
-}: Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, 'value'> & { value: string }) {
+}: Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, 'value'> & {
+  value: string
+  /** Shown in the text when it can't be changed. */
+  pictures?: ZephyrPicture[]
+}) {
   const element = useRef<HTMLTextAreaElement>(null)
   useLayoutEffect(() => {
     if (!element.current) return
     element.current.style.height = 'auto'
     element.current.style.height = `${element.current.scrollHeight + 2}px`
   }, [value])
+  if (props.disabled && pictures?.length)
+    return (
+      <div className="zephyr-text zephyr-locked" title={props.title}>
+        <ZephyrText text={value} pictures={pictures} />
+      </div>
+    )
   return <textarea ref={element} rows={1} maxLength={30_000} value={value} {...props} />
 }
 

@@ -112,6 +112,35 @@
   font-size: 12.5px;
 }
 
+/* On lines of their own, so text around them stays readable. */
+.zephyr-text .zephyr-picture,
+.zephyr-steps dd .zephyr-picture {
+  margin: 6px 0;
+}
+
+.zephyr-picture-problem {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  max-width: 100%;
+  margin: 2px 0;
+  vertical-align: middle;
+  white-space: normal;
+}
+
+.zephyr-picture-problem .jira-file {
+  max-width: 100%;
+}
+
+.zephyr-locked {
+  padding: 7px 11px;
+  border-radius: 7px;
+  background: var(--field);
+  color: var(--muted);
+  font-size: 13px;
+}
+
 .zephyr-note {
   color: var(--muted);
   font-size: 11.5px;
@@ -521,7 +550,7 @@ button.zephyr-step-result:focus-visible,
   display: grid;
   gap: 6px;
 
-  > label {
+  > :is(label, div) {
     display: grid;
     grid-template-columns: 58px minmax(0, 1fr);
     align-items: start;

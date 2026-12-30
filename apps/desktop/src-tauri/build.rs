@@ -133,6 +133,7 @@ fn main() {
             "zephyr_library",
             "zephyr_case",
             "zephyr_test",
+            "zephyr_picture",
             "zephyr_result",
             "zephyr_comment",
             "zephyr_steps",
