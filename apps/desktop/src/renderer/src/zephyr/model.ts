@@ -1,0 +1,170 @@
+import type {
+  ZephyrCycle,
+  ZephyrOutcome,
+  ZephyrProject,
+  ZephyrStatus,
+  ZephyrStep,
+  ZephyrTest,
+  ZephyrTestDetail,
+} from './contracts'
+
+export type ZephyrGroup = { id: string; label: string; tests: ZephyrTest[] }
+
+const newest = (a: ZephyrTest, b: ZephyrTest) => (b.ended ?? '').localeCompare(a.ended ?? '')
+/** Tests of the same cycle stay together, in the order of their keys. */
+const byCycle = (a: ZephyrTest, b: ZephyrTest) =>
+  (a.cycle?.name ?? '\uffff').localeCompare(b.cycle?.name ?? '\uffff', undefined, {
+    numeric: true,
+  }) || a.case.localeCompare(b.case, undefined, { numeric: true })
+
+/** The person's tests as a plan: what to run, what went wrong, and what is behind them. */
+export function groupMine(tests: ZephyrTest[]): ZephyrGroup[] {
+  const pick = (...outcomes: ZephyrOutcome[]) =>
+    tests.filter((test) => outcomes.includes(test.status.outcome))
+  return [
+    { id: 'active', label: 'In progress', tests: pick('active').sort(byCycle) },
+    { id: 'todo', label: 'To run', tests: pick('todo').sort(byCycle) },
+    { id: 'wrong', label: 'Failed or blocked', tests: pick('fail', 'blocked').sort(newest) },
+    { id: 'other', label: 'Other results', tests: pick('other').sort(newest) },
+    { id: 'pass', label: 'Recently passed', tests: pick('pass').sort(newest) },
+  ].filter((group) => group.tests.length)
+}
+
+/** A cycle's tests, with the ones that need someone first. */
+export function groupCycle(tests: ZephyrTest[]): ZephyrGroup[] {
+  const pick = (...outcomes: ZephyrOutcome[]) =>
+    tests.filter((test) => outcomes.includes(test.status.outcome)).sort(byCycle)
+  return [
+    { id: 'wrong', label: 'Failed or blocked', tests: pick('fail', 'blocked') },
+    { id: 'active', label: 'In progress', tests: pick('active') },
+    { id: 'todo', label: 'To run', tests: pick('todo') },
+    { id: 'other', label: 'Other results', tests: pick('other') },
+    { id: 'pass', label: 'Passed', tests: pick('pass') },
+  ].filter((group) => group.tests.length)
+}
+
+export type ZephyrCycleGroup = { id: string; label: string; cycles: ZephyrCycle[] }
+export function groupCycles(cycles: ZephyrCycle[]): ZephyrCycleGroup[] {
+  const finished = (cycle: ZephyrCycle) => cycle.status?.outcome === 'pass'
+  const latest = [...cycles].sort((a, b) =>
+    b.key.localeCompare(a.key, undefined, { numeric: true }),
+  )
+  const open = latest.filter((cycle) => !finished(cycle))
+  return [
+    { id: 'owned', label: 'Yours', cycles: open.filter((cycle) => cycle.owned) },
+    {
+      id: 'active',
+      label: 'In progress',
+      cycles: open.filter((cycle) => !cycle.owned && cycle.status?.outcome === 'active'),
+    },
+    {
+      id: 'open',
+      label: 'Not finished',
+      cycles: open.filter((cycle) => !cycle.owned && cycle.status?.outcome !== 'active'),
+    },
+    { id: 'done', label: 'Finished', cycles: latest.filter(finished) },
+  ].filter((group) => group.cycles.length)
+}
+
+const matches = (text: string, ...fields: (string | undefined)[]) => {
+  const all = fields.join(' ').toLowerCase()
+  return text
+    .toLowerCase()
+    .split(/\s+/)
+    .every((word) => all.includes(word))
+}
+export const filterTests = (tests: ZephyrTest[], text: string) =>
+  text.trim()
+    ? tests.filter((test) =>
+        matches(text.trim(), test.name, test.case, test.cycle?.name, test.status.name),
+      )
+    : tests
+export const filterCycles = (cycles: ZephyrCycle[], text: string) =>
+  text.trim()
+    ? cycles.filter((cycle) => matches(text.trim(), cycle.name, cycle.key, cycle.status?.name))
+    : cycles
+
+const count = (tests: ZephyrTest[], ...outcomes: ZephyrOutcome[]) =>
+  tests.filter((test) => outcomes.includes(test.status.outcome)).length
+
+export const toRun = (tests: ZephyrTest[]) => count(tests, 'todo', 'active')
+
+/** One line that says how things stand. */
+export function digest(tests: ZephyrTest[]) {
+  const parts = [
+    [toRun(tests), 'to run'],
+    [count(tests, 'fail'), 'failed'],
+    [count(tests, 'blocked'), 'blocked'],
+  ] as const
+  const said = parts.filter(([number]) => number).map(([number, word]) => `${number} ${word}`)
+  return said.length ? said.join(' · ') : tests.length ? 'All done' : ''
+}
+
+/** How far a cycle is, in parts that add up to the whole bar. */
+export function progress(tests: ZephyrTest[]) {
+  const parts = [
+    { outcome: 'pass', label: 'passed', count: count(tests, 'pass') },
+    { outcome: 'fail', label: 'failed', count: count(tests, 'fail') },
+    { outcome: 'blocked', label: 'blocked', count: count(tests, 'blocked') },
+    { outcome: 'other', label: 'with other results', count: count(tests, 'other') },
+    { outcome: 'todo', label: 'to run', count: toRun(tests) },
+  ] as const
+  return parts.filter((part) => part.count)
+}
+
+/** The result the steps point to, once they agree and the test doesn't say so yet. */
+export function suggestion(
+  test: Pick<ZephyrTestDetail, 'steps' | 'status' | 'choices'>,
+): { text: string; status: ZephyrStatus } | null {
+  const outcomes = test.steps.map((step) => step.status?.outcome)
+  const choose = (outcome: ZephyrOutcome, text: string) => {
+    const status = test.choices.find((choice) => choice.outcome === outcome)
+    return status && test.status.outcome !== outcome ? { text, status } : null
+  }
+  if (!outcomes.length) return null
+  if (outcomes.includes('fail')) return choose('fail', 'A step failed.')
+  if (outcomes.includes('blocked')) return choose('blocked', 'A step is blocked.')
+  return outcomes.every((outcome) => outcome === 'pass')
+    ? choose('pass', 'Every step passed.')
+    : null
+}
+
+/** Steps without a result yet, which one click can pass. */
+export const openSteps = (steps: ZephyrStep[]) =>
+  steps.flatMap((step, index) =>
+    !step.status || step.status.outcome === 'todo' || step.status.outcome === 'active'
+      ? [{ index, step: step.id }]
+      : [],
+  )
+
+const projectsMax = 10
+/** The projects shown: the person's choice, or else those they have tickets in. */
+export function chosenProjects(all: ZephyrProject[], saved: string | null): string[] {
+  try {
+    const keys = JSON.parse(saved ?? 'null') as unknown
+    if (Array.isArray(keys)) {
+      const known = keys.filter((key) => all.some((project) => project.key === key)) as string[]
+      if (known.length) return known.slice(0, projectsMax)
+    }
+  } catch {
+    // The usual choice below.
+  }
+  const mine = all.filter((project) => project.mine)
+  const usual = mine.length ? mine : all.length <= 3 ? all : []
+  return usual.slice(0, 5).map((project) => project.key)
+}
+export const canAddProject = (chosen: string[]) => chosen.length < projectsMax
+
+/** Shows a changed test in a list that is already loaded, without asking for the list again. */
+export const replaceTest = (tests: ZephyrTest[], changed: ZephyrTest) =>
+  tests.map((test) =>
+    test.id === changed.id
+      ? {
+          ...test,
+          name: changed.name,
+          status: changed.status,
+          ranBy: changed.ranBy,
+          ended: changed.ended,
+        }
+      : test,
+  )

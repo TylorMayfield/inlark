@@ -11,6 +11,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { AssistantSettings } from '../../AssistantSettings'
 import { useCodexControls } from '../../CodexControls'
 import { JiraSettings } from '../../jira/JiraSettings'
+import { ZephyrSettings } from '../../zephyr/ZephyrSettings'
 import { LocalToolsSettings } from '../../local-tools/LocalToolsSettings'
 import { DockerManager } from '../../docker/DockerManager'
 import { StorageSettings } from '../../storage/StorageSettings'
@@ -352,6 +353,7 @@ export function SettingsScreen({
                 />
               )}
               <JiraSettings />
+              <ZephyrSettings />
             </div>
           )}
           {section === 'tools' && <LocalToolsSettings manageDocker={() => navigate('docker')} />}

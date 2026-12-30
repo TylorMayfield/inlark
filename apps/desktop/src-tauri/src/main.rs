@@ -30,6 +30,7 @@ mod mail_link;
 mod profile;
 mod project_commands;
 mod projects;
+mod zephyr_commands;
 
 use inlark_tauri_preview::jmap_live;
 use profile::{PreviewProfile, Theme};
@@ -154,6 +155,17 @@ fn main() {
             gmail_cleanup_commands::gmail_cleanup_add,
             gmail_cleanup_commands::gmail_cleanup_remove,
             gmail_cleanup_commands::gmail_cleanup_tick,
+            zephyr_commands::zephyr_status,
+            zephyr_commands::zephyr_connect,
+            zephyr_commands::zephyr_disconnect,
+            zephyr_commands::zephyr_projects,
+            zephyr_commands::zephyr_mine,
+            zephyr_commands::zephyr_cycles,
+            zephyr_commands::zephyr_cycle,
+            zephyr_commands::zephyr_test,
+            zephyr_commands::zephyr_result,
+            zephyr_commands::zephyr_comment,
+            zephyr_commands::zephyr_steps,
             jira_commands::jira_status,
             jira_commands::jira_connect,
             jira_commands::jira_disconnect,
@@ -235,9 +247,11 @@ fn main() {
             app.manage(gmail_followups::Store::new(profile.clone()));
             app.manage(gmail_cleanup_commands::Store::new(profile.clone()));
             app.manage(calendar_feeds::FeedStore::new(profile.clone()));
+            let jira = std::sync::Arc::new(inlark_tauri_preview::jira::JiraState::new(&profile));
             app.manage(std::sync::Arc::new(
-                inlark_tauri_preview::jira::JiraState::new(&profile),
+                inlark_tauri_preview::zephyr::ZephyrState::new(&profile, jira.clone()),
             ));
+            app.manage(jira);
             app.manage(contacts::Store::new(profile.clone()));
             app.manage(projects::Store::new(profile.clone()));
             app.manage(subscription_store::Store::new(profile.clone()));

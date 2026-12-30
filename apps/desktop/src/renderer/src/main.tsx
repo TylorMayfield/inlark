@@ -12,6 +12,8 @@ import { createDockerServices } from './docker/services'
 import { DockerProvider } from './docker/runtime'
 import { createJiraServices } from './jira/services'
 import { JiraProvider } from './jira/runtime'
+import { createZephyrServices } from './zephyr/services'
+import { ZephyrProvider } from './zephyr/runtime'
 import { AppContextMenus } from './ContextMenus'
 import { WorkspaceLoading } from './LoadingStates'
 import '@inlark/ui/styles.css'
@@ -55,6 +57,7 @@ const JmapWorkspace = React.lazy(() =>
 const localToolServices = createLocalToolServices(invoke, isTauri())
 const storageServices = createStorageServices(invoke, isTauri())
 const jiraServices = createJiraServices(invoke)
+const zephyrServices = createZephyrServices(invoke)
 const dockerServices = createDockerServices(invoke, isTauri())
 
 function DesktopRoot() {
@@ -70,7 +73,9 @@ function DesktopRoot() {
             <LocalToolsProvider services={localToolServices}>
               <CodexControls>
                 <JiraProvider services={jiraServices}>
-                  <JmapWorkspace back={() => setLive(false)} />
+                  <ZephyrProvider services={zephyrServices}>
+                    <JmapWorkspace back={() => setLive(false)} />
+                  </ZephyrProvider>
                 </JiraProvider>
               </CodexControls>
             </LocalToolsProvider>
