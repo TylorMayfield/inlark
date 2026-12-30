@@ -395,7 +395,10 @@ export function MailSidebar({
               </nav>
             </>
           )}
-          <div className="mt-4 grid gap-1.5 px-2 pt-1" hidden={module === 'jira'}>
+          <div
+            className="mt-4 grid grid-cols-1 gap-1.5 px-2 pt-1"
+            hidden={module === 'jira'}
+          >
             <div className="flex items-center justify-between">
               <h2 className="text-[10px] font-medium text-faint">Accounts</h2>
               {actions.addAccount && (
@@ -429,7 +432,7 @@ export function MailSidebar({
               </ContextMenuTarget>
             )}
             {(members.length > 1 || session.accounts.length === 1) && (
-              <ul className="grid">
+              <ul className="grid grid-cols-1">
                 {members.map((member) => (
                   <li key={member.id}>
                     <ContextMenuTarget label="Account actions" items={accountMenu(member)}>
