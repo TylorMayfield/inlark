@@ -190,6 +190,22 @@ export function pictureSize(attrs: Record<string, unknown>, shownWidth?: unknown
   }
 }
 
+/** Labels can't hold spaces, so a typed one becomes a dash where the person can see it. */
+export const labelText = (text: string) => text.replace(/^\s+/, '').replace(/\s+/g, '-')
+
+/** What to offer while a label is typed: known ones first, then the typed one if it is new. */
+export function labelChoices(typed: string, known: string[], current: string[]) {
+  const text = typed.replace(/-+$/, '')
+  const match = text.toLowerCase()
+  const choices = known
+    .filter((label) => label.toLowerCase().includes(match) && !current.includes(label))
+    .slice(0, 8)
+    .map((label) => ({ label, isNew: false }))
+  if (text && !known.includes(text) && !current.includes(text))
+    choices.push({ label: text, isNew: true })
+  return choices
+}
+
 /** The ticket a link points to, when it is on the connected site. */
 export function linkedTicket(url: string, site: string) {
   try {

@@ -206,6 +206,10 @@ turns Jira's rich text into small typed models. The token is never returned to t
 `renderer/src/jira` has its own query client, so tickets are held in memory only and mail
 caches are unaffected. Unsent comments are kept in local storage on the device.
 
+Links and labels are changed one at a time, so edits made by others meanwhile are kept. When a
+link is created, Jira's `inwardIssue` is the ticket that reads "blocks", which is the opposite of
+what the name suggests; `Client::link` is the only place that maps the direction.
+
 Pictures are fetched by Rust from Jira itself, without following redirects, and passed to the
 renderer as bytes. Ticket text names a picture by a media id that Jira's API does not map to an
 attachment, so a unique file name decides; otherwise the id is read from the redirect address

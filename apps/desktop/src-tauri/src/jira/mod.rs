@@ -7,7 +7,9 @@ mod model;
 mod tests;
 
 pub use credentials::{Connection, CredentialStore};
-pub use model::{Account, Comment, CommentPage, Ticket, TicketDetail, TicketPage, Transition};
+pub use model::{
+    Account, Comment, CommentPage, Relation, Ticket, TicketDetail, TicketPage, Transition,
+};
 
 use http::{Host, JiraHttp, Request, Transport};
 use reqwest::Method;
@@ -231,14 +233,45 @@ impl JiraState {
         self.current(&client, key)
     }
 
-    /// The change itself is done by now, so a failed read must not look like a failed change.
+    pub fn relations(&self) -> Result<Vec<Relation>> {
+        self.client()?.relations()
+    }
+
+    pub fn labels(&self, text: &str) -> Result<Vec<String>> {
+        self.client()?.labels(text)
+    }
+
+    pub fn link(&self, key: &str, other: &str, kind: &str, outward: bool) -> Result<TicketDetail> {
+        let client = self.client()?;
+        client.link(key, other, kind, outward)?;
+        self.current_detail(&client, key)
+    }
+
+    pub fn unlink(&self, key: &str, link: &str) -> Result<TicketDetail> {
+        let client = self.client()?;
+        client.unlink(link)?;
+        self.current_detail(&client, key)
+    }
+
+    pub fn label(&self, key: &str, label: &str, add: bool) -> Result<TicketDetail> {
+        let client = self.client()?;
+        client.label(key, label, add)?;
+        self.current_detail(&client, key)
+    }
+
     fn current(&self, client: &Client, key: &str) -> Result<Ticket> {
-        let ticket = client.summary(key).map_err(|_| {
-            Error::new(
-                ErrorKind::Unconfirmed,
-                "The change was sent, but the ticket could not be reloaded. Refresh to check it.",
-            )
-        })?;
+        let ticket = client.summary(key).map_err(|_| not_reloaded())?;
+        self.reconcile(&ticket);
+        Ok(ticket)
+    }
+
+    fn current_detail(&self, client: &Client, key: &str) -> Result<TicketDetail> {
+        let detail = client.ticket(key).map_err(|_| not_reloaded())?;
+        self.reconcile(&detail.ticket);
+        Ok(detail)
+    }
+
+    fn reconcile(&self, ticket: &Ticket) {
         if let Ok(id) = ticket.id.parse() {
             let mut changed = self.changed.lock().unwrap_or_else(|e| e.into_inner());
             changed.retain(|(other, _)| *other != id);
@@ -247,8 +280,15 @@ impl JiraState {
                 changed.pop_front();
             }
         }
-        Ok(ticket)
     }
+}
+
+/// The change itself is done by now, so a failed read must not look like a failed change.
+fn not_reloaded() -> Error {
+    Error::new(
+        ErrorKind::Unconfirmed,
+        "The change was sent, but the ticket could not be reloaded. Refresh to check it.",
+    )
 }
 
 /// Accepts what people have at hand: `acme`, `acme.atlassian.net` or any link into the site.
@@ -417,6 +457,25 @@ fn jql(query: &TicketQuery) -> Option<String> {
         }
     };
     Some(clause + " ORDER BY updated DESC")
+}
+
+fn link_id(id: &str) -> Result<&str> {
+    (!id.is_empty() && id.len() <= 20 && id.bytes().all(|b| b.is_ascii_digit()))
+        .then_some(id)
+        .ok_or_else(|| Error::other("That link is no longer available."))
+}
+
+/// Jira answers a missing "Link issues" permission like an expired sign-in, but with a reason.
+fn link_allowed(response: &http::Response) -> Result<()> {
+    match response.status {
+        401 if !response.auth_failed => response.reason().map_or(Ok(()), |reason| {
+            Err(Error::other(format!("Jira didn’t allow this. {reason}")))
+        }),
+        404 => Err(Error::other(
+            "Jira couldn’t do this. The link or ticket may be gone, or you may not have access.",
+        )),
+        _ => Ok(()),
+    }
 }
 
 fn attachment_id(id: &str) -> Result<&str> {
@@ -631,6 +690,78 @@ impl Client<'_> {
             Request::new(Method::DELETE, path).query("accountId", me)
         })?
         .check()
+    }
+
+    fn relations(&self) -> Result<Vec<Relation>> {
+        let response = self.send(Request::get("/rest/api/3/issueLinkType"))?;
+        if response.status == 404 {
+            return Err(Error::other("Linking is turned off in this Jira."));
+        }
+        response.check()?;
+        Ok(model::relations(&response.json()?))
+    }
+
+    fn labels(&self, text: &str) -> Result<Vec<String>> {
+        let text: String = text.trim().chars().take(TEXT_LIMIT).collect();
+        let response = self.send(
+            Request::get("/rest/api/3/jql/autocompletedata/suggestions")
+                .query("fieldName", "labels")
+                .query("fieldValue", text),
+        )?;
+        response.check()?;
+        Ok(model::labels(&response.json()?))
+    }
+
+    /// `outward` reads "key blocks other"; otherwise it is "key is blocked by other".
+    fn link(&self, key: &str, other: &str, kind: &str, outward: bool) -> Result<()> {
+        let key = required_key(key)?;
+        let other = required_key(other)?;
+        if key == other {
+            return Err(Error::other("A ticket can’t be linked to itself."));
+        }
+        let kind = link_id(kind)?;
+        // Against its name, `inwardIssue` is the end that reads "blocks" when a link is made.
+        let (from, to) = if outward { (key, other) } else { (other, key) };
+        let response = self.send(Request::json(
+            Method::POST,
+            "/rest/api/3/issueLink",
+            json!({
+                "type": { "id": kind },
+                "inwardIssue": { "key": from },
+                "outwardIssue": { "key": to },
+            }),
+        ))?;
+        link_allowed(&response)?;
+        response.check_write()
+    }
+
+    fn unlink(&self, link: &str) -> Result<()> {
+        let link = link_id(link)?;
+        let response = self.send(Request::new(
+            Method::DELETE,
+            format!("/rest/api/3/issueLink/{link}"),
+        ))?;
+        link_allowed(&response)?;
+        response.check_write()
+    }
+
+    fn label(&self, key: &str, label: &str, add: bool) -> Result<()> {
+        let key = required_key(key)?;
+        let label = label.trim();
+        if label.is_empty() || label.chars().any(|c| c.is_whitespace() || c.is_control()) {
+            return Err(Error::other("Labels can’t contain spaces."));
+        }
+        if label.chars().count() > 255 {
+            return Err(Error::other("This label is too long for Jira."));
+        }
+        // Adding or removing one label leaves alone what others changed meanwhile.
+        let change = if add { "add" } else { "remove" };
+        self.send(Request::json(
+            Method::PUT,
+            format!("/rest/api/3/issue/{key}"),
+            json!({ "update": { "labels": [{ change: label }] } }),
+        ))?
+        .check_write()
     }
 
     fn assign_to_me(&self, key: &str) -> Result<()> {

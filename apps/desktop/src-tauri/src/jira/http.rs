@@ -110,7 +110,7 @@ impl Response {
     }
 
     /// Jira's own words, which usually name the field or rule that got in the way.
-    fn reason(&self) -> Option<String> {
+    pub fn reason(&self) -> Option<String> {
         let body = self.json().ok()?;
         let texts = body["errorMessages"]
             .as_array()

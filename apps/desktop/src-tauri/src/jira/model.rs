@@ -66,6 +66,23 @@ pub struct Related {
     pub key: String,
     pub summary: String,
     pub status: Status,
+    /// Set for links people can remove, unlike a parent or subtask.
+    pub link: Option<Link>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Link {
+    pub id: String,
+    pub kind: String,
+    /// Which end of the link the open ticket is: `blocks` rather than `is blocked by`.
+    pub outward: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Relation {
+    pub kind: String,
+    pub outward: bool,
+    pub name: String,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -199,12 +216,13 @@ pub(super) fn ticket_page(value: &Value, connection: &Connection) -> TicketPage 
 
 pub(super) fn ticket_detail(value: &Value, connection: &Connection) -> Option<TicketDetail> {
     let fields = &value["fields"];
-    let related = |relation: String, issue: &Value| {
+    let related = |relation: String, issue: &Value, link: Option<Link>| {
         Some(Related {
             relation,
             key: text(&issue["key"])?,
             summary: text(&issue["fields"]["summary"]).unwrap_or_default(),
             status: status(&issue["fields"]["status"]),
+            link,
         })
     };
     let link = |link: &Value| {
@@ -216,15 +234,25 @@ pub(super) fn ticket_detail(value: &Value, connection: &Connection) -> Option<Ti
         related(
             text(&link["type"][direction]).unwrap_or_else(|| "linked to".into()),
             issue,
+            text(&link["id"])
+                .zip(text(&link["type"]["id"]))
+                .map(|(id, kind)| Link {
+                    id,
+                    kind,
+                    outward: direction == "outward",
+                }),
         )
     };
     Some(TicketDetail {
         ticket: ticket(value, connection)?,
         description: fields["description"].clone(),
         labels: list(&fields["labels"]).filter_map(text).collect(),
-        related: related("part of".into(), &fields["parent"])
+        related: related("part of".into(), &fields["parent"], None)
             .into_iter()
-            .chain(list(&fields["subtasks"]).filter_map(|issue| related("subtask".into(), issue)))
+            .chain(
+                list(&fields["subtasks"])
+                    .filter_map(|issue| related("subtask".into(), issue, None)),
+            )
             .chain(list(&fields["issuelinks"]).filter_map(link))
             .collect(),
         attachments: list(&fields["attachment"])
@@ -250,6 +278,38 @@ pub(super) fn ticket_detail(value: &Value, connection: &Connection) -> Option<Ti
             })
             .collect(),
     })
+}
+
+/// Both ends of every kind of link, once when they read the same, such as `relates to`.
+pub(super) fn relations(value: &Value) -> Vec<Relation> {
+    list(&value["issueLinkTypes"])
+        .filter_map(|kind| Some((text(&kind["id"])?, kind)))
+        .flat_map(|(id, kind)| {
+            let end = |outward: bool| {
+                Some(Relation {
+                    kind: id.clone(),
+                    outward,
+                    name: text(&kind[if outward { "outward" } else { "inward" }])?,
+                })
+            };
+            let outward = end(true);
+            let inward = end(false).filter(|end| {
+                outward
+                    .as_ref()
+                    .is_none_or(|other| !other.name.eq_ignore_ascii_case(&end.name))
+            });
+            outward.into_iter().chain(inward).collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+pub(super) fn labels(value: &Value) -> Vec<String> {
+    list(&value["results"])
+        .filter_map(|item| text(&item["value"]))
+        // Jira quotes values that a query would otherwise misread.
+        .map(|label| label.trim_matches('"').to_owned())
+        .filter(|label| !label.is_empty())
+        .collect()
 }
 
 pub(super) fn comment(value: &Value, connection: &Connection) -> Option<Comment> {

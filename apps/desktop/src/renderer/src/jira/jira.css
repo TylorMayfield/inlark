@@ -352,12 +352,143 @@
   white-space: pre-wrap;
 }
 
+.jira-origin + .jira-labels {
+  margin: -4px 0 16px;
+}
+
+.jira-labels {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
 .jira-label {
-  margin-left: 8px;
-  padding: 1px 8px;
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 1px 4px 1px 9px;
   border: 1px solid var(--border-strong);
   border-radius: 999px;
+  color: var(--muted);
   font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.jira-label button {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  margin-left: 1px;
+  border-radius: 50%;
+  opacity: 0.55;
+}
+
+.jira-label:hover button,
+.jira-label button:focus-visible {
+  opacity: 1;
+}
+
+.jira-label button:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.jira-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.jira-add:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.jira-undo {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.jira-picker {
+  position: relative;
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  height: 30px;
+  padding: 0 9px;
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  border-radius: 7px;
+  background: var(--bg);
+  color: var(--muted);
+  /* Opening it scrolls far enough to show its matches too. */
+  scroll-margin-bottom: 305px;
+}
+
+.jira-labels .jira-picker {
+  width: 230px;
+}
+
+.jira-picker input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--text);
+  font-size: 12.5px;
+}
+
+.jira-choices {
+  position: absolute;
+  top: calc(100% + 5px);
+  right: -1px;
+  left: -1px;
+  z-index: 5;
+  max-height: 290px;
+  padding: 4px;
+  overflow-y: auto;
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  background: var(--raised);
+  box-shadow: 0 12px 32px #0000004d;
+}
+
+.jira-choice {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 30px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  color: var(--text);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+  cursor: default;
+}
+
+.jira-choice[aria-selected='true'] {
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+}
+
+.jira-choices-note {
+  margin: 0;
+  padding: 6px 8px;
+  font-size: 12px;
 }
 
 .jira-empty {
@@ -496,27 +627,100 @@
   background: var(--hover);
 }
 
+.jira-links {
+  display: grid;
+  gap: 8px;
+  margin-top: 20px;
+}
+
+.jira-links > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 24px;
+}
+
+.jira-links h3 {
+  margin: 0;
+  color: var(--text-strong);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* On its own it lines up with the text above. */
+.jira-labels > .jira-add:first-child,
+.jira-links > header > .jira-add:first-child {
+  margin-left: -7px;
+}
+
+.jira-link-form {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.jira-relation-choice {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+  max-width: 150px;
+  height: 30px;
+  padding: 0 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+}
+
+.jira-relation-choice:hover:not(:disabled) {
+  background: var(--hover);
+}
+
 .jira-related {
   display: grid;
-  margin-top: 20px;
   padding: 4px;
   border: 1px solid var(--border-strong);
   border-radius: 9px;
 }
 
-.jira-related button {
+.jira-related-row {
   display: flex;
+  align-items: center;
+  min-width: 0;
+  border-radius: 6px;
+}
+
+.jira-related-row:hover {
+  background: var(--hover);
+}
+
+.jira-related-row > button:first-child {
+  display: flex;
+  flex: 1;
   align-items: center;
   gap: 9px;
   min-width: 0;
-  padding: 7px 9px;
+  padding: 7px 4px 7px 9px;
   border-radius: 6px;
   font-size: 12.5px;
   text-align: left;
 }
 
-.jira-related button:hover {
-  background: var(--hover);
+.jira-unlink {
+  flex-shrink: 0;
+  width: 26px;
+  height: 26px;
+}
+
+.jira-related-row .jira-unlink {
+  opacity: 0.55;
+}
+
+.jira-related-row:hover .jira-unlink,
+.jira-related-row .jira-unlink:focus-visible {
+  opacity: 1;
 }
 
 .jira-relation {

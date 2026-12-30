@@ -1,9 +1,20 @@
 import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import { useEffect, useState } from 'react'
 import type { JiraQuery } from './contracts'
 import { useJira } from './runtime'
 
 const listRefresh = 2 * 60_000
 const ticketRefresh = 60_000
+
+/** Waits for a pause in typing, but clears at once. */
+export function useSettled(value: string, delay = 300) {
+  const [settled, setSettled] = useState(value)
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(value), value ? delay : 0)
+    return () => clearTimeout(timer)
+  }, [value, delay])
+  return value ? settled : ''
+}
 
 export function useTickets(query: JiraQuery, enabled: boolean) {
   const { client, services } = useJira()
@@ -53,6 +64,22 @@ export function useComments(key: string) {
       getNextPageParam: (page) => page.next ?? undefined,
       refetchInterval: ticketRefresh,
     },
+    client,
+  )
+}
+
+export function useRelations(enabled: boolean) {
+  const { client, services } = useJira()
+  return useQuery(
+    { queryKey: ['relations'], queryFn: services.relations, staleTime: Infinity, enabled },
+    client,
+  )
+}
+
+export function useLabels(text: string) {
+  const { client, services } = useJira()
+  return useQuery(
+    { queryKey: ['labels', text], queryFn: () => services.labels(text), staleTime: 5 * 60_000 },
     client,
   )
 }

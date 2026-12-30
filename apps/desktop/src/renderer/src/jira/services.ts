@@ -19,6 +19,11 @@ export function createJiraServices(invoke: Invoke): JiraServices {
       invoke('jira_transition', { key, id, resolution: resolution ?? null }),
     watch: (key, watching) => invoke('jira_watch', { key, watching }),
     assignToMe: (key) => invoke('jira_assign_to_me', { key }),
+    relations: () => invoke('jira_relations'),
+    link: (key, other, { kind, outward }) => invoke('jira_link', { key, other, kind, outward }),
+    unlink: (key, link) => invoke('jira_unlink', { key, link }),
+    labels: (text) => invoke('jira_labels', { text }),
+    label: (key, label, add) => invoke('jira_label', { key, label, add }),
     open: (url) => invoke('open_mail_link', { url }),
   }
 }

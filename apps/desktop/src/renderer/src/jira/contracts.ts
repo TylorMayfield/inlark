@@ -32,6 +32,16 @@ export type JiraNode = {
   attrs?: Record<string, unknown>
   marks?: { type?: string; attrs?: Record<string, unknown> }[]
 }
+export type JiraRelated = {
+  relation: string
+  key: string
+  summary: string
+  status: JiraStatus
+  /** Set for links people can remove, unlike a parent or subtask. */
+  link: { id: string; kind: string; outward: boolean } | null
+}
+/** One end of a kind of link, such as "blocks" or "is blocked by". */
+export type JiraRelation = { kind: string; outward: boolean; name: string }
 export type JiraAttachment = {
   id: string
   name: string
@@ -42,7 +52,7 @@ export type JiraAttachment = {
 export type JiraTicketDetail = JiraTicket & {
   description: JiraNode | null
   labels: string[]
-  related: { relation: string; key: string; summary: string; status: JiraStatus }[]
+  related: JiraRelated[]
   attachments: JiraAttachment[]
 }
 export type JiraComment = {
@@ -93,5 +103,14 @@ export type JiraServices = {
   transition: (key: string, id: string, resolution?: string) => Promise<JiraTicket>
   watch: (key: string, watching: boolean) => Promise<JiraTicket>
   assignToMe: (key: string) => Promise<JiraTicket>
+  relations: () => Promise<JiraRelation[]>
+  link: (
+    key: string,
+    other: string,
+    relation: Pick<JiraRelation, 'kind' | 'outward'>,
+  ) => Promise<JiraTicketDetail>
+  unlink: (key: string, link: string) => Promise<JiraTicketDetail>
+  labels: (text: string) => Promise<string[]>
+  label: (key: string, label: string, add: boolean) => Promise<JiraTicketDetail>
   open: (url: string) => Promise<void>
 }

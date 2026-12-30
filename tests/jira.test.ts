@@ -11,6 +11,8 @@ import {
   groupTickets,
   isUnseen,
   jiraHealth,
+  labelChoices,
+  labelText,
   linkedTicket,
   markSeen,
   pictureSize,
@@ -192,6 +194,19 @@ describe('text written in Jira', () => {
     const media = { type: 'mediaSingle', content: [{ type: 'media', attrs: { alt: 'a.png' } }] }
     expect(hasContent({ type: 'doc', content: [media] })).toBe(true)
   })
+})
+
+it('offers known labels first and a new one only when it is new', () => {
+  const names = (typed: string) =>
+    labelChoices(typed, ['checkout', 'Checks', 'sale'], ['sale']).map(
+      ({ label, isNew }) => (isNew ? '+' : '') + label,
+    )
+  expect(names('')).toEqual(['checkout', 'Checks'])
+  expect(names('check')).toEqual(['checkout', 'Checks', '+check'])
+  expect(names('checkout')).toEqual(['checkout'])
+  expect(names('sale')).toEqual([])
+  expect(names('gift-')).toEqual(['+gift'])
+  expect(labelText('  gift  card')).toBe('gift-card')
 })
 
 it('says in Settings whether the saved key works', () => {

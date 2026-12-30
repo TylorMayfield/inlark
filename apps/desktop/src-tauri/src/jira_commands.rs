@@ -1,7 +1,7 @@
 //! Native adapters for Jira. All HTTP and credential store work stays off the UI thread.
 use inlark_tauri_preview::jira::{
-    Account, Comment, CommentPage, Error, JiraState, Result, Ticket, TicketDetail, TicketPage,
-    TicketQuery, Transition,
+    Account, Comment, CommentPage, Error, JiraState, Relation, Result, Ticket, TicketDetail,
+    TicketPage, TicketQuery, Transition,
 };
 use std::{collections::HashMap, sync::Arc};
 use tauri::{ipc::Response, State};
@@ -104,4 +104,40 @@ pub async fn jira_watch(jira: Jira<'_>, key: String, watching: bool) -> Result<T
 #[tauri::command]
 pub async fn jira_assign_to_me(jira: Jira<'_>, key: String) -> Result<Ticket> {
     run(jira, move |jira| jira.assign_to_me(&key)).await
+}
+
+#[tauri::command]
+pub async fn jira_relations(jira: Jira<'_>) -> Result<Vec<Relation>> {
+    run(jira, |jira| jira.relations()).await
+}
+
+#[tauri::command]
+pub async fn jira_link(
+    jira: Jira<'_>,
+    key: String,
+    other: String,
+    kind: String,
+    outward: bool,
+) -> Result<TicketDetail> {
+    run(jira, move |jira| jira.link(&key, &other, &kind, outward)).await
+}
+
+#[tauri::command]
+pub async fn jira_unlink(jira: Jira<'_>, key: String, link: String) -> Result<TicketDetail> {
+    run(jira, move |jira| jira.unlink(&key, &link)).await
+}
+
+#[tauri::command]
+pub async fn jira_labels(jira: Jira<'_>, text: String) -> Result<Vec<String>> {
+    run(jira, move |jira| jira.labels(&text)).await
+}
+
+#[tauri::command]
+pub async fn jira_label(
+    jira: Jira<'_>,
+    key: String,
+    label: String,
+    add: bool,
+) -> Result<TicketDetail> {
+    run(jira, move |jira| jira.label(&key, &label, add)).await
 }

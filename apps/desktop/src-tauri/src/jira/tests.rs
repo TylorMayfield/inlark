@@ -475,3 +475,103 @@ fn only_pictures_the_app_can_show_are_marked_as_images() {
     let images: Vec<_> = detail.attachments.iter().map(|file| file.image).collect();
     assert_eq!(images, [true, false, false]);
 }
+
+#[test]
+fn links_read_in_the_direction_the_person_chose() {
+    let jira = FakeJira::default()
+        .reply(201, Value::Null)
+        .reply(201, Value::Null);
+    let client = jira.client();
+    client.link("SHOP-1", "SHOP-2", "10000", true).unwrap();
+    client.link("SHOP-1", "SHOP-2", "10000", false).unwrap();
+    let ends = |index| {
+        let body = jira.body(index);
+        (
+            body["inwardIssue"]["key"].clone(),
+            body["outwardIssue"]["key"].clone(),
+        )
+    };
+    // "SHOP-1 blocks SHOP-2", then "SHOP-1 is blocked by SHOP-2".
+    assert_eq!(ends(0), (json!("SHOP-1"), json!("SHOP-2")));
+    assert_eq!(ends(1), (json!("SHOP-2"), json!("SHOP-1")));
+    assert!(client.link("SHOP-1", "shop-1", "10000", true).is_err());
+    assert!(client.link("SHOP-1", "SHOP-2", "../1", true).is_err());
+    assert!(client.unlink("1/2").is_err());
+    assert_eq!(jira.sent.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn a_missing_link_permission_is_not_an_expired_sign_in() {
+    let refused = json!({ "errorMessages": ["No Link Issue Permission for issue 'SHOP-2'"] });
+    let jira = FakeJira::default()
+        .reply(401, refused)
+        .reply(401, Value::Null)
+        .reply(502, Value::Null);
+    let client = jira.client();
+    let link = || client.link("SHOP-1", "SHOP-2", "1", true).unwrap_err();
+    let error = link();
+    assert_eq!(error.kind, ErrorKind::Other);
+    assert!(error.message.contains("No Link Issue Permission"));
+    assert_eq!(link().kind, ErrorKind::SignIn);
+    assert_eq!(link().kind, ErrorKind::Unconfirmed);
+}
+
+#[test]
+fn offers_both_ends_of_a_link_but_not_the_same_words_twice() {
+    let found = model::relations(&json!({ "issueLinkTypes": [
+        { "id": "1", "name": "Blocks", "inward": "is blocked by", "outward": "blocks" },
+        { "id": "2", "name": "Relates", "inward": "relates to", "outward": "relates to" },
+    ]}));
+    let names: Vec<_> = found.iter().map(|r| (r.name.as_str(), r.outward)).collect();
+    assert_eq!(
+        names,
+        [
+            ("blocks", true),
+            ("is blocked by", false),
+            ("relates to", true)
+        ]
+    );
+}
+
+#[test]
+fn only_real_links_can_be_removed() {
+    let mut value = issue("SHOP-1");
+    let other = json!({ "key": "SHOP-2", "fields": { "summary": "Other" } });
+    let kind = json!({ "id": "9", "inward": "is blocked by", "outward": "blocks" });
+    value["fields"]["parent"] = other.clone();
+    value["fields"]["issuelinks"] = json!([
+        { "id": "5", "type": kind, "inwardIssue": other },
+        { "id": "6", "type": kind, "outwardIssue": other },
+    ]);
+    let related = model::ticket_detail(&value, &connection()).unwrap().related;
+    assert_eq!(related[0].link, None);
+    assert_eq!(related[1].relation, "is blocked by");
+    assert_eq!(related[1].link.as_ref().unwrap().id, "5");
+    assert!(!related[1].link.as_ref().unwrap().outward);
+    assert!(related[2].link.as_ref().unwrap().outward);
+}
+
+#[test]
+fn changes_one_label_without_replacing_the_rest() {
+    let jira = FakeJira::default()
+        .reply(204, Value::Null)
+        .reply(204, Value::Null)
+        .reply(
+            200,
+            json!({ "results": [{ "value": "checkout" }, { "value": "\"on-call\"" }] }),
+        );
+    let client = jira.client();
+    client.label("SHOP-1", "sale", true).unwrap();
+    client.label("SHOP-1", "sale", false).unwrap();
+    assert_eq!(
+        jira.body(0),
+        json!({ "update": { "labels": [{ "add": "sale" }] } })
+    );
+    assert_eq!(
+        jira.body(1),
+        json!({ "update": { "labels": [{ "remove": "sale" }] } })
+    );
+    assert!(client.label("SHOP-1", "two words", true).is_err());
+    assert!(client.label("SHOP-1", " ", true).is_err());
+    assert_eq!(client.labels("c").unwrap(), ["checkout", "on-call"]);
+}

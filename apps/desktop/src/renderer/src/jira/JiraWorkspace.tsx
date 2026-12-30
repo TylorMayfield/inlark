@@ -1,6 +1,6 @@
 import { Button, ContextMenuTarget, EmptyState, IconButton, Notice } from '@inlark/ui'
 import { ExternalLink, Eye, RefreshCw, Search, Ticket, X } from '@inlark/ui/icons'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import { copyContextText } from '../ContextMenus'
 import { MailListLoading } from '../LoadingStates'
 import { shortDate } from '../mail-date'
@@ -10,7 +10,7 @@ import { JiraConnect } from './JiraConnect'
 import { jiraViews } from './JiraNavigation'
 import { digest, dueLabel, groupResults, groupTickets, isUnseen, jiraError } from './model'
 import type { JiraGroup } from './model'
-import { useTickets } from './queries'
+import { useSettled, useTickets } from './queries'
 import { useJira, useJiraAccount } from './runtime'
 import { PriorityMark, StatusMark } from './StatusMark'
 import { TicketView } from './TicketView'
@@ -57,15 +57,6 @@ export function JiraWorkspace({ active }: { active: boolean }) {
       )}
     </div>
   )
-}
-
-function useSettled(value: string, delay = 300) {
-  const [settled, setSettled] = useState(value)
-  useEffect(() => {
-    const timer = setTimeout(() => setSettled(value), value ? delay : 0)
-    return () => clearTimeout(timer)
-  }, [value, delay])
-  return value ? settled : ''
 }
 
 function Tickets({ account, active }: { account: JiraAccount; active: boolean }) {
@@ -144,7 +135,15 @@ function Tickets({ account, active }: { account: JiraAccount; active: boolean })
         event.preventDefault()
         step(key === 'j' ? 1 : -1)
       } else {
-        const action = { s: 'status', w: 'watch', o: 'open', i: 'assign', c: 'comment' }[key]
+        const action = {
+          s: 'status',
+          w: 'watch',
+          o: 'open',
+          i: 'assign',
+          c: 'comment',
+          l: 'link',
+          t: 'label',
+        }[key]
         if (!action || event.repeat || !selected) return
         const control = root.current?.querySelector<HTMLElement>(`[data-jira-action="${action}"]`)
         if (!control) return

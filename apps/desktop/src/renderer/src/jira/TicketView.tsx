@@ -7,6 +7,7 @@ import { longDate, shortDate } from '../mail-date'
 import type { JiraAccount, JiraPerson, JiraTicket, JiraTicketDetail } from './contracts'
 import { JiraDocument, hasContent } from './JiraDocument'
 import { JiraAttachments, JiraMedia, JiraPictures } from './JiraPictures'
+import { JiraLabels, JiraLinks } from './JiraRelations'
 import { dueLabel, jiraError, linkedTicket } from './model'
 import { useComments, useTicket, useTransitions } from './queries'
 import { commentDraft, useJira } from './runtime'
@@ -293,42 +294,21 @@ function Due({ ticket }: { ticket: JiraTicket }) {
 }
 
 function Details({ detail, open }: { detail: JiraTicketDetail; open: (url: string) => void }) {
-  const { select } = useJira()
   return (
     <>
       <p className="jira-origin">
         {detail.kind}
         {detail.reporter && ` from ${detail.reporter.me ? 'you' : detail.reporter.name}`}
         <span title={longDate(detail.created)}>, {shortDate(detail.created)}</span>
-        {detail.labels.map((label) => (
-          <span key={label} className="jira-label">
-            {label}
-          </span>
-        ))}
       </p>
+      <JiraLabels detail={detail} />
       {hasContent(detail.description) ? (
         <JiraDocument body={detail.description} open={open} media={drawMedia} />
       ) : (
         <p className="jira-empty">No description.</p>
       )}
       <JiraAttachments />
-      {detail.related.length > 0 && (
-        <section aria-label="Related tickets" className="jira-related">
-          {detail.related.map((item) => (
-            <button
-              key={item.relation + item.key}
-              type="button"
-              onClick={() => select(item.key)}
-              title={`${item.key} · ${item.status.name}`}
-            >
-              <span className="jira-relation">{item.relation}</span>
-              <StatusMark status={item.status} />
-              <span className="min-w-0 flex-1 truncate">{item.summary}</span>
-              <span className="jira-key">{item.key}</span>
-            </button>
-          ))}
-        </section>
-      )}
+      <JiraLinks detail={detail} />
     </>
   )
 }
