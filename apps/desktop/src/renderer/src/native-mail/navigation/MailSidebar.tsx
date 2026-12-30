@@ -395,10 +395,7 @@ export function MailSidebar({
               </nav>
             </>
           )}
-          <div
-            className="mt-4 grid grid-cols-1 gap-1.5 px-2 pt-1"
-            hidden={module === 'jira'}
-          >
+          <div className="mt-4 grid grid-cols-1 gap-1.5 px-2 pt-1" hidden={module === 'jira'}>
             <div className="flex items-center justify-between">
               <h2 className="text-[10px] font-medium text-faint">Accounts</h2>
               {actions.addAccount && (
