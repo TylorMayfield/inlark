@@ -3,6 +3,7 @@ import { Ticket } from '@inlark/ui/icons'
 import { useId, useState } from 'react'
 import { JiraConnectForm } from './JiraConnect'
 import { JiraDisconnect } from './JiraDisconnect'
+import { JiraAlertSettings } from './JiraAlerts'
 import { JiraRefreshSettings } from './JiraRefresh'
 import { jiraError, jiraHealth } from './model'
 import { useTickets } from './queries'
@@ -100,6 +101,7 @@ export function JiraSettings() {
         )}
       </div>
       {account && <JiraRefreshSettings />}
+      {account && <JiraAlertSettings />}
       {account && <JiraDisconnect account={account} open={leaving} onOpenChange={setLeaving} />}
     </section>
   )

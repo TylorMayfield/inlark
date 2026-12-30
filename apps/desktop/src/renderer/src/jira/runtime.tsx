@@ -117,6 +117,11 @@ function useJiraState(services: JiraServices) {
     showRefresh(next)
     store('jira-refresh', JSON.stringify(next))
   }, [])
+  const [alertsOn, showAlertsOn] = useState(() => stored('jira-alerts') !== 'off')
+  const setAlertsOn = useCallback((on: boolean) => {
+    showAlertsOn(on)
+    store('jira-alerts', on ? null : 'off')
+  }, [])
   /** What is on screen now; everything else when it is next opened. */
   const refreshNow = useCallback(
     () =>
@@ -213,6 +218,19 @@ function useJiraState(services: JiraServices) {
     },
     [setPlace],
   )
+  /** Opens one of the watched tickets, or just their list. */
+  const openWatched = useCallback(
+    async (key: string) => {
+      const account = await client
+        .fetchQuery({ queryKey: ['account'], queryFn: services.status, staleTime: Infinity })
+        .catch(() => null)
+      // Without an account the Jira tab itself says what to do.
+      if (!account) return
+      setView(account, 'watching')
+      select(key)
+    },
+    [client, services, setView],
+  )
   const seenFor = useCallback(
     (account: JiraAccount) => (seen?.account === seenKey(account) ? seen.value : readSeen(account)),
     [seen],
@@ -283,6 +301,9 @@ function useJiraState(services: JiraServices) {
       setRefresh,
       refreshNow,
       returned,
+      alertsOn,
+      setAlertsOn,
+      openWatched,
       seenFor,
       see,
       signedIn,
@@ -307,6 +328,9 @@ function useJiraState(services: JiraServices) {
       setRefresh,
       refreshNow,
       returned,
+      alertsOn,
+      setAlertsOn,
+      openWatched,
       seenFor,
       see,
       signedIn,

@@ -2,6 +2,7 @@ import type {
   JiraAttachment,
   JiraBoard,
   JiraError,
+  JiraNews,
   JiraPlace,
   JiraRelease,
   JiraReleaseName,
@@ -23,6 +24,12 @@ export type JiraSeen = {
   since: number
   tickets: Record<string, number>
 }
+
+/** The newest first, and only the latest about each ticket. */
+export const addNews = (before: JiraNews[], found: JiraNews[]): JiraNews[] => [
+  ...found,
+  ...before.filter(({ key }) => !found.some((item) => item.key === key)),
+]
 
 const day = 86_400_000
 /** Days are compared by the calendar, so a ticket due today isn't overdue at noon. */

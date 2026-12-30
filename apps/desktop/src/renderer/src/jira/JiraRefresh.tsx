@@ -23,7 +23,7 @@ export function JiraRefresh({
   /** More actions for the same list, placed first. */
   children?: ReactNode
 }) {
-  const { refresh, setRefresh, refreshNow, returned } = useJira()
+  const { refresh, setRefresh, refreshNow, returned, alertsOn, setAlertsOn } = useJira()
   const [, tick] = useState(0)
   useEffect(() => {
     const timer = setInterval(() => tick((count) => count + 1), 20_000)
@@ -81,6 +81,11 @@ export function JiraRefresh({
         >
           Also when I come back
         </MenuCheckboxItem>
+        {refresh.every > 0 && (
+          <MenuCheckboxItem checked={alertsOn} onCheckedChange={setAlertsOn}>
+            Alerts for watched tickets
+          </MenuCheckboxItem>
+        )}
       </Dropdown>
       <IconButton label={fetching ? 'Refreshing…' : 'Refresh (R)'} onClick={refreshNow}>
         <RefreshCw

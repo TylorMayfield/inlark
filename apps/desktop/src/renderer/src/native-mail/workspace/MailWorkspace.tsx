@@ -73,6 +73,7 @@ import {
   type NativeMessage,
   type NativeSession,
 } from '../contracts'
+import { JiraAlerts } from '../../jira/JiraAlerts'
 import { CatchUp, catchUpPreference } from '../catch-up/CatchUp'
 import { AccountLine } from '../accounts/AccountBadge'
 import { AddAccountForm } from '../accounts/AddAccountForm'
@@ -2741,6 +2742,10 @@ export function MailWorkspace({
             </nav>
           )}
       </footer>
+      <JiraAlerts
+        showing={showJira && !settingsOpen && !calendarOpen}
+        openJira={() => openPanel('jira')}
+      />
       {trackDialog?.accountId === accountId &&
         ('messages' in trackDialog ? (
           <TrackDialog

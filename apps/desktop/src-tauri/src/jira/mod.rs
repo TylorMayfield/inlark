@@ -1,5 +1,6 @@
 //! Jira Cloud, talked to directly from this device. The UI sends plain requests such as
 //! "tickets I watch"; queries, authentication and document formats stay on this side.
+mod alerts;
 mod credentials;
 mod http;
 mod model;
@@ -7,6 +8,7 @@ mod sprints;
 #[cfg(test)]
 mod tests;
 
+pub use alerts::News;
 pub use credentials::{Connection, CredentialStore};
 pub use model::{
     Account, Board, BoardNames, Branches, Comment, CommentPage, CommentPart, Person, Relation,
@@ -141,6 +143,7 @@ pub struct JiraState {
     session: Mutex<Session>,
     changed: Mutex<VecDeque<(u64, Instant)>>,
     http: OnceLock<JiraHttp>,
+    alerts: alerts::Alerts,
 }
 
 impl JiraState {
@@ -150,6 +153,7 @@ impl JiraState {
             session: Mutex::new(Session::Unread),
             changed: Mutex::default(),
             http: OnceLock::new(),
+            alerts: alerts::Alerts::new(profile),
         }
     }
 
@@ -191,6 +195,7 @@ impl JiraState {
         self.store.save(&connection)?;
         let account = connection.account();
         *self.session.lock().unwrap_or_else(|e| e.into_inner()) = Session::Known(Some(connection));
+        self.alerts.signed_in();
         self.changed
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -201,6 +206,7 @@ impl JiraState {
     pub fn disconnect(&self) -> Result<()> {
         self.store.delete()?;
         *self.session.lock().unwrap_or_else(|e| e.into_inner()) = Session::Known(None);
+        self.alerts.signed_out();
         Ok(())
     }
 

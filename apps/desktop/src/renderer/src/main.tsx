@@ -1,4 +1,4 @@
-import { invoke, isTauri } from '@tauri-apps/api/core'
+import { Channel, invoke, isTauri } from '@tauri-apps/api/core'
 import { Notice } from '@inlark/ui'
 import React from 'react'
 import { createRoot } from 'react-dom/client'
@@ -56,7 +56,7 @@ const JmapWorkspace = React.lazy(() =>
 )
 const localToolServices = createLocalToolServices(invoke, isTauri())
 const storageServices = createStorageServices(invoke, isTauri())
-const jiraServices = createJiraServices(invoke)
+const jiraServices = createJiraServices(invoke, (receive) => new Channel(receive))
 const zephyrServices = createZephyrServices(invoke)
 const dockerServices = createDockerServices(invoke, isTauri())
 

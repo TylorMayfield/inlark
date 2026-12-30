@@ -42,7 +42,7 @@ const empty: Record<JiraView, [string, string]> = {
   mine: ['Nothing on your plate', 'Tickets assigned to you will show up here.'],
   watching: [
     'You’re not watching anything',
-    'Open a ticket and press W to follow what happens to it.',
+    'Open a ticket and press Watch to follow what happens to it.',
   ],
   reported: ['Nothing reported yet', 'Tickets you create in Jira will show up here.'],
 }

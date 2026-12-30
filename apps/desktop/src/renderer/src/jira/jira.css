@@ -727,6 +727,12 @@
   color: var(--accent);
 }
 
+/* As wide with either word, so the bar stays still when it changes. */
+.jira-watch-button {
+  flex-shrink: 0;
+  min-width: 90px;
+}
+
 .jira-ticket-body {
   flex: 1;
   min-height: 0;

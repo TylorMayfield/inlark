@@ -62,8 +62,9 @@ directly.
   team is working on, and star the ones you use to keep them in the sidebar. See everything in a
   release across projects, with what is done and what is left, and combine releases that teams name differently. Search every ticket, comment, change status, link tickets,
   open or copy the GitHub branch with a ticket's code,
-  edit labels, watch, and assign tickets to yourself. Add your Atlassian API key there or in Settings → Integrations;
-  it is kept in your system's credential store. Creating tickets and @mentions aren't supported yet.
+  edit labels, watch, and assign tickets to yourself. Get an alert when someone else changes or
+  comments on a ticket you watch, on any tab. Add your Atlassian API key there or in Settings → Integrations;
+  it is kept in your system's credential store. Creating tickets isn't supported yet.
 - Run your Zephyr tests in the Zephyr tab, beside Jira: the tests assigned to you, the test
   cycles of your projects, and all test cases by folder, with search and filters. Record results for a test or its steps, write what happened, comment,
   and open linked tickets. It works with Zephyr Cloud (formerly Zephyr Scale), needs a connected

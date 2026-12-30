@@ -88,16 +88,22 @@ export function TicketView({
         <span className="flex-1" />
         {ticket && (
           <>
-            <IconButton
-              label={watching ? 'Stop watching (W)' : 'Watch (W)'}
+            <Button
+              size="small"
+              title={
+                watching
+                  ? 'You’re watching this ticket. Stop watching (W)'
+                  : 'Watch this ticket (W)'
+              }
               aria-pressed={watching}
               data-jira-action="watch"
-              className="jira-watch"
+              className="jira-watch jira-watch-button"
               disabled={change.isPending}
               onClick={() => change.mutate(() => services.watch(ticket.key, !watching))}
             >
-              <Eye size={16} aria-hidden />
-            </IconButton>
+              <Eye size={14} aria-hidden />
+              {watching ? 'Watching' : 'Watch'}
+            </Button>
             <IconButton
               label="Open in browser (O)"
               data-jira-action="open"

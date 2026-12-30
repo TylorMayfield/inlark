@@ -156,6 +156,9 @@ export type JiraError = {
   message: string
 }
 
+/** What others did on a watched ticket. Without a key it is about the alerts themselves. */
+export type JiraNews = { key: string; title: string; text: string }
+
 export type JiraServices = {
   status: () => Promise<JiraAccount | null>
   connect: (site: string, email: string, token: string) => Promise<JiraAccount>
@@ -195,5 +198,9 @@ export type JiraServices = {
   unlink: (key: string, link: string) => Promise<JiraTicketDetail>
   labels: (text: string) => Promise<string[]>
   label: (key: string, label: string, add: boolean) => Promise<JiraTicketDetail>
+  listenForNews: (receive: (news: JiraNews[]) => void) => Promise<void>
+  /** Checks watched tickets every so many minutes, or never by itself at 0. */
+  setAlerts: (on: boolean, every: number) => Promise<void>
+  testAlert: () => Promise<void>
   open: (url: string) => Promise<void>
 }

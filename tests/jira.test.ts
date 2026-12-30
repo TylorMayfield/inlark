@@ -25,6 +25,7 @@ import {
   labelText,
   refreshOptions,
   savedRefresh,
+  addNews,
   updatedLabel,
   linkedTicket,
   markSeen,
@@ -260,17 +261,31 @@ it('says in Settings whether the saved key works', () => {
 
 it('sends each Jira action to its native command', async () => {
   const invoke = vi.fn(async () => null)
-  const jira = createJiraServices(invoke as never)
+  const jira = createJiraServices(invoke as never, () => 'channel')
   await jira.transition('SHOP-1', '3')
   await jira.comment('SHOP-1', [{ text: 'hello' }], true)
   await jira.tickets({ view: 'mine' })
   await jira.branches('10001')
+  await jira.setAlerts(true, 5)
+  await jira.listenForNews(() => {})
   expect(invoke.mock.calls).toEqual([
     ['jira_transition', { key: 'SHOP-1', id: '3', resolution: null }],
     ['jira_comment', { key: 'SHOP-1', parts: [{ text: 'hello' }], internal: true }],
     ['jira_tickets', { query: { view: 'mine' } }],
     ['jira_branches', { id: '10001' }],
+    ['jira_alerts_set', { on: true, every: 5 }],
+    ['jira_alerts_listen', { news: 'channel' }],
   ])
+})
+
+it('keeps only the latest alert about each ticket', () => {
+  const news = (key: string, text: string) => ({ key, title: key, text })
+  expect(
+    addNews(
+      [news('A-1', 'old'), news('A-2', 'still here')],
+      [news('A-3', 'new'), news('A-1', 'new')],
+    ),
+  ).toEqual([news('A-3', 'new'), news('A-1', 'new'), news('A-2', 'still here')])
 })
 
 describe('Jira boards and teams', () => {

@@ -1,8 +1,11 @@
-import type { JiraServices } from './contracts'
+import type { JiraNews, JiraServices } from './contracts'
 
 type Invoke = <T>(command: string, args?: Record<string, unknown>) => Promise<T>
 
-export function createJiraServices(invoke: Invoke): JiraServices {
+/** Lets the native side call `receive` whenever it has something to say. */
+type Channel = <T>(receive: (value: T) => void) => unknown
+
+export function createJiraServices(invoke: Invoke, channel: Channel): JiraServices {
   return {
     status: () => invoke('jira_status'),
     connect: (site, email, token) => invoke('jira_connect', { site, email, token }),
@@ -33,6 +36,10 @@ export function createJiraServices(invoke: Invoke): JiraServices {
     unlink: (key, link) => invoke('jira_unlink', { key, link }),
     labels: (text) => invoke('jira_labels', { text }),
     label: (key, label, add) => invoke('jira_label', { key, label, add }),
+    listenForNews: async (receive) =>
+      invoke('jira_alerts_listen', { news: channel<JiraNews[]>(receive) }),
+    setAlerts: (on, every) => invoke('jira_alerts_set', { on, every }),
+    testAlert: () => invoke('jira_alerts_test'),
     open: (url) => invoke('open_mail_link', { url }),
   }
 }

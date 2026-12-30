@@ -207,7 +207,16 @@ turns Jira's rich text into small typed models. The token is never returned to t
 caches are unaffected. Unsent comments are kept in local storage on the device.
 
 How often tickets refresh is the person's choice, kept in local storage and applied to every live
-query by `refreshOptions`. Nothing refreshes while the Jira tab is closed.
+query by `refreshOptions`. Nothing refreshes while the Jira tab is
+closed, except the check for alerts.
+
+`jira/alerts.rs` looks for news on watched tickets on its own thread, as often as tickets refresh and
+never when that is up to the person. A check is one search, and one request for comments per ticket
+that changed. What the person did themselves is left out. `jira-alerts.json` in the profile keeps the
+choice, times and ticket keys, so nothing is told twice after a restart. `src/jira_alerts.rs` hands
+news to `JiraAlerts` in the workspace, and to the system's notifications while the window isn't in
+front. In development, macOS shows those under Terminal's name, because only an installed app has its
+own.
 
 Boards show their own columns, matched by status id, and only the running sprints when they have
 any. Their tickets come from `/rest/software/1.0`, because the older Agile ticket endpoints stop
