@@ -4,6 +4,11 @@ import type { JiraNode } from './contracts'
 const maxDepth = 40
 const string = (value: unknown) => (typeof value === 'string' ? value : '')
 
+/** Jira draws these links as cards. A ticket is known by its key, anything else by its address. */
+const cardLabel = (url: string) =>
+  /^https:\/\/[^/]+\.atlassian\.net\/browse\/([A-Z][A-Z0-9_]+-\d+)\/?$/.exec(url)?.[1] ??
+  url.replace(/^https?:\/\//i, '')
+
 /**
  * Shows text written in Jira. Every node becomes a React element, so nothing in a ticket can
  * bring its own markup, styles or remote content.
@@ -140,10 +145,10 @@ export function JiraDocument({
       case 'status':
         return <span className="jira-lozenge">{string(attrs.text)}</span>
       case 'inlineCard':
-        return link(string(attrs.url), string(attrs.url).replace(/^https?:\/\//i, ''))
+        return link(string(attrs.url), cardLabel(string(attrs.url)))
       case 'blockCard':
       case 'embedCard':
-        return <p>{link(string(attrs.url), string(attrs.url).replace(/^https?:\/\//i, ''))}</p>
+        return <p>{link(string(attrs.url), cardLabel(string(attrs.url)))}</p>
       case 'mediaSingle':
         width = attrs.widthType === 'pixel' ? attrs.width : undefined
         return <figure className="jira-figure">{children()}</figure>

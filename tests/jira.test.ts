@@ -262,12 +262,12 @@ it('sends each Jira action to its native command', async () => {
   const invoke = vi.fn(async () => null)
   const jira = createJiraServices(invoke as never)
   await jira.transition('SHOP-1', '3')
-  await jira.comment('SHOP-1', 'hello', true)
+  await jira.comment('SHOP-1', [{ text: 'hello' }], true)
   await jira.tickets({ view: 'mine' })
   await jira.branches('10001')
   expect(invoke.mock.calls).toEqual([
     ['jira_transition', { key: 'SHOP-1', id: '3', resolution: null }],
-    ['jira_comment', { key: 'SHOP-1', text: 'hello', internal: true }],
+    ['jira_comment', { key: 'SHOP-1', parts: [{ text: 'hello' }], internal: true }],
     ['jira_tickets', { query: { view: 'mine' } }],
     ['jira_branches', { id: '10001' }],
   ])

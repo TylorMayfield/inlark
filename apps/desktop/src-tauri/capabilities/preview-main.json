@@ -79,6 +79,7 @@
     "allow-jira-media",
     "allow-jira-comments",
     "allow-jira-comment",
+    "allow-jira-people",
     "allow-jira-transitions",
     "allow-jira-transition",
     "allow-jira-watch",

@@ -1,7 +1,7 @@
 //! What the UI gets: small, flat tickets rather than Jira's nested field maps.
 use super::sprints::{BoardSprint, SprintState};
 use super::Connection;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -294,6 +294,16 @@ fn person(value: &Value, connection: &Connection) -> Option<Person> {
 pub(super) fn people(value: &Value, connection: &Connection) -> Vec<Person> {
     list(&value["values"])
         .filter_map(|value| person(value, connection))
+        .collect()
+}
+
+/// Apps and portal customers can't be tagged.
+pub(super) fn taggable(value: &Value, connection: &Connection) -> Vec<Person> {
+    list(value)
+        .filter(|value| value["active"] != false)
+        .filter(|value| !matches!(value["accountType"].as_str(), Some("app" | "customer")))
+        .filter_map(|value| person(value, connection))
+        .take(20)
         .collect()
 }
 
@@ -743,34 +753,79 @@ pub(super) fn transitions(value: &Value) -> Vec<Transition> {
         .collect()
 }
 
-/// Turns typed text into a Jira document: blank lines separate paragraphs and links stay links.
-pub(super) fn document(input: &str) -> Value {
-    let input = input.replace("\r\n", "\n");
-    let mut paragraphs: Vec<Vec<&str>> = vec![Vec::new()];
-    for line in input.lines() {
-        if line.trim().is_empty() {
-            if paragraphs.last().is_some_and(|lines| !lines.is_empty()) {
+/// A stretch of a written comment, and whom or what it tags.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct CommentPart {
+    pub text: String,
+    #[serde(default)]
+    pub person: Option<Tagged>,
+    /// The key of a ticket.
+    #[serde(default)]
+    pub ticket: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Tagged {
+    pub id: String,
+    pub name: String,
+}
+
+/// Turns a written comment into a Jira document: blank lines separate paragraphs, links stay
+/// links, and tags become mentions and ticket links.
+pub(super) fn document(parts: &[CommentPart], site: &str) -> Value {
+    let mut paragraphs: Vec<Vec<Value>> = vec![Vec::new()];
+    let mut line: Vec<Value> = Vec::new();
+    let mut end_line = |line: &mut Vec<Value>| {
+        if let Some(text) = line.last().and_then(plain_text) {
+            let text = text.trim_end().to_owned();
+            line.pop();
+            if !text.is_empty() {
+                line.push(json!({ "type": "text", "text": text }));
+            }
+        }
+        let paragraph = paragraphs.last_mut().expect("there is always one");
+        if line.is_empty() {
+            if !paragraph.is_empty() {
                 paragraphs.push(Vec::new());
             }
-        } else if let Some(lines) = paragraphs.last_mut() {
-            lines.push(line.trim_end());
+            return;
+        }
+        if !paragraph.is_empty() {
+            paragraph.push(json!({ "type": "hardBreak" }));
+        }
+        paragraph.append(line);
+    };
+    for part in parts {
+        if let Some(person) = &part.person {
+            line.push(json!({ "type": "mention", "attrs": {
+                "id": person.id,
+                "text": format!("@{}", person.name),
+                "accessLevel": "",
+            }}));
+        } else if let Some(key) = part.ticket.as_deref().and_then(super::ticket_key) {
+            let url = format!("https://{site}/browse/{key}");
+            line.push(json!({ "type": "inlineCard", "attrs": { "url": url } }));
+        } else {
+            for (index, text) in part.text.replace("\r\n", "\n").split('\n').enumerate() {
+                if index > 0 {
+                    end_line(&mut line);
+                }
+                inline(text, &mut line);
+            }
         }
     }
+    end_line(&mut line);
     let content: Vec<Value> = paragraphs
-        .iter()
-        .filter(|lines| !lines.is_empty())
-        .map(|lines| {
-            let mut content = Vec::new();
-            for (index, line) in lines.iter().enumerate() {
-                if index > 0 {
-                    content.push(json!({ "type": "hardBreak" }));
-                }
-                inline(line, &mut content);
-            }
-            json!({ "type": "paragraph", "content": content })
-        })
+        .into_iter()
+        .filter(|content| !content.is_empty())
+        .map(|content| json!({ "type": "paragraph", "content": content }))
         .collect();
     json!({ "type": "doc", "version": 1, "content": content })
+}
+
+/// The text of a node without a link.
+fn plain_text(node: &Value) -> Option<&str> {
+    node["marks"].is_null().then(|| node["text"].as_str())?
 }
 
 fn inline(line: &str, content: &mut Vec<Value>) {

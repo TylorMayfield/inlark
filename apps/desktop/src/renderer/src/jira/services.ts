@@ -13,7 +13,8 @@ export function createJiraServices(invoke: Invoke): JiraServices {
       new Uint8Array(await invoke<ArrayBuffer | number[]>('jira_image', { id, thumbnail })),
     media: (attachments) => invoke('jira_media', { attachments }),
     comments: (key, start) => invoke('jira_comments', { key, start }),
-    comment: (key, text, internal) => invoke('jira_comment', { key, text, internal }),
+    comment: (key, parts, internal) => invoke('jira_comment', { key, parts, internal }),
+    people: (key, text) => invoke('jira_people', { key, text }),
     transitions: (key) => invoke('jira_transitions', { key }),
     transition: (key, id, resolution) =>
       invoke('jira_transition', { key, id, resolution: resolution ?? null }),

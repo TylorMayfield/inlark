@@ -492,3 +492,10 @@ export function linkedTicket(url: string, site: string) {
     return null
   }
 }
+
+const colors = ['#a69aef', '#76bc9a', '#d4b36e', '#6fb1d8', '#d58fb8', '#dc9a76']
+/** The colour of a person's picture, always the same for the same person. */
+export const colorOf = (id: string) =>
+  colors[
+    [...id].reduce((sum, letter) => (sum * 31 + letter.charCodeAt(0)) >>> 0, 7) % colors.length
+  ]

@@ -8,6 +8,7 @@ import type {
   JiraTicketDetail,
   JiraTicketPage,
   JiraView,
+  JiraPerson,
 } from './contracts'
 import {
   isOldOnReturn,
@@ -51,8 +52,21 @@ const store = (key: string, value: string | null) => {
 /** Kept until it is sent, so closing the ticket or the app never loses a comment. */
 export const commentDraft = {
   read: (site: string, key: string) => stored(`jira-comment:${site}:${key}`) ?? '',
-  write: (site: string, key: string, text: string) =>
-    store(`jira-comment:${site}:${key}`, text.trim() ? text : null),
+  write(site: string, key: string, text: string) {
+    store(`jira-comment:${site}:${key}`, text.trim() ? text : null)
+    if (!text.trim()) store(`jira-comment-people:${site}:${key}`, null)
+  },
+  /** The people picked for its tags, which the text only names. */
+  people(site: string, key: string): JiraPerson[] {
+    try {
+      const saved: unknown = JSON.parse(stored(`jira-comment-people:${site}:${key}`) ?? '[]')
+      return Array.isArray(saved) ? (saved as JiraPerson[]) : []
+    } catch {
+      return []
+    }
+  },
+  writePeople: (site: string, key: string, people: JiraPerson[]) =>
+    store(`jira-comment-people:${site}:${key}`, JSON.stringify(people)),
 }
 
 const seenKey = (account: JiraAccount) => `jira-seen:${account.site}:${account.id}`

@@ -63,6 +63,7 @@ fn main() {
             "jira_media",
             "jira_comments",
             "jira_comment",
+            "jira_people",
             "jira_transitions",
             "jira_transition",
             "jira_watch",

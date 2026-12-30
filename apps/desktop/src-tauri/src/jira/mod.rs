@@ -9,8 +9,8 @@ mod tests;
 
 pub use credentials::{Connection, CredentialStore};
 pub use model::{
-    Account, Board, BoardNames, Branches, Comment, CommentPage, Person, Relation, Release,
-    ReleaseName, Stage, Status, Team, Ticket, TicketDetail, TicketPage, Transition,
+    Account, Board, BoardNames, Branches, Comment, CommentPage, CommentPart, Person, Relation,
+    Release, ReleaseName, Stage, Status, Team, Ticket, TicketDetail, TicketPage, Transition,
 };
 pub use sprints::BoardSprint;
 
@@ -229,8 +229,13 @@ impl JiraState {
         self.client()?.comments(key, start)
     }
 
-    pub fn comment(&self, key: &str, text: &str, internal: bool) -> Result<Comment> {
-        self.client()?.comment(key, text, internal)
+    pub fn comment(&self, key: &str, parts: &[CommentPart], internal: bool) -> Result<Comment> {
+        self.client()?.comment(key, parts, internal)
+    }
+
+    /// People who can be tagged on a ticket: those who can see it and match what is typed.
+    pub fn people_for(&self, key: &str, text: &str) -> Result<Vec<Person>> {
+        self.client()?.people_for(key, text)
     }
 
     pub fn transitions(&self, key: &str) -> Result<Vec<Transition>> {
@@ -1094,16 +1099,41 @@ impl Client<'_> {
         ))
     }
 
-    fn comment(&self, key: &str, text: &str, internal: bool) -> Result<Comment> {
+    fn people_for(&self, key: &str, text: &str) -> Result<Vec<Person>> {
         let key = required_key(key)?;
-        let text = text.trim();
+        let text: String = text.trim().chars().take(TEXT_LIMIT).collect();
         if text.is_empty() {
+            return Ok(Vec::new());
+        }
+        // Jira applies the limit before it matches, so a small one would miss people.
+        let search = |path: &str| {
+            let response = self.send(
+                Request::get(path)
+                    .query("issueKey", &key)
+                    .query("query", &text)
+                    .query("maxResults", "1000"),
+            )?;
+            response.check()?;
+            Ok(model::taggable(&response.json()?, &self.connection))
+        };
+        let found = search("/rest/api/3/user/viewissue/search")?;
+        if !found.is_empty() {
+            return Ok(found);
+        }
+        // Without the right to browse all users that is always empty, but this one still answers.
+        search("/rest/api/3/user/assignable/search")
+    }
+
+    fn comment(&self, key: &str, parts: &[CommentPart], internal: bool) -> Result<Comment> {
+        let key = required_key(key)?;
+        if parts.iter().all(|part| part.text.trim().is_empty()) {
             return Err(Error::other("Write a comment first."));
         }
-        if text.chars().count() > COMMENT_LIMIT {
+        let length: usize = parts.iter().map(|part| part.text.chars().count()).sum();
+        if length > COMMENT_LIMIT {
             return Err(Error::other("This comment is too long for Jira."));
         }
-        let mut body = json!({ "body": model::document(text) });
+        let mut body = json!({ "body": model::document(parts, &self.connection.site) });
         // Without this, Jira Service Management shows the comment to the customer.
         if internal {
             body["properties"] =

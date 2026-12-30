@@ -309,10 +309,68 @@ fn never_puts_anything_but_a_ticket_key_in_an_address() {
     assert_eq!(ticket_key("SHOP-1/../../2").as_deref(), Some("SHOP-1"));
 }
 
+fn written(text: &str) -> Vec<CommentPart> {
+    vec![CommentPart {
+        text: text.into(),
+        ..CommentPart::default()
+    }]
+}
+
+#[test]
+fn tags_become_mentions_and_ticket_links() {
+    let parts: Vec<CommentPart> = serde_json::from_value(json!([
+        { "text": "Hi " },
+        { "text": "@priya", "person": { "id": "p-1", "name": "Priya Nair" } },
+        { "text": " \n\n" },
+        { "text": "SHOP-2", "ticket": "SHOP-2" },
+        { "text": "\nand " },
+        { "text": "not/a-key", "ticket": "not/a-key" }
+    ]))
+    .unwrap();
+    assert_eq!(
+        document(&parts, "example-team.atlassian.net")["content"],
+        json!([
+            { "type": "paragraph", "content": [
+                { "type": "text", "text": "Hi " },
+                { "type": "mention",
+                  "attrs": { "id": "p-1", "text": "@Priya Nair", "accessLevel": "" } }
+            ]},
+            { "type": "paragraph", "content": [
+                { "type": "inlineCard",
+                  "attrs": { "url": "https://example-team.atlassian.net/browse/SHOP-2" } },
+                { "type": "hardBreak" },
+                { "type": "text", "text": "and " },
+                { "type": "text", "text": "not/a-key" }
+            ]}
+        ])
+    );
+}
+
+#[test]
+fn finds_people_to_tag_even_without_the_right_to_browse_users() {
+    let people = json!([
+        { "accountId": "a", "displayName": "Build bot", "accountType": "app" },
+        { "accountId": "b", "displayName": "Left Long Ago", "active": false },
+        { "accountId": "c", "displayName": "A Customer", "accountType": "customer" },
+        { "accountId": "me-1", "displayName": "Sam", "accountType": "atlassian", "active": true }
+    ]);
+    let jira = FakeJira::default().reply(200, json!([])).reply(200, people);
+    let found = jira.client().people_for("SHOP-1", " sa ").unwrap();
+    assert_eq!(found.len(), 1);
+    assert!(found[0].me);
+    let sent = jira.sent.lock().unwrap();
+    assert_eq!(sent.len(), 2);
+    assert!(sent[1].3.ends_with("/user/assignable/search"));
+    assert!(sent[1].4.contains(&("query", "sa".into())));
+}
+
 #[test]
 fn writes_comments_as_documents() {
     assert_eq!(
-        document("Hi\nthere\n\n\nSee (https://example.test/a_(b)), thanks."),
+        document(
+            &written("Hi\nthere\n\n\nSee (https://example.test/a_(b)), thanks.\n "),
+            "example-team.atlassian.net"
+        ),
         json!({ "type": "doc", "version": 1, "content": [
             { "type": "paragraph", "content": [
                 { "type": "text", "text": "Hi" },
@@ -338,14 +396,16 @@ fn an_internal_note_is_marked_internal() {
         .reply(201, reply);
     let note = jira
         .client()
-        .comment("SHOP-1", "for the team", true)
+        .comment("SHOP-1", &written("for the team"), true)
         .unwrap();
     assert!(note.internal && note.author.unwrap().me && !note.edited);
     assert_eq!(
         jira.body(0)["properties"][0],
         json!({ "key": "sd.public.comment", "value": { "internal": true } })
     );
-    jira.client().comment("SHOP-1", "hello", false).unwrap();
+    jira.client()
+        .comment("SHOP-1", &written("hello"), false)
+        .unwrap();
     assert!(jira.body(1).get("properties").is_none());
 }
 
@@ -356,7 +416,7 @@ fn a_comment_that_may_have_been_posted_is_not_called_failed() {
         .reply(400, json!({ "errorMessages": ["Comments are closed."] }));
     let send = || {
         jira.client()
-            .comment("SHOP-1", "hello", false)
+            .comment("SHOP-1", &written("hello"), false)
             .err()
             .unwrap()
     };

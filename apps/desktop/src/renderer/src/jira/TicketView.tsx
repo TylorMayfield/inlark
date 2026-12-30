@@ -9,7 +9,7 @@ import {
   UserRound,
 } from '@inlark/ui/icons'
 import { useMutation } from '@tanstack/react-query'
-import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from 'react'
+import { useEffect, useMemo, useRef, useState, type ComponentProps } from 'react'
 import { LoadingState } from '../LoadingStates'
 import { longDate, shortDate } from '../mail-date'
 import type { JiraAccount, JiraPerson, JiraTicket, JiraTicketDetail } from './contracts'
@@ -17,18 +17,11 @@ import { JiraBranches } from './JiraBranches'
 import { JiraDocument, hasContent } from './JiraDocument'
 import { JiraAttachments, JiraMedia, JiraPictures } from './JiraPictures'
 import { JiraLabels, JiraLinks } from './JiraRelations'
-import { dueLabel, jiraError, linkedTicket } from './model'
+import { CommentForm } from './JiraWrite'
+import { colorOf, dueLabel, jiraError, linkedTicket } from './model'
 import { useBranches, useComments, useTicket, useTransitions } from './queries'
-import { commentDraft, useJira } from './runtime'
+import { useJira } from './runtime'
 import { PriorityMark, StatusMark } from './StatusMark'
-
-const colors = ['#a69aef', '#76bc9a', '#d4b36e', '#6fb1d8', '#d58fb8', '#dc9a76']
-const colorOf = (id: string) =>
-  colors[
-    [...id].reduce((sum, letter) => (sum * 31 + letter.charCodeAt(0)) >>> 0, 7) % colors.length
-  ]
-
-const modifier = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl '
 
 const drawMedia: ComponentProps<typeof JiraDocument>['media'] = (attrs, place) => (
   <JiraMedia attrs={attrs} {...place} />
@@ -377,6 +370,12 @@ function Conversation({
   // New comments shift the pages by one, so the same comment can be in two of them.
   const unique = shown && [...new Map(shown.map((item) => [item.id, item])).values()].reverse()
   const total = comments.data?.pages[0]?.total ?? 0
+  const pages = comments.data?.pages
+  // Newest first, as the likeliest to be answered.
+  const authors = useMemo(
+    () => pages?.flatMap((page) => page.comments.flatMap(({ author }) => author ?? [])) ?? [],
+    [pages],
+  )
   return (
     <section aria-label="Comments" className="jira-comments">
       <h3>Comments {total > 0 && <span className="text-faint tabular-nums">{total}</span>}</h3>
@@ -422,147 +421,13 @@ function Conversation({
       )}
       <CommentForm
         ticket={ticket}
-        site={account.site}
+        account={account}
+        authors={authors}
         posted={() => {
           posted()
           return comments.refetch()
         }}
       />
     </section>
-  )
-}
-
-function CommentForm({
-  ticket,
-  site,
-  posted,
-}: {
-  ticket: JiraTicket
-  site: string
-  posted: () => Promise<unknown>
-}) {
-  const { services } = useJira()
-  const [text, setText] = useState(() => commentDraft.read(site, ticket.key))
-  // A customer can't unread something, so writing to one is always a deliberate choice.
-  const [toCustomer, setToCustomer] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [problem, setProblem] = useState('')
-  const field = useRef<HTMLTextAreaElement>(null)
-  const mounted = useRef(true)
-  useEffect(() => {
-    mounted.current = true
-    return () => {
-      mounted.current = false
-    }
-  }, [])
-  useLayoutEffect(() => {
-    const element = field.current
-    if (!element) return
-    element.style.height = 'auto'
-    element.style.height = `${element.scrollHeight + 2}px`
-  }, [text])
-  async function send() {
-    if (busy || !text.trim()) return
-    setBusy(true)
-    setProblem('')
-    try {
-      await services.comment(ticket.key, text, ticket.serviceDesk && !toCustomer)
-      commentDraft.write(site, ticket.key, '')
-      if (mounted.current) setText('')
-      await posted()
-    } catch (cause) {
-      const failure = jiraError(cause)
-      if (mounted.current)
-        setProblem(
-          failure.kind === 'unconfirmed'
-            ? 'Jira didn’t confirm your comment. Check whether it appears above before sending again.'
-            : `Your comment wasn’t sent. ${failure.message}`,
-        )
-      if (failure.kind === 'unconfirmed') await posted()
-    } finally {
-      if (mounted.current) setBusy(false)
-    }
-  }
-  return (
-    <form
-      className="jira-write"
-      data-customer={(ticket.serviceDesk && toCustomer) || undefined}
-      onSubmit={(event) => {
-        event.preventDefault()
-        void send()
-      }}
-    >
-      <textarea
-        ref={field}
-        aria-label={`Comment on ${ticket.key}`}
-        data-jira-action="comment"
-        placeholder={
-          !ticket.serviceDesk
-            ? 'Write a comment…'
-            : toCustomer
-              ? 'Reply to the customer…'
-              : 'Write a note for your team…'
-        }
-        rows={2}
-        maxLength={30_000}
-        value={text}
-        readOnly={busy}
-        onChange={(event) => {
-          setText(event.currentTarget.value)
-          commentDraft.write(site, ticket.key, event.currentTarget.value)
-        }}
-        onKeyDown={(event) => {
-          if (event.nativeEvent.isComposing) return
-          if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
-            event.preventDefault()
-            void send()
-          } else if (event.key === 'Escape') {
-            event.preventDefault()
-            event.stopPropagation()
-            event.currentTarget.blur()
-          }
-        }}
-      />
-      {problem && (
-        <p role="alert" className="jira-problem px-3">
-          {problem}
-        </p>
-      )}
-      <div className="jira-write-bar">
-        {ticket.serviceDesk && (
-          <div role="radiogroup" aria-label="Who sees this" className="jira-audience">
-            <button
-              type="button"
-              role="radio"
-              aria-checked={!toCustomer}
-              disabled={busy}
-              onClick={() => setToCustomer(false)}
-            >
-              <LockKeyhole size={12} aria-hidden /> Internal note
-            </button>
-            <button
-              type="button"
-              role="radio"
-              aria-checked={toCustomer}
-              disabled={busy}
-              onClick={() => setToCustomer(true)}
-            >
-              <UserRound size={12} aria-hidden /> Customer
-            </button>
-          </div>
-        )}
-        <span className="flex-1" />
-        <kbd>{modifier}↵</kbd>
-        <Button type="submit" size="small" variant="primary" disabled={busy || !text.trim()}>
-          {busy
-            ? 'Sending…'
-            : !ticket.serviceDesk
-              ? 'Comment'
-              : toCustomer
-                ? 'Reply to customer'
-                : 'Add note'}
-        </Button>
-      </div>
-    </form>
   )
 }

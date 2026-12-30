@@ -177,6 +177,7 @@ fn main() {
             jira_commands::jira_media,
             jira_commands::jira_comments,
             jira_commands::jira_comment,
+            jira_commands::jira_people,
             jira_commands::jira_transitions,
             jira_commands::jira_transition,
             jira_commands::jira_watch,

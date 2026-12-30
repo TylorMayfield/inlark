@@ -83,6 +83,13 @@ export type JiraComment = {
   body: JiraNode | null
 }
 /** Newest first. */
+/** A stretch of a written comment, and whom or what it tags. */
+export type JiraCommentPart = {
+  text: string
+  person?: { id: string; name: string }
+  /** A ticket's key. */
+  ticket?: string
+}
 export type JiraCommentPage = { comments: JiraComment[]; total: number; next: number | null }
 export type JiraTransition = {
   id: string
@@ -159,7 +166,9 @@ export type JiraServices = {
   /** Which attachment each picture named in a ticket's text belongs to. */
   media: (attachments: string[]) => Promise<Record<string, string>>
   comments: (key: string, start: number) => Promise<JiraCommentPage>
-  comment: (key: string, text: string, internal: boolean) => Promise<JiraComment>
+  comment: (key: string, parts: JiraCommentPart[], internal: boolean) => Promise<JiraComment>
+  /** People who can see a ticket and match what is typed. */
+  people: (key: string, text: string) => Promise<JiraPerson[]>
   transitions: (key: string) => Promise<JiraTransition[]>
   transition: (key: string, id: string, resolution?: string) => Promise<JiraTicket>
   watch: (key: string, watching: boolean) => Promise<JiraTicket>
