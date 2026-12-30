@@ -369,6 +369,107 @@
   margin-top: 26px;
 }
 
+.jira-attachments {
+  display: grid;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.jira-attachments .jira-files {
+  margin: 0;
+}
+
+.jira-thumbnails {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.jira-thumbnail {
+  display: grid;
+  place-items: center;
+  width: 104px;
+  height: 72px;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--faint);
+  cursor: zoom-in;
+}
+
+.jira-thumbnail img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top;
+}
+
+.jira-thumbnail:hover,
+.jira-picture:not([data-loading]):hover {
+  border-color: var(--muted);
+}
+
+.jira-picture {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  cursor: zoom-in;
+}
+
+.jira-picture[data-loading] {
+  width: 320px;
+  aspect-ratio: 16 / 9;
+  cursor: default;
+}
+
+.jira-picture img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+/* Without a size from Jira, the picture itself decides. */
+.jira-picture[data-unsized] img {
+  width: auto;
+  max-width: 100%;
+  height: auto;
+  max-height: 440px;
+}
+
+.jira-picture-problem {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.jira-figure {
+  margin: 12px 0;
+}
+
+.jira-figure figcaption {
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.jira-media-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0;
+}
+
 .jira-files {
   display: flex;
   flex-wrap: wrap;

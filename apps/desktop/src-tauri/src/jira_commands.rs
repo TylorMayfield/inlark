@@ -3,8 +3,8 @@ use inlark_tauri_preview::jira::{
     Account, Comment, CommentPage, Error, JiraState, Result, Ticket, TicketDetail, TicketPage,
     TicketQuery, Transition,
 };
-use std::sync::Arc;
-use tauri::State;
+use std::{collections::HashMap, sync::Arc};
+use tauri::{ipc::Response, State};
 
 type Jira<'a> = State<'a, Arc<JiraState>>;
 
@@ -46,6 +46,21 @@ pub async fn jira_tickets(jira: Jira<'_>, query: TicketQuery) -> Result<TicketPa
 #[tauri::command]
 pub async fn jira_ticket(jira: Jira<'_>, key: String) -> Result<TicketDetail> {
     run(jira, move |jira| jira.ticket(&key)).await
+}
+
+#[tauri::command]
+pub async fn jira_image(jira: Jira<'_>, id: String, thumbnail: bool) -> Result<Response> {
+    run(jira, move |jira| jira.image(&id, thumbnail))
+        .await
+        .map(Response::new)
+}
+
+#[tauri::command]
+pub async fn jira_media(
+    jira: Jira<'_>,
+    attachments: Vec<String>,
+) -> Result<HashMap<String, String>> {
+    run(jira, move |jira| jira.media(&attachments)).await
 }
 
 #[tauri::command]

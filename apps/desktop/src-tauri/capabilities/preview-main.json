@@ -62,6 +62,8 @@
     "allow-jira-disconnect",
     "allow-jira-tickets",
     "allow-jira-ticket",
+    "allow-jira-image",
+    "allow-jira-media",
     "allow-jira-comments",
     "allow-jira-comment",
     "allow-jira-transitions",

@@ -206,6 +206,11 @@ turns Jira's rich text into small typed models. The token is never returned to t
 `renderer/src/jira` has its own query client, so tickets are held in memory only and mail
 caches are unaffected. Unsent comments are kept in local storage on the device.
 
+Pictures are fetched by Rust from Jira itself, without following redirects, and passed to the
+renderer as bytes. Ticket text names a picture by a media id that Jira's API does not map to an
+attachment, so a unique file name decides; otherwise the id is read from the redirect address
+of each candidate's download. Pictures hosted on other sites stay links.
+
 A comment whose result is unknown is reported as unconfirmed and never retried
 automatically. Service-desk comments default to an internal note because plain comments
 are visible to customers.

@@ -32,11 +32,18 @@ export type JiraNode = {
   attrs?: Record<string, unknown>
   marks?: { type?: string; attrs?: Record<string, unknown> }[]
 }
+export type JiraAttachment = {
+  id: string
+  name: string
+  size: number
+  /** A picture the app can show by itself. */
+  image: boolean
+}
 export type JiraTicketDetail = JiraTicket & {
   description: JiraNode | null
   labels: string[]
   related: { relation: string; key: string; summary: string; status: JiraStatus }[]
-  attachments: { id: string; name: string; size: number }[]
+  attachments: JiraAttachment[]
 }
 export type JiraComment = {
   id: string
@@ -77,6 +84,9 @@ export type JiraServices = {
   disconnect: () => Promise<void>
   tickets: (query: JiraQuery) => Promise<JiraTicketPage>
   ticket: (key: string) => Promise<JiraTicketDetail>
+  image: (id: string, thumbnail: boolean) => Promise<Uint8Array>
+  /** Which attachment each picture named in a ticket's text belongs to. */
+  media: (attachments: string[]) => Promise<Record<string, string>>
   comments: (key: string, start: number) => Promise<JiraCommentPage>
   comment: (key: string, text: string, internal: boolean) => Promise<JiraComment>
   transitions: (key: string) => Promise<JiraTransition[]>

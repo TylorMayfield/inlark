@@ -159,6 +159,8 @@ fn main() {
             jira_commands::jira_disconnect,
             jira_commands::jira_tickets,
             jira_commands::jira_ticket,
+            jira_commands::jira_image,
+            jira_commands::jira_media,
             jira_commands::jira_comments,
             jira_commands::jira_comment,
             jira_commands::jira_transitions,

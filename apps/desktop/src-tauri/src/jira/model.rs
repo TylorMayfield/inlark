@@ -73,6 +73,8 @@ pub struct Attachment {
     pub id: String,
     pub name: String,
     pub size: u64,
+    /// A picture the app can show by itself.
+    pub image: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -231,6 +233,19 @@ pub(super) fn ticket_detail(value: &Value, connection: &Connection) -> Option<Ti
                     id: text(&file["id"])?,
                     name: text(&file["filename"])?,
                     size: file["size"].as_u64().unwrap_or_default(),
+                    image: file["mimeType"].as_str().is_some_and(|kind| {
+                        matches!(
+                            kind.to_ascii_lowercase().as_str(),
+                            "image/png"
+                                | "image/jpeg"
+                                | "image/jpg"
+                                | "image/gif"
+                                | "image/webp"
+                                | "image/bmp"
+                                | "image/avif"
+                                | "image/heic"
+                        )
+                    }),
                 })
             })
             .collect(),

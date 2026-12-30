@@ -5,6 +5,8 @@ use std::{io::Read, time::Duration};
 use url::Url;
 
 const LIMIT: u64 = 8 * 1024 * 1024;
+/// Room for a full-size photo or a long animated recording.
+const FILE_LIMIT: u64 = 25 * 1024 * 1024;
 
 /// The only two places a Jira sign-in is ever sent.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -47,6 +49,8 @@ pub(super) struct Request {
     pub path: String,
     pub query: Vec<(&'static str, String)>,
     pub json: Option<Value>,
+    /// The answer is a file rather than Jira's usual JSON.
+    pub file: bool,
 }
 
 impl Request {
@@ -56,10 +60,17 @@ impl Request {
             path: path.into(),
             query: Vec::new(),
             json: None,
+            file: false,
         }
     }
     pub fn get(path: impl Into<String>) -> Self {
         Self::new(Method::GET, path)
+    }
+    pub fn file(path: impl Into<String>) -> Self {
+        Self {
+            file: true,
+            ..Self::get(path)
+        }
     }
     pub fn json(method: Method, path: impl Into<String>, json: Value) -> Self {
         Self {
@@ -77,6 +88,8 @@ pub(super) struct Response {
     pub status: u16,
     /// Jira can answer an expired token as if nobody were signed in, with empty results.
     pub auth_failed: bool,
+    /// Where a redirect points. It is never followed, and can hold a temporary access token.
+    pub location: Option<String>,
     pub body: Vec<u8>,
 }
 
@@ -180,10 +193,17 @@ impl Transport for JiraHttp {
             url.query_pairs_mut().extend_pairs(&request.query);
         }
         let reading = request.method == Method::GET || request.path.ends_with("/search/jql");
-        let mut builder = self
-            .0
-            .request(request.method, url)
-            .header("Accept", "application/json");
+        let mut builder = self.0.request(request.method, url).header(
+            "Accept",
+            if request.file {
+                "*/*"
+            } else {
+                "application/json"
+            },
+        );
+        if request.file {
+            builder = builder.timeout(Duration::from_secs(120));
+        }
         if let Some(auth) = auth {
             builder = builder.basic_auth(&auth.email, Some(&auth.token));
         }
@@ -207,17 +227,24 @@ impl Transport for JiraHttp {
             .get("x-seraph-loginreason")
             .and_then(|value| value.to_str().ok())
             .is_some_and(|value| value.contains("AUTHENTICATED_FAILED"));
+        let location = response
+            .headers()
+            .get("location")
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned);
+        let limit = if request.file { FILE_LIMIT } else { LIMIT };
         let mut body = Vec::new();
         response
-            .take(LIMIT + 1)
+            .take(limit + 1)
             .read_to_end(&mut body)
             .map_err(|_| lost(true))?;
-        if body.len() as u64 > LIMIT {
+        if body.len() as u64 > limit {
             return Err(Error::other("This is too large to open in inlark."));
         }
         Ok(Response {
             status,
             auth_failed,
+            location,
             body,
         })
     }

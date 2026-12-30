@@ -59,6 +59,8 @@ fn main() {
             "jira_disconnect",
             "jira_tickets",
             "jira_ticket",
+            "jira_image",
+            "jira_media",
             "jira_comments",
             "jira_comment",
             "jira_transitions",

@@ -1,4 +1,4 @@
-import type { JiraError, JiraTicket, JiraView } from './contracts'
+import type { JiraAttachment, JiraError, JiraTicket, JiraView } from './contracts'
 
 export type JiraGroup = { id: string; label: string; tickets: JiraTicket[] }
 export type JiraSeen = {
@@ -161,6 +161,33 @@ export function jiraHealth(
   return account
     ? { tone: 'ready', label: 'Connected' }
     : { tone: 'neutral', label: 'Not connected' }
+}
+
+/**
+ * The attachment a picture in the text stands for. Jira names it by an id of its own, so the
+ * file name decides when only one file has it. Otherwise `lookUp` lists the files to ask about.
+ */
+export function findMedia(
+  attrs: Record<string, unknown>,
+  attachments: JiraAttachment[],
+): { file?: JiraAttachment; lookUp: JiraAttachment[] } {
+  const named = attachments.filter((file) => file.name === attrs.alt)
+  if (named.length === 1) return { file: named[0], lookUp: [] }
+  if (typeof attrs.id !== 'string' || !attrs.id) return { lookUp: [] }
+  return { lookUp: named.length ? named : attachments }
+}
+
+const maxPictureHeight = 440
+/** The space a picture will take, so the text below doesn't move when it arrives. */
+export function pictureSize(attrs: Record<string, unknown>, shownWidth?: unknown) {
+  const width = Number(attrs.width)
+  const height = Number(attrs.height)
+  if (!(width > 0 && height > 0 && Number.isFinite(width / height))) return null
+  const wanted = Number(shownWidth) > 0 ? Number(shownWidth) : width
+  return {
+    width: Math.max(1, Math.round(Math.min(wanted, (maxPictureHeight * width) / height))),
+    ratio: `${width} / ${height}`,
+  }
 }
 
 /** The ticket a link points to, when it is on the connected site. */

@@ -9,6 +9,9 @@ export function createJiraServices(invoke: Invoke): JiraServices {
     disconnect: () => invoke('jira_disconnect'),
     tickets: (query) => invoke('jira_tickets', { query }),
     ticket: (key) => invoke('jira_ticket', { key }),
+    image: async (id, thumbnail) =>
+      new Uint8Array(await invoke<ArrayBuffer | number[]>('jira_image', { id, thumbnail })),
+    media: (attachments) => invoke('jira_media', { attachments }),
     comments: (key, start) => invoke('jira_comments', { key, start }),
     comment: (key, text, internal) => invoke('jira_comment', { key, text, internal }),
     transitions: (key) => invoke('jira_transitions', { key }),

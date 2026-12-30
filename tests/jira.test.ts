@@ -5,6 +5,7 @@ import type { JiraNode, JiraTicket } from '../apps/desktop/src/renderer/src/jira
 import { hasContent, JiraDocument } from '../apps/desktop/src/renderer/src/jira/JiraDocument'
 import {
   digest,
+  findMedia,
   dueLabel,
   groupResults,
   groupTickets,
@@ -12,6 +13,7 @@ import {
   jiraHealth,
   linkedTicket,
   markSeen,
+  pictureSize,
 } from '../apps/desktop/src/renderer/src/jira/model'
 import { createJiraServices } from '../apps/desktop/src/renderer/src/jira/services'
 
@@ -118,7 +120,8 @@ describe('text written in Jira', () => {
       createElement(JiraDocument, {
         body: { type: 'doc', content },
         open: vi.fn(),
-        openAttachments: vi.fn(),
+        media: (attrs, { inline, width }) =>
+          `[${inline ? 'inline' : 'picture'} ${attrs.alt} ${width}]`,
       }),
     )
   const link = (href: string): JiraNode => ({
@@ -132,6 +135,40 @@ describe('text written in Jira', () => {
     for (const href of ['javascript:alert(1)', 'file:///etc/passwd', '/relative'])
       expect(show(link(href))).not.toContain('href')
     expect(show({ type: 'text', text: '<img src=x onerror=alert(1)>' })).not.toContain('<img')
+  })
+
+  it('places pictures where the author put them, and never loads one from another site', () => {
+    const media = { type: 'media', attrs: { type: 'file', id: 'x', alt: 'a.png' } }
+    expect(
+      show({ type: 'mediaSingle', attrs: { widthType: 'pixel', width: 300 }, content: [media] }),
+    ).toContain('<figure class="jira-figure">[picture a.png 300]</figure>')
+    // A percentage is not a width in pixels.
+    expect(show({ type: 'mediaSingle', attrs: { width: 50 }, content: [media] })).toContain(
+      '[picture a.png undefined]',
+    )
+    const remote = show({
+      type: 'media',
+      attrs: { type: 'external', url: 'https://example.test/pixel.png' },
+    })
+    expect(remote).toContain('href="https://example.test/pixel.png"')
+    expect(remote).not.toContain('<img')
+  })
+
+  it('finds the attachment behind a picture by name, or asks when the name is not enough', () => {
+    const file = (id: string, name: string) => ({ id, name, size: 1, image: true })
+    const files = [file('1', 'login.png'), file('2', 'image.png'), file('3', 'image.png')]
+    expect(findMedia({ id: 'x', alt: 'login.png' }, files).file?.id).toBe('1')
+    expect(findMedia({ id: 'x', alt: 'image.png' }, files)).toEqual({ lookUp: files.slice(1) })
+    expect(findMedia({ id: 'x', alt: 'The login screen' }, files)).toEqual({ lookUp: files })
+    expect(findMedia({ alt: 'gone.png' }, files)).toEqual({ lookUp: [] })
+  })
+
+  it('reserves the right space for a picture before it loads', () => {
+    expect(pictureSize({ width: 800, height: 400 })).toEqual({ width: 800, ratio: '800 / 400' })
+    expect(pictureSize({ width: 800, height: 400 }, 200)?.width).toBe(200)
+    expect(pictureSize({ width: 1000, height: 4400 })?.width).toBe(100)
+    expect(pictureSize({})).toBeNull()
+    expect(pictureSize({ width: 5, height: 0 })).toBeNull()
   })
 
   it('keeps the text inside kinds of content it does not know', () => {

@@ -14,7 +14,7 @@ use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     path::Path,
     sync::{Mutex, OnceLock},
     time::{Duration, Instant},
@@ -104,6 +104,8 @@ const DETAIL_FIELDS: &[&str] = &[
 /// current values, so a ticket doesn't jump back to its old status on the next refresh.
 const RECONCILE_FOR: Duration = Duration::from_secs(300);
 const RECONCILE_MAX: usize = 50;
+const MEDIA_MAX: usize = 100;
+const MEDIA_AT_ONCE: usize = 6;
 
 enum Session {
     Unread,
@@ -189,6 +191,14 @@ impl JiraState {
 
     pub fn ticket(&self, key: &str) -> Result<TicketDetail> {
         self.client()?.ticket(key)
+    }
+
+    pub fn image(&self, id: &str, thumbnail: bool) -> Result<Vec<u8>> {
+        self.client()?.image(id, thumbnail)
+    }
+
+    pub fn media(&self, attachments: &[String]) -> Result<HashMap<String, String>> {
+        self.client()?.media(attachments)
     }
 
     pub fn comments(&self, key: &str, start: u32) -> Result<CommentPage> {
@@ -409,6 +419,22 @@ fn jql(query: &TicketQuery) -> Option<String> {
     Some(clause + " ORDER BY updated DESC")
 }
 
+fn attachment_id(id: &str) -> Result<&str> {
+    (!id.is_empty() && id.len() <= 20 && id.bytes().all(|b| b.is_ascii_digit()))
+        .then_some(id)
+        .ok_or_else(|| Error::other("That is not a Jira attachment."))
+}
+
+/// The id a ticket's text uses for a file, taken from `…/file/<id>/binary?token=…`.
+fn media_id(location: &str) -> Option<String> {
+    let url = url::Url::parse(location).ok()?;
+    let mut parts = url.path_segments()?;
+    parts.find(|part| *part == "file")?;
+    let id = parts.next()?;
+    (id.len() == 36 && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'))
+        .then(|| id.to_ascii_lowercase())
+}
+
 struct Client<'a> {
     http: &'a dyn Transport,
     connection: Connection,
@@ -447,6 +473,68 @@ impl Client<'_> {
             self.send(Request::get(format!("/rest/api/3/issue/{key}")).query("fields", fields))?;
         response.check()?;
         model::ticket_detail(&response.json()?, &self.connection).ok_or_else(http::unreadable)
+    }
+
+    fn image(&self, id: &str, thumbnail: bool) -> Result<Vec<u8>> {
+        let id = attachment_id(id)?;
+        // Jira passes the file on itself, so the sign-in never goes to another address.
+        let request = if thumbnail {
+            Request::file(format!("/rest/api/3/attachment/thumbnail/{id}"))
+                .query("fallbackToDefault", "false")
+                .query("width", "320")
+                .query("height", "240")
+        } else {
+            Request::file(format!("/rest/api/3/attachment/content/{id}"))
+        };
+        let response = self.send(request.query("redirect", "false"))?;
+        if response.status == 404 {
+            return Err(Error::other("This image is no longer in Jira."));
+        }
+        response.check()?;
+        Ok(response.body)
+    }
+
+    /// Ticket text names pictures by an id that no Jira answer explains. Only the redirect of a
+    /// download shows which attachment it belongs to.
+    fn media(&self, attachments: &[String]) -> Result<HashMap<String, String>> {
+        let ids = attachments
+            .iter()
+            .take(MEDIA_MAX)
+            .map(|id| attachment_id(id))
+            .collect::<Result<Vec<_>>>()?;
+        let find = |id: &str| -> Result<Option<String>> {
+            let response = self.send(Request::file(format!(
+                "/rest/api/3/attachment/content/{id}"
+            )))?;
+            if (300..400).contains(&response.status) && !response.auth_failed {
+                return Ok(response.location.as_deref().and_then(media_id));
+            }
+            // One deleted file must not hide the others.
+            if response.status == 404 {
+                return Ok(None);
+            }
+            response.check().map(|()| None)
+        };
+        let mut found = HashMap::new();
+        for group in ids.chunks(MEDIA_AT_ONCE) {
+            let answers: Vec<_> = std::thread::scope(|scope| {
+                let running: Vec<_> = group
+                    .iter()
+                    .map(|id| (*id, scope.spawn(|| find(id))))
+                    .collect();
+                running
+                    .into_iter()
+                    .map(|(id, answer)| (id, answer.join()))
+                    .collect()
+            });
+            for (id, answer) in answers {
+                let answer = answer.map_err(|_| http::unreadable())?;
+                if let Some(media) = answer? {
+                    found.insert(media, id.to_owned());
+                }
+            }
+        }
+        Ok(found)
     }
 
     fn summary(&self, key: &str) -> Result<Ticket> {

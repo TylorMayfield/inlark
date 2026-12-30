@@ -24,11 +24,21 @@ impl FakeJira {
         self.replies.lock().unwrap().push_back(Response {
             status,
             auth_failed: false,
+            location: None,
             body: if body.is_null() {
                 vec![]
             } else {
                 body.to_string().into_bytes()
             },
+        });
+        self
+    }
+    fn redirect(self, location: &str) -> Self {
+        self.replies.lock().unwrap().push_back(Response {
+            status: 303,
+            auth_failed: false,
+            location: Some(location.into()),
+            body: vec![],
         });
         self
     }
@@ -173,6 +183,7 @@ fn an_expired_token_is_not_mistaken_for_an_empty_list() {
     jira.replies.lock().unwrap().push_back(Response {
         status: 200,
         auth_failed: true,
+        location: None,
         body: br#"{"issues":[],"isLast":true}"#.to_vec(),
     });
     let error = jira
@@ -403,4 +414,64 @@ fn comment_pages_continue_until_the_total() {
     assert_eq!(first.next, Some(1));
     assert!(first.comments[0].internal && first.comments[0].edited);
     assert_eq!(jira.client().comments("SHOP-1", 1).unwrap().next, None);
+}
+
+#[test]
+fn loads_pictures_from_jira_itself_and_only_by_attachment_number() {
+    let jira = FakeJira::default()
+        .reply(200, json!("bytes"))
+        .reply(200, json!("small"))
+        .reply(404, Value::Null);
+    let client = jira.client();
+    assert_eq!(client.image("10001", false).unwrap(), b"\"bytes\"");
+    client.image("10001", true).unwrap();
+    assert!(client
+        .image("10002", false)
+        .unwrap_err()
+        .message
+        .contains("no longer"));
+    for id in ["", "../myself", "1/2", "abc"] {
+        assert!(client.image(id, false).is_err(), "{id}");
+    }
+    let sent = jira.sent.lock().unwrap();
+    assert_eq!(sent.len(), 3);
+    assert_eq!(sent[0].3, "/rest/api/3/attachment/content/10001");
+    assert_eq!(sent[1].3, "/rest/api/3/attachment/thumbnail/10001");
+    for request in sent.iter() {
+        assert!(request.4.contains(&("redirect", "false".to_owned())));
+    }
+}
+
+#[test]
+fn matches_pictures_in_the_text_to_attachments() {
+    const ID: &str = "4478e39c-cf9b-41d1-ba92-68589487cd75";
+    let jira = FakeJira::default().redirect(&format!(
+        "https://api.media.atlassian.com/file/{ID}/binary?token=secret&name=image.png"
+    ));
+    let found = jira.client().media(&["10001".into()]).unwrap();
+    assert_eq!(found, HashMap::from([(ID.to_owned(), "10001".to_owned())]));
+
+    // A deleted file is skipped, and an address of another shape is not guessed at.
+    let jira = FakeJira::default()
+        .reply(404, Value::Null)
+        .redirect("https://example.test/file/not-an-id/binary");
+    let found = jira.client().media(&["1".into(), "2".into()]).unwrap();
+    assert!(found.is_empty());
+
+    let jira = FakeJira::default().reply(401, Value::Null);
+    let error = jira.client().media(&["1".into()]).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::SignIn);
+}
+
+#[test]
+fn only_pictures_the_app_can_show_are_marked_as_images() {
+    let mut value = issue("SHOP-1");
+    value["fields"]["attachment"] = json!([
+        { "id": "1", "filename": "a.png", "size": 5, "mimeType": "image/png" },
+        { "id": "2", "filename": "a.svg", "size": 5, "mimeType": "image/svg+xml" },
+        { "id": "3", "filename": "a.pdf", "size": 5, "mimeType": "application/pdf" },
+    ]);
+    let detail = model::ticket_detail(&value, &connection()).unwrap();
+    let images: Vec<_> = detail.attachments.iter().map(|file| file.image).collect();
+    assert_eq!(images, [true, false, false]);
 }

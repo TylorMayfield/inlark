@@ -1,19 +1,12 @@
 import { Avatar, Button, Dropdown, IconButton, MenuItem, Notice } from '@inlark/ui'
-import {
-  ArrowLeft,
-  ChevronDown,
-  ExternalLink,
-  Eye,
-  LockKeyhole,
-  Paperclip,
-  UserRound,
-} from '@inlark/ui/icons'
+import { ArrowLeft, ChevronDown, ExternalLink, Eye, LockKeyhole, UserRound } from '@inlark/ui/icons'
 import { useMutation } from '@tanstack/react-query'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from 'react'
 import { LoadingState } from '../LoadingStates'
-import { formatBytes, longDate, shortDate } from '../mail-date'
+import { longDate, shortDate } from '../mail-date'
 import type { JiraAccount, JiraPerson, JiraTicket, JiraTicketDetail } from './contracts'
 import { JiraDocument, hasContent } from './JiraDocument'
+import { JiraAttachments, JiraMedia, JiraPictures } from './JiraPictures'
 import { dueLabel, jiraError, linkedTicket } from './model'
 import { useComments, useTicket, useTransitions } from './queries'
 import { commentDraft, useJira } from './runtime'
@@ -26,6 +19,10 @@ const colorOf = (id: string) =>
   ]
 
 const modifier = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl '
+
+const drawMedia: ComponentProps<typeof JiraDocument>['media'] = (attrs, place) => (
+  <JiraMedia attrs={attrs} {...place} />
+)
 
 export function TicketView({
   ticketKey,
@@ -117,7 +114,13 @@ export function TicketView({
           </Notice>
         ) : (
           ticket && (
-            <>
+            <JiraPictures
+              attachments={detail?.attachments}
+              openFile={(file) =>
+                openUrlInBrowser(`https://${account.site}/rest/api/3/attachment/content/${file.id}`)
+              }
+              openTicket={() => openUrlInBrowser(ticket.url)}
+            >
               <h2 className="jira-title">{ticket.summary}</h2>
               <div className="jira-facts">
                 <StatusMenu
@@ -149,7 +152,7 @@ export function TicketView({
                 </Notice>
               )}
               {detail ? (
-                <Details detail={detail} account={account} open={openUrl} />
+                <Details detail={detail} open={openUrl} />
               ) : (
                 <LoadingState label="Loading ticket" className="jira-loading">
                   {[88, 94, 72, 0, 81, 46].map((width, index) => (
@@ -163,7 +166,7 @@ export function TicketView({
                 open={openUrl}
                 posted={() => void refetch()}
               />
-            </>
+            </JiraPictures>
           )
         )}
       </div>
@@ -289,17 +292,8 @@ function Due({ ticket }: { ticket: JiraTicket }) {
   return due && <span className={`jira-fact jira-due jira-due-${due.tone}`}>{due.label}</span>
 }
 
-function Details({
-  detail,
-  account,
-  open,
-}: {
-  detail: JiraTicketDetail
-  account: JiraAccount
-  open: (url: string) => void
-}) {
-  const { select, services } = useJira()
-  const browse = () => void services.open(detail.url).catch(() => undefined)
+function Details({ detail, open }: { detail: JiraTicketDetail; open: (url: string) => void }) {
+  const { select } = useJira()
   return (
     <>
       <p className="jira-origin">
@@ -313,30 +307,11 @@ function Details({
         ))}
       </p>
       {hasContent(detail.description) ? (
-        <JiraDocument body={detail.description} open={open} openAttachments={browse} />
+        <JiraDocument body={detail.description} open={open} media={drawMedia} />
       ) : (
         <p className="jira-empty">No description.</p>
       )}
-      {detail.attachments.length > 0 && (
-        <ul className="jira-files" aria-label="Attachments">
-          {detail.attachments.map((file) => (
-            <li key={file.id}>
-              <button
-                type="button"
-                className="jira-file"
-                title="Open in browser"
-                onClick={() =>
-                  open(`https://${account.site}/rest/api/3/attachment/content/${file.id}`)
-                }
-              >
-                <Paperclip size={13} aria-hidden />
-                <span className="truncate">{file.name}</span>
-                <span className="text-faint">{formatBytes(file.size)}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
+      <JiraAttachments />
       {detail.related.length > 0 && (
         <section aria-label="Related tickets" className="jira-related">
           {detail.related.map((item) => (
@@ -369,14 +344,12 @@ function Conversation({
   open: (url: string) => void
   posted: () => void
 }) {
-  const { services } = useJira()
   const comments = useComments(ticket.key)
   // The newest page comes first; people read downwards.
   const shown = comments.data && comments.data.pages.flatMap((page) => page.comments)
   // New comments shift the pages by one, so the same comment can be in two of them.
   const unique = shown && [...new Map(shown.map((item) => [item.id, item])).values()].reverse()
   const total = comments.data?.pages[0]?.total ?? 0
-  const browse = () => void services.open(ticket.url).catch(() => undefined)
   return (
     <section aria-label="Comments" className="jira-comments">
       <h3>Comments {total > 0 && <span className="text-faint tabular-nums">{total}</span>}</h3>
@@ -415,7 +388,7 @@ function Conversation({
                   </span>
                 )}
               </header>
-              <JiraDocument body={comment.body} open={open} openAttachments={browse} />
+              <JiraDocument body={comment.body} open={open} media={drawMedia} />
             </div>
           </article>
         ))

@@ -1,4 +1,3 @@
-import { Paperclip } from '@inlark/ui/icons'
 import { Fragment, type ReactNode } from 'react'
 import type { JiraNode } from './contracts'
 
@@ -12,12 +11,12 @@ const string = (value: unknown) => (typeof value === 'string' ? value : '')
 export function JiraDocument({
   body,
   open,
-  openAttachments,
+  media,
 }: {
   body: JiraNode | null
   open: (url: string) => void
-  /** Pictures and files need a Jira sign-in, so they open on the website. */
-  openAttachments: () => void
+  /** Draws an attached picture or file. `width` is what the author resized it to. */
+  media: (attrs: Record<string, unknown>, place: { inline: boolean; width?: unknown }) => ReactNode
 }) {
   const link = (href: string, children: ReactNode) =>
     /^https?:\/\//i.test(href) ? (
@@ -50,12 +49,12 @@ export function JiraDocument({
     return result
   }
 
-  function render(node: JiraNode, depth: number): ReactNode {
+  function render(node: JiraNode, depth: number, width?: unknown): ReactNode {
     if (depth > maxDepth) return null
     const attrs = node.attrs ?? {}
     const children = () =>
       node.content?.map((child, index) => (
-        <Fragment key={index}>{render(child, depth + 1)}</Fragment>
+        <Fragment key={index}>{render(child, depth + 1, width)}</Fragment>
       ))
     switch (node.type) {
       case 'text':
@@ -145,13 +144,20 @@ export function JiraDocument({
       case 'blockCard':
       case 'embedCard':
         return <p>{link(string(attrs.url), string(attrs.url).replace(/^https?:\/\//i, ''))}</p>
+      case 'mediaSingle':
+        width = attrs.widthType === 'pixel' ? attrs.width : undefined
+        return <figure className="jira-figure">{children()}</figure>
+      case 'mediaGroup':
+        return <div className="jira-media-group">{children()}</div>
+      case 'caption':
+        return <figcaption>{children()}</figcaption>
       case 'media':
+        // A picture hosted elsewhere would tell that server it was seen, so it stays a link.
+        if (attrs.type === 'external')
+          return link(string(attrs.url), string(attrs.alt) || string(attrs.url))
+        return media(attrs, { inline: false, width })
       case 'mediaInline':
-        return (
-          <button type="button" className="jira-file" onClick={openAttachments}>
-            <Paperclip size={13} aria-hidden /> {string(attrs.alt) || 'Attached file'}
-          </button>
-        )
+        return media(attrs, { inline: true })
       default:
         return children()
     }
