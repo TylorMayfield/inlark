@@ -35,6 +35,10 @@ import {
   FileText as FileTextGlyph,
   Folder as FolderGlyph,
   GitBranchIcon as GitBranchGlyph,
+  GitMergeIcon as GitMergeGlyph,
+  GitPullRequestClosedIcon as GitPullRequestClosedGlyph,
+  GitPullRequestDraftIcon as GitPullRequestDraftGlyph,
+  GitPullRequestIcon as GitPullRequestGlyph,
   FingerPrintIcon as FingerprintGlyph,
   FolderInputIcon as FolderInputIconGlyph,
   FolderPlus as FolderPlusGlyph,
@@ -146,6 +150,10 @@ export const FileSpreadsheet = icon(FileSpreadsheetIconGlyph)
 export const FileText = icon(FileTextGlyph)
 export const Folder = icon(FolderGlyph)
 export const GitBranch = icon(GitBranchGlyph)
+export const GitMerge = icon(GitMergeGlyph)
+export const GitPullRequest = icon(GitPullRequestGlyph)
+export const GitPullRequestClosed = icon(GitPullRequestClosedGlyph)
+export const GitPullRequestDraft = icon(GitPullRequestDraftGlyph)
 export const Fingerprint = icon(FingerprintGlyph)
 export const FolderInput = icon(FolderInputIconGlyph)
 export const FolderPlus = icon(FolderPlusGlyph)

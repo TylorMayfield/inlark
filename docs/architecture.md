@@ -216,6 +216,11 @@ look up, so `Client::teams` collects them from the Team field of recent tickets;
 any isn't listed. The open board or team and the starred ones are kept in local storage by name
 and id.
 
+A ticket's branches and pull requests come from `/rest/dev-status`, which Jira's own pages use but
+Atlassian doesn't document, so it can change without notice. The summary names each code host by
+the key the detail request needs; GitHub's isn't always `GitHub`. A refusal there is shown beside the ticket and
+never treated as a lost sign-in. `useBranches` and `JiraBranches` only need a ticket's id.
+
 Links and labels are changed one at a time, so edits made by others meanwhile are kept. When a
 link is created, Jira's `inwardIssue` is the ticket that reads "blocks", which is the opposite of
 what the name suggests; `Client::link` is the only place that maps the direction.

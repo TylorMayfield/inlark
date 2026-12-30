@@ -76,6 +76,7 @@
     "allow-jira-labels",
     "allow-jira-boards",
     "allow-jira-board",
+    "allow-jira-branches",
     "allow-jira-teams",
     "allow-jira-label",
     "allow-jmap-connect",

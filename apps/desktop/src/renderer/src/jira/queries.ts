@@ -44,6 +44,20 @@ export function useTicket(key: string) {
   )
 }
 
+/** Where a ticket's code is. Also for screens outside Jira that know the ticket's id. */
+export function useBranches(id: string | undefined) {
+  const { client, services, refresh } = useJira()
+  return useQuery(
+    {
+      queryKey: ['branches', id],
+      queryFn: () => services.branches(id!),
+      ...refreshOptions(refresh),
+      enabled: !!id,
+    },
+    client,
+  )
+}
+
 export function useTransitions(key: string) {
   const { client, services } = useJira()
   return useQuery(
