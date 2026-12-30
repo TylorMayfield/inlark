@@ -61,7 +61,7 @@ describe('sorting attachments', () => {
     return { files: files.map((f) => f.id), pictures: pictures.map((f) => f.id) }
   }
 
-  it('sets small pictures placed in the message apart from attached files', () => {
+  it('sets small pictures apart from attached files, and leaves out those the text shows', () => {
     expect(
       names(
         [
@@ -72,7 +72,7 @@ describe('sorting attachments', () => {
         ],
         '<img src="cid:logo@mail"><img src=cid:a%20b@mail>',
       ),
-    ).toEqual({ files: ['4'], pictures: ['1', '2', '3'] })
+    ).toEqual({ files: ['4'], pictures: ['1'] })
   })
 
   it('keeps anything that may matter with the files', () => {

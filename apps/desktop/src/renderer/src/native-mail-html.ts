@@ -1,6 +1,7 @@
 import DOMPurify from 'dompurify'
 import { emailFrameSizingStyles } from './email-frame-sizing'
 import { mailLink } from './mail-links'
+import { pictureId } from './native-mail/placed-pictures'
 
 export { mailLink } from './mail-links'
 
@@ -86,13 +87,44 @@ const attrs = (
   'nowrap role rowspan size span src style title valign width'
 ).split(' ')
 
-export type SafeMail = { source: string; links: string[]; remoteImages: boolean }
+/** An empty picture that takes the room of one still loading, so nothing moves when it arrives. */
+function pictureSpace(image: HTMLImageElement): string {
+  const size = (name: 'width' | 'height') => {
+    const inline = /^([\d.]+)(px|pt|in)$/.exec(image.style[name])
+    const scale = { px: 1, pt: 4 / 3, in: 96 }
+    const value = inline
+      ? Number(inline[1]) * scale[inline[2] as keyof typeof scale]
+      : Number(/^\s*(\d+)(?:px)?\s*$/.exec(image.getAttribute(name) ?? '')?.[1])
+    return value > 0 && value <= 10_000 ? Math.round(value) : 0
+  }
+  const width = size('width')
+  const height = size('height')
+  const known = width && height
+  return `data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='${known ? width : 1}' height='${known ? height : 1}'/%3E`
+}
+
+export function picturePlaceholder(doc: Document, text: string): HTMLElement {
+  const placeholder = doc.createElement('span')
+  placeholder.className = 'inlark-image-placeholder'
+  placeholder.textContent = text
+  return placeholder
+}
+
+export type SafeMail = {
+  source: string
+  links: string[]
+  remoteImages: boolean
+  /** Ids of the email's own pictures, in the order of their `data-mail-picture` numbers. */
+  pictures: string[]
+}
 
 /** Never mounts the raw email. The cleaned document is then isolated by a sandbox and CSP. */
 export function prepareNativeMailHtml(
   raw: string,
   dark: boolean,
   allowRemoteImages = false,
+  /** Whether a picture with this id came with the email. */
+  hasPicture: (id: string) => boolean = () => false,
 ): SafeMail | null {
   if (!raw.trim() || raw.length > maxSource) return null
   const inert = document.createElement('template')
@@ -124,6 +156,7 @@ export function prepareNativeMailHtml(
   const clean = cleanedDocument.querySelector<HTMLElement>('body')
   if (!clean) return null
   const links: string[] = []
+  const pictures: string[] = []
   let remoteImages = false
   let ownColor = false
   for (const el of [clean, ...clean.querySelectorAll<HTMLElement>('*')]) {
@@ -146,6 +179,13 @@ export function prepareNativeMailHtml(
       const image = el as HTMLImageElement
       const src = image.getAttribute('src') ?? ''
       if (src.length <= maxInlineImage && rasterData.test(src)) continue
+      const placed = pictureId(src)
+      if (placed && hasPicture(placed)) {
+        image.setAttribute('src', pictureSpace(image))
+        image.dataset.mailPicture = String(pictures.length)
+        pictures.push(placed)
+        continue
+      }
       if (http.test(src) || src.startsWith('//')) {
         remoteImages = true
         const url = mailLink(src.startsWith('//') ? 'https:' + src : src)
@@ -156,10 +196,7 @@ export function prepareNativeMailHtml(
         }
       }
       if (image.alt.trim()) {
-        const placeholder = document.createElement('span')
-        placeholder.className = 'inlark-image-placeholder'
-        placeholder.textContent = image.alt
-        image.replaceWith(placeholder)
+        image.replaceWith(picturePlaceholder(document, image.alt))
       } else image.remove()
     }
   }
@@ -202,5 +239,6 @@ export function prepareNativeMailHtml(
       '</html>',
     links,
     remoteImages,
+    pictures,
   }
 }

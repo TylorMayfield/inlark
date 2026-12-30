@@ -1,7 +1,6 @@
 import { Spinner } from '@inlark/ui'
 import { ChevronLeft, Star } from '@inlark/ui/icons'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { NativeMailBody } from '../../NativeMailBody'
 import { nativeMailKeys } from '../../native-mail-cache'
 import { useSavedPreference } from '../../saved-preference'
 import { AccountBadge } from '../accounts/AccountBadge'
@@ -10,6 +9,7 @@ import { messageText } from '../formatting'
 import type { SenderBundle } from '../inbox/importance'
 import { precacheNativeMessages } from '../precache'
 import { useCachedRemote } from '../queries'
+import { MessageText } from '../reader/MessageText'
 import { useNativeMailCache } from '../runtime'
 import { useUnsubscribe } from '../use-unsubscribe'
 import {
@@ -134,7 +134,7 @@ function Issue({
         <>
           {open && text ? (
             <div className="mt-4">
-              <NativeMailBody html={text.htmlBody} text={() => messageText(text)} />
+              <MessageText accountId={accountId} emailId={message.id} body={text} />
             </div>
           ) : (
             <p className="catch-up-opening" aria-busy={body.fetching && !text}>

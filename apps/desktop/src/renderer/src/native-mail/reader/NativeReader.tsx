@@ -11,6 +11,7 @@ import type {
   NativeMessage,
 } from '../contracts'
 import { muted } from '../controls'
+import { MessageText } from './MessageText'
 import { addresses, messageText } from '../formatting'
 import type { CachedRemoteResult } from '../queries'
 import { AfterInvites, MessageFiles, MessageInvites, MessagePictures } from './Invites'
@@ -186,17 +187,26 @@ export function NativeReader({
                     emailId={selected}
                     attachments={provider === 'gmail' ? message.value.attachments : undefined}
                   >
-                    <NativeMailBody
-                      key={selected}
-                      html={message.value.htmlBody}
-                      text={() => messageText(body!)}
-                    />
-                    {provider === 'gmail' && (
-                      <MessagePictures
-                        key={selected + ':pictures'}
-                        accountId={accountId}
-                        emailId={selected}
-                        body={message.value}
+                    {provider === 'gmail' ? (
+                      <>
+                        <MessageText
+                          key={selected}
+                          accountId={accountId}
+                          emailId={selected}
+                          body={message.value}
+                        />
+                        <MessagePictures
+                          key={selected + ':pictures'}
+                          accountId={accountId}
+                          emailId={selected}
+                          body={message.value}
+                        />
+                      </>
+                    ) : (
+                      <NativeMailBody
+                        key={selected}
+                        html={message.value.htmlBody}
+                        text={() => messageText(body!)}
                       />
                     )}
                   </AfterInvites>
