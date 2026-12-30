@@ -1,17 +1,32 @@
-import { Button, ContextMenuTarget, EmptyState, Notice } from '@inlark/ui'
+import { Button, ContextMenuTarget, EmptyState, Notice, Select } from '@inlark/ui'
 import { ExternalLink, Eye, Search, Ticket, X } from '@inlark/ui/icons'
-import { useEffect, useLayoutEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { copyContextText } from '../ContextMenus'
 import { MailListLoading } from '../LoadingStates'
 import { shortDate } from '../mail-date'
 import { ScreenHeader } from '../ScreenHeader'
-import type { JiraAccount, JiraError, JiraTicket, JiraView } from './contracts'
+import type { JiraAccount, JiraError, JiraPlace, JiraTicket, JiraView } from './contracts'
 import { JiraConnect } from './JiraConnect'
+import { JiraDirectory } from './JiraDirectory'
 import { jiraViews } from './JiraNavigation'
 import { JiraRefresh } from './JiraRefresh'
-import { digest, dueLabel, groupResults, groupTickets, isUnseen, jiraError } from './model'
+import { JiraStar } from './JiraStar'
+import {
+  digest,
+  dueLabel,
+  everyone,
+  groupBoard,
+  groupResults,
+  groupTeam,
+  groupTickets,
+  isUnseen,
+  jiraError,
+  ofPerson,
+  peopleChoices,
+  sprintSummary,
+} from './model'
 import type { JiraGroup } from './model'
-import { useSettled, useTickets } from './queries'
+import { useBoard, useSettled, useTickets } from './queries'
 import { useJira, useJiraAccount } from './runtime'
 import { PriorityMark, StatusMark } from './StatusMark'
 import { TicketView } from './TicketView'
@@ -52,7 +67,7 @@ export function JiraWorkspace({ active }: { active: boolean }) {
   return (
     <div className="jira">
       {account ? (
-        <Tickets key={account.site + account.id} account={account} active={active} />
+        <Connected key={account.site + account.id} account={account} active={active} />
       ) : (
         <JiraConnect />
       )}
@@ -60,7 +75,33 @@ export function JiraWorkspace({ active }: { active: boolean }) {
   )
 }
 
-function Tickets({ account, active }: { account: JiraAccount; active: boolean }) {
+function Connected({ account, active }: { account: JiraAccount; active: boolean }) {
+  const jira = useJira()
+  const { open } = jira.placesFor(account)
+  if (jira.reconnecting)
+    return <JiraConnect previous={account} cancel={() => jira.setReconnecting(false)} />
+  if (open && !open.id)
+    return <JiraDirectory key={open.kind} account={account} kind={open.kind} active={active} />
+  return (
+    <Tickets
+      key={open ? open.kind + open.id : 'own'}
+      account={account}
+      active={active}
+      place={open as Required<JiraPlace> | null}
+    />
+  )
+}
+
+function Tickets({
+  account,
+  active,
+  place,
+}: {
+  account: JiraAccount
+  active: boolean
+  /** The open board or team, instead of one of the person's own lists. */
+  place: Required<JiraPlace> | null
+}) {
   const jira = useJira()
   const { view, selected, select, search, setSearch, openOnly, setOpenOnly } = jira
   const text = useSettled(search.trim())
@@ -68,29 +109,59 @@ function Tickets({ account, active }: { account: JiraAccount; active: boolean })
   const root = useRef<HTMLDivElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const field = useRef<HTMLInputElement>(null)
+  const before = useRef('')
 
-  const listed = useTickets({ view }, !searching)
+  const [person, setPerson] = useState(everyone)
+  const board = useBoard(place?.kind === 'board' ? place.id : undefined)
+  const listed = useTickets(
+    place?.kind === 'board'
+      ? { board: place.id, sprints: board.data?.sprints.map((sprint) => sprint.id) ?? [] }
+      : place
+        ? { team: place.id }
+        : { view },
+    !searching && (place?.kind !== 'board' || !!board.data),
+  )
   const involved = useTickets({ text, openOnly, involved: true }, searching && !!text)
   const everything = useTickets({ text, openOnly }, searching && !!text)
   const results = searching ? [involved, everything] : [listed]
   const main = searching ? everything : listed
-  const cause = results.find((result) => result.error)?.error
+  const cause =
+    results.find((result) => result.error)?.error ?? (searching ? undefined : board.error)
   const failure: JiraError | null = cause ? jiraError(cause) : null
   const seen = jira.seenFor(account)
   const now = Date.now()
   const loaded = searching ? !!text && !!involved.tickets && !!everything.tickets : !!listed.tickets
+  const people = place && !searching ? peopleChoices(listed.tickets ?? []) : []
+  // Someone whose last ticket left the list can't keep the rest hidden.
+  const chosen = people.some((choice) => choice.value === person) ? person : everyone
+  const columns = place?.kind === 'board' && !searching
   const groups: JiraGroup[] = !loaded
     ? []
     : searching
       ? groupResults(involved.tickets ?? [], everything.tickets ?? [])
-      : groupTickets(view, listed.tickets ?? [], now)
+      : columns
+        ? groupBoard(board.data!, ofPerson(listed.tickets ?? [], chosen))
+        : place
+          ? groupTeam(ofPerson(listed.tickets ?? [], chosen), now)
+          : groupTickets(view, listed.tickets ?? [], now)
   const tickets = groups.flatMap((group) => group.tickets)
   const fetching = results.some((result) => result.isFetching)
-  const title = searching ? 'Search' : jiraViews.find((item) => item.id === view)!.label
-  const subtitle =
-    !searching && loaded && view === 'mine' && !listed.hasNextPage
+  const title = searching
+    ? 'Search'
+    : (place?.name ?? jiraViews.find((item) => item.id === view)!.label)
+  const whole = !searching && loaded && !listed.hasNextPage
+  const subtitle = columns
+    ? // Its place is kept while loading, so the board doesn't move down when it arrives.
+      (loaded && sprintSummary(board.data!, listed.tickets ?? [], now)) || '\u00a0'
+    : whole && (place || view === 'mine')
       ? digest(listed.tickets ?? [], now)
       : undefined
+
+  const nothing = !place
+    ? empty[view]
+    : columns
+      ? ['This board is empty', 'Its unfinished and recently finished tickets show up here.']
+      : ['Nothing going on', 'This team has no open or recently finished tickets.']
 
   function step(direction: 1 | -1) {
     if (!tickets.length) return
@@ -167,74 +238,92 @@ function Tickets({ account, active }: { account: JiraAccount; active: boolean })
     if (selected)
       list.current
         ?.querySelector(`[data-ticket="${selected}"]`)
-        ?.scrollIntoView({ block: 'nearest' })
-  }, [selected])
+        // Unfolding from columns, the ticket would otherwise end up at the very edge.
+        ?.scrollIntoView({ block: columns && !before.current ? 'center' : 'nearest' })
+    before.current = selected
+  }, [selected, columns])
 
-  if (jira.reconnecting)
-    return <JiraConnect previous={account} cancel={() => jira.setReconnecting(false)} />
   return (
-    <div ref={root} className="jira-split" data-open={!!selected || undefined}>
+    <div
+      ref={root}
+      className="jira-split"
+      data-open={!!selected || undefined}
+      data-columns={columns || undefined}
+    >
       <section aria-label={title} className="jira-list">
         <ScreenHeader title={title} subtitle={subtitle} bordered={false}>
-          <JiraRefresh updatedAt={main.dataUpdatedAt} fetching={fetching} />
+          <JiraRefresh updatedAt={main.dataUpdatedAt} fetching={fetching}>
+            {place && !searching && <JiraStar account={account} place={place} />}
+          </JiraRefresh>
         </ScreenHeader>
-        <form
-          role="search"
-          className="jira-search"
-          onSubmit={(event) => {
-            event.preventDefault()
-            if (tickets[0]) select(tickets[0].key)
-          }}
-        >
-          <Search size={14} aria-hidden />
-          <input
-            ref={field}
-            type="text"
-            aria-label="Search all tickets"
-            placeholder="Search all tickets, or type a key"
-            title={shortcut}
-            value={search}
-            maxLength={200}
-            spellCheck={false}
-            onChange={(event) => setSearch(event.currentTarget.value)}
-            onKeyDown={(event) => {
-              if (event.nativeEvent.isComposing) return
-              if (event.key === 'Escape') {
-                event.preventDefault()
-                event.stopPropagation()
-                if (search) setSearch('')
-                else event.currentTarget.blur()
-              } else if (event.key === 'ArrowDown') {
-                event.preventDefault()
-                list.current?.querySelector<HTMLElement>('[data-ticket]')?.focus()
-              }
+        <div className="jira-tools">
+          <form
+            role="search"
+            className="jira-search"
+            onSubmit={(event) => {
+              event.preventDefault()
+              if (tickets[0]) select(tickets[0].key)
             }}
-          />
-          {searching && (
-            <>
-              <button
-                type="button"
-                className="jira-filter"
-                aria-pressed={openOnly}
-                title="Hide finished tickets"
-                onClick={() => setOpenOnly(!openOnly)}
-              >
-                Open only
-              </button>
-              <button
-                type="button"
-                className="jira-clear"
-                aria-label="Clear search"
-                onClick={() => {
-                  setSearch('')
-                  field.current?.focus()
-                }}
-              >
-                <X size={14} aria-hidden />
-              </button>
-            </>
+          >
+            <Search size={14} aria-hidden />
+            <input
+              ref={field}
+              type="text"
+              aria-label="Search all tickets"
+              placeholder="Search all tickets, or type a key"
+              title={shortcut}
+              value={search}
+              maxLength={200}
+              spellCheck={false}
+              onChange={(event) => setSearch(event.currentTarget.value)}
+              onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing) return
+                if (event.key === 'Escape') {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  if (search) setSearch('')
+                  else event.currentTarget.blur()
+                } else if (event.key === 'ArrowDown') {
+                  event.preventDefault()
+                  list.current?.querySelector<HTMLElement>('[data-ticket]')?.focus()
+                }
+              }}
+            />
+            {searching && (
+              <>
+                <button
+                  type="button"
+                  className="jira-filter"
+                  aria-pressed={openOnly}
+                  title="Hide finished tickets"
+                  onClick={() => setOpenOnly(!openOnly)}
+                >
+                  Open only
+                </button>
+                <button
+                  type="button"
+                  className="jira-clear"
+                  aria-label="Clear search"
+                  onClick={() => {
+                    setSearch('')
+                    field.current?.focus()
+                  }}
+                >
+                  <X size={14} aria-hidden />
+                </button>
+              </>
+            )}
+          </form>
+          {people.length > 2 && (
+            <Select
+              aria-label="Whose tickets"
+              className="jira-person"
+              value={chosen}
+              options={people}
+              onValueChange={setPerson}
+            />
           )}
-        </form>
+        </div>
         {failure && (
           <Notice
             layout="bar"
@@ -244,7 +333,10 @@ function Tickets({ account, active }: { account: JiraAccount; active: boolean })
                 ? { label: 'Reconnect', run: () => jira.setReconnecting(true) }
                 : {
                     label: 'Try again',
-                    run: () => results.forEach((result) => void result.refetch()),
+                    run: () => {
+                      if (columns && board.error) void board.refetch()
+                      else results.forEach((result) => void result.refetch())
+                    },
                   }
             }
           >
@@ -255,9 +347,24 @@ function Tickets({ account, active }: { account: JiraAccount; active: boolean })
           ref={list}
           className="jira-rows"
           onKeyDown={(event) => {
+            const focused = document.activeElement as HTMLElement
+            const sideways = event.key === 'ArrowLeft' || event.key === 'ArrowRight'
+            if (sideways && columns && !selected && focused.dataset.ticket) {
+              const lists = [...event.currentTarget.querySelectorAll('ul')].filter(
+                (column) => column.children.length,
+              )
+              const from = lists.findIndex((column) => column.contains(focused))
+              const to = lists[from + (event.key === 'ArrowRight' ? 1 : -1)]
+              const row = [...lists[from]!.children].findIndex((item) => item.contains(focused))
+              event.preventDefault()
+              to?.children[Math.min(row, to.children.length - 1)]
+                ?.querySelector<HTMLElement>('[data-ticket]')
+                ?.focus()
+              return
+            }
             if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
             const rows = [...event.currentTarget.querySelectorAll<HTMLElement>('[data-ticket]')]
-            const index = rows.indexOf(document.activeElement as HTMLElement)
+            const index = rows.indexOf(focused)
             if (index < 0) return
             event.preventDefault()
             rows[index + (event.key === 'ArrowDown' ? 1 : -1)]?.focus()
@@ -268,13 +375,13 @@ function Tickets({ account, active }: { account: JiraAccount; active: boolean })
             : !tickets.length && (
                 <EmptyState
                   icon={searching ? Search : Ticket}
-                  title={searching ? 'No matching tickets' : empty[view][0]}
+                  title={searching ? 'No matching tickets' : nothing[0]}
                   description={
                     searching
                       ? openOnly
                         ? 'Finished tickets are hidden.'
                         : 'Try fewer words, or the ticket’s key.'
-                      : empty[view][1]
+                      : nothing[1]
                   }
                 >
                   {searching && openOnly && (
@@ -284,25 +391,37 @@ function Tickets({ account, active }: { account: JiraAccount; active: boolean })
                   )}
                 </EmptyState>
               )}
-          {groups.map((group) => (
-            <section key={group.id} aria-labelledby={`jira-group-${group.id}`}>
-              <h3 id={`jira-group-${group.id}`}>
-                {group.label} <span>{group.tickets.length}</span>
-              </h3>
-              <ul>
-                {group.tickets.map((ticket) => (
-                  <TicketRow
-                    key={ticket.key}
-                    ticket={ticket}
-                    now={now}
-                    unseen={isUnseen(ticket, seen)}
-                    current={ticket.key === selected}
-                    open={() => select(ticket.key)}
-                  />
-                ))}
-              </ul>
-            </section>
-          ))}
+          <div className="jira-groups">
+            {(tickets.length ? groups : []).map((group) => (
+              <section
+                key={group.id}
+                data-empty={!group.tickets.length || undefined}
+                aria-labelledby={`jira-group-${group.id}`}
+              >
+                <h3 id={`jira-group-${group.id}`}>
+                  {group.label} <span>{group.tickets.length}</span>
+                </h3>
+                <ul>
+                  {group.tickets.map((ticket) => (
+                    <TicketRow
+                      key={ticket.key}
+                      ticket={ticket}
+                      now={now}
+                      unseen={isUnseen(ticket, seen)}
+                      shared={!!place && !searching}
+                      showStatus={
+                        !columns ||
+                        group.id === 'others' ||
+                        new Set(group.tickets.map((item) => item.status.name)).size > 1
+                      }
+                      current={ticket.key === selected}
+                      open={() => select(ticket.key)}
+                    />
+                  ))}
+                </ul>
+              </section>
+            ))}
+          </div>
           {loaded && main.hasNextPage && (
             <Button
               variant="ghost"
@@ -345,12 +464,18 @@ function TicketRow({
   ticket,
   now,
   unseen,
+  shared = false,
+  showStatus = true,
   current,
   open,
 }: {
   ticket: JiraTicket
   now: number
   unseen: boolean
+  /** In a list of several people's tickets, where the person's own need a name too. */
+  shared?: boolean
+  /** Off where the board column already says it. */
+  showStatus?: boolean
   current: boolean
   open: () => void
 }) {
@@ -398,9 +523,11 @@ function TicketRow({
           </span>
           <span className="jira-row-line jira-row-about">
             <span className="jira-key">{ticket.key}</span>
-            <span className="truncate">{ticket.status.name}</span>
-            {!ticket.assignee?.me && (
-              <span className="truncate">{ticket.assignee?.name ?? 'Unassigned'}</span>
+            {showStatus && <span className="truncate">{ticket.status.name}</span>}
+            {(!ticket.assignee?.me || shared) && (
+              <span className="truncate">
+                {ticket.assignee?.me ? 'You' : (ticket.assignee?.name ?? 'Unassigned')}
+              </span>
             )}
             {due && due.tone !== 'later' ? (
               <span className={`jira-row-time jira-due-${due.tone}`}>{due.label}</span>

@@ -19,6 +19,10 @@ export function createJiraServices(invoke: Invoke): JiraServices {
       invoke('jira_transition', { key, id, resolution: resolution ?? null }),
     watch: (key, watching) => invoke('jira_watch', { key, watching }),
     assignToMe: (key) => invoke('jira_assign_to_me', { key }),
+    boards: (text, start, project) =>
+      invoke('jira_boards', { text, start, project: project ?? null }),
+    board: (id) => invoke('jira_board', { id }),
+    teams: () => invoke('jira_teams'),
     relations: () => invoke('jira_relations'),
     link: (key, other, { kind, outward }) => invoke('jira_link', { key, other, kind, outward }),
     unlink: (key, link) => invoke('jira_unlink', { key, link }),

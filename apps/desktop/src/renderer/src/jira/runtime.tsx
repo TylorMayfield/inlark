@@ -2,6 +2,7 @@ import { QueryClient, useQuery } from '@tanstack/react-query'
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react'
 import type {
   JiraAccount,
+  JiraPlace,
   JiraServices,
   JiraTicket,
   JiraTicketDetail,
@@ -12,7 +13,10 @@ import {
   isOldOnReturn,
   jiraError,
   markSeen,
+  savedPlaces,
   savedRefresh,
+  toggleStar,
+  type JiraPlaces,
   type JiraRefresh,
   type JiraSeen,
 } from './model'
@@ -54,6 +58,8 @@ function readSeen(account: JiraAccount): JiraSeen {
   store(seenKey(account), JSON.stringify(fresh))
   return fresh
 }
+
+const placesKey = (account: JiraAccount) => `jira-places:${account.site}:${account.id}`
 
 const views: readonly string[] = ['mine', 'watching', 'reported'] satisfies JiraView[]
 
@@ -109,12 +115,44 @@ function useJiraState(services: JiraServices) {
     [client],
   )
 
-  const setView = useCallback((next: JiraView) => {
-    showView(next)
-    setSearch('')
-    select('')
-    store('jira-view', next)
-  }, [])
+  const [places, setPlaces] = useState<{ account: string; value: JiraPlaces }>()
+  const placesFor = useCallback(
+    (account: JiraAccount) =>
+      places?.account === placesKey(account)
+        ? places.value
+        : savedPlaces(stored(placesKey(account))),
+    [places],
+  )
+  const changePlaces = useCallback(
+    (account: JiraAccount, change: (before: JiraPlaces) => JiraPlaces) => {
+      const value = change(placesFor(account))
+      setPlaces({ account: placesKey(account), value })
+      store(placesKey(account), JSON.stringify(value))
+    },
+    [placesFor],
+  )
+  /** Opens a board, a team or the list of either. Null goes back to the person's own lists. */
+  const setPlace = useCallback(
+    (account: JiraAccount, open: JiraPlace | null) => {
+      changePlaces(account, (before) => ({ ...before, open }))
+      setSearch('')
+      select('')
+    },
+    [changePlaces],
+  )
+  const star = useCallback(
+    (account: JiraAccount, place: Required<JiraPlace>) =>
+      changePlaces(account, (before) => toggleStar(before, place)),
+    [changePlaces],
+  )
+  const setView = useCallback(
+    (account: JiraAccount, next: JiraView) => {
+      showView(next)
+      setPlace(account, null)
+      store('jira-view', next)
+    },
+    [setPlace],
+  )
   const seenFor = useCallback(
     (account: JiraAccount) => (seen?.account === seenKey(account) ? seen.value : readSeen(account)),
     [seen],
@@ -167,6 +205,9 @@ function useJiraState(services: JiraServices) {
       client,
       view,
       setView,
+      placesFor,
+      setPlace,
+      star,
       selected,
       select,
       search,
@@ -189,6 +230,9 @@ function useJiraState(services: JiraServices) {
       client,
       view,
       setView,
+      placesFor,
+      setPlace,
+      star,
       selected,
       search,
       openOnly,

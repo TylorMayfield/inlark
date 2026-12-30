@@ -81,6 +81,9 @@ fn connection() -> Connection {
 fn search(text: &str) -> TicketQuery {
     TicketQuery {
         view: None,
+        board: None,
+        sprints: vec![],
+        team: None,
         text: text.into(),
         involved: false,
         open_only: false,
@@ -574,4 +577,167 @@ fn changes_one_label_without_replacing_the_rest() {
     assert!(client.label("SHOP-1", "two words", true).is_err());
     assert!(client.label("SHOP-1", " ", true).is_err());
     assert_eq!(client.labels("c").unwrap(), ["checkout", "on-call"]);
+}
+
+#[test]
+fn finds_boards_by_name_and_keeps_going_until_the_last_page() {
+    let jira = FakeJira::default()
+        .reply(200, json!({ "startAt": 50, "isLast": false, "values": [
+            { "id": 84, "name": "Shop board", "type": "scrum", "location": { "projectName": "Shop" } },
+            { "id": 85, "name": "Mine", "type": "kanban", "location": { "userId": 1 } },
+            { "id": 86 }
+        ] }))
+        .reply(200, json!({ "startAt": 0, "isLast": true, "values": [] }));
+    let page = jira.client().boards(" shop ", Some("SHOP"), 50).unwrap();
+    assert_eq!(page.next, Some(53));
+    assert_eq!(page.boards.len(), 2);
+    assert_eq!(page.boards[0].id, "84");
+    assert_eq!(page.boards[0].project.as_deref(), Some("Shop"));
+    assert_eq!(page.boards[1].project, None);
+    assert_eq!(jira.client().boards("", None, 0).unwrap().next, None);
+    let sent = jira.sent.lock().unwrap();
+    assert!(sent[0].4.contains(&("name", "shop".into())));
+    assert!(sent[0].4.contains(&("projectKeyOrId", "SHOP".into())));
+    assert!(!sent[1].4.iter().any(|(name, _)| *name == "name"));
+}
+
+/// Answers by address, for requests that run at the same time.
+struct Routes(Vec<(&'static str, u16, Value)>);
+impl Transport for Routes {
+    fn send(&self, _: &Host, _: Option<&Connection>, request: Request) -> Result<Response> {
+        let (_, status, body) = self
+            .0
+            .iter()
+            .find(|(end, ..)| request.path.ends_with(end))
+            .expect("a known address");
+        Ok(Response {
+            status: *status,
+            auth_failed: false,
+            location: None,
+            body: body.to_string().into_bytes(),
+        })
+    }
+}
+fn board(config: (u16, Value), sprint: (u16, Value)) -> Result<Board> {
+    let routes = Routes(vec![
+        ("/configuration", config.0, config.1),
+        ("/sprint", sprint.0, sprint.1),
+    ]);
+    Client {
+        http: &routes,
+        connection: connection(),
+    }
+    .board("84")
+}
+
+#[test]
+fn reads_columns_and_running_sprints() {
+    let config = json!({ "columnConfig": { "columns": [
+        { "name": "Backlog", "statuses": [] },
+        { "name": "To do", "statuses": [{ "id": "1" }, { "id": "4" }] },
+        { "name": "Done", "statuses": [{ "id": "5" }] }
+    ] } });
+    let found = board(
+        (200, config.clone()),
+        (200, json!({ "values": [
+            { "id": 37, "name": "Sprint 7", "state": "active", "endDate": "2027-01-08T17:00:00.000+0000" },
+            { "id": 38, "name": "Sprint 8", "state": "future" }
+        ] })),
+    )
+    .unwrap();
+    assert_eq!(found.columns.len(), 2);
+    assert_eq!(found.columns[0].statuses, ["1", "4"]);
+    assert_eq!(found.sprints.len(), 1);
+    assert_eq!(found.sprints[0].id, "37");
+    assert_eq!(
+        found.sprints[0].end.as_deref(),
+        Some("2027-01-08T17:00:00.000+00:00")
+    );
+    // Kanban boards refuse to talk about sprints, and a board's setup can be private.
+    let refused = json!({ "errorMessages": ["The board does not support sprints"] });
+    let kanban = board((200, config), (400, refused)).unwrap();
+    assert!(kanban.sprints.is_empty());
+    let private = board((403, json!({})), (200, json!({ "values": [] }))).unwrap();
+    assert!(private.columns.is_empty());
+}
+
+#[test]
+fn a_key_that_cannot_read_boards_is_not_an_expired_sign_in() {
+    let refused = json!({ "code": 401, "message": "Unauthorized; scope does not match" });
+    let error = FakeJira::default()
+        .reply(401, refused.clone())
+        .client()
+        .boards("", None, 0)
+        .unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Other);
+    assert!(error.message.contains("read:board-scope:jira-software"));
+    let error = board((401, refused.clone()), (401, refused)).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Other);
+    let error = board((401, json!({})), (401, json!({}))).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::SignIn);
+}
+
+#[test]
+fn a_board_is_read_whole_before_it_is_shown() {
+    let page = |key: &str, next: Option<&str>| json!({ "issues": [issue(key)], "nextPageToken": next, "isLast": next.is_none() });
+    let jira = FakeJira::default()
+        .reply(200, page("AB-1", Some("two")))
+        .reply(200, page("AB-2", None))
+        .reply(200, page("AB-3", None));
+    let mut query = search("");
+    query.board = Some("84".into());
+    query.sprints = vec!["37".into(), "38".into()];
+    let found = jira.client().tickets(&query, &[9]).unwrap();
+    assert_eq!(found.tickets.len(), 2);
+    assert_eq!(found.next, None);
+    query.sprints.clear();
+    jira.client().tickets(&query, &[]).unwrap();
+    {
+        let sent = jira.sent.lock().unwrap();
+        assert_eq!(sent[0].3, "/rest/software/1.0/board/84/issue");
+        assert!(sent[0].4.contains(&("jql", "sprint in (37, 38)".into())));
+        assert!(sent[0].4.contains(&("reconcileIssues", "9".into())));
+        assert!(sent[1].4.contains(&("nextPageToken", "two".into())));
+        assert!(sent[2].4.contains(&("jql", RECENT.into())));
+    }
+    for (board, sprint) in [("84/x", "1"), ("", "1"), ("84", "1) OR (1")] {
+        query.board = Some(board.into());
+        query.sprints = vec![sprint.into()];
+        assert!(jira.client().tickets(&query, &[]).is_err());
+    }
+}
+
+#[test]
+fn collects_teams_from_the_tickets_that_name_them() {
+    let team = |id: &str, name: &str| json!({ "fields": { "customfield_10001": { "id": id, "name": name } } });
+    let jira = FakeJira::default()
+        .reply(200, json!([
+            { "id": "summary" },
+            { "id": "customfield_10001", "schema": { "custom": "com.atlassian.teams:rm-teams-custom-field-team" } }
+        ]))
+        .reply(200, json!({ "issues": [team("t-2", "Payments"), team("t-2", "Payments")], "isLast": true }))
+        .reply(200, json!({ "issues": [team("t-3", "web"), team("t-2", "Payments"), team("t-1", "Apps"), { "fields": { "customfield_10001": null } }], "isLast": true }));
+    let teams = jira.client().teams().unwrap();
+    let names: Vec<_> = teams.iter().map(|t| (t.name.as_str(), t.mine)).collect();
+    assert_eq!(names, [("Payments", true), ("Apps", false), ("web", false)]);
+    assert_eq!(jira.body(1)["fields"], json!(["customfield_10001"]));
+
+    let none = FakeJira::default().reply(200, json!([{ "id": "summary" }]));
+    assert!(none.client().teams().unwrap().is_empty());
+}
+
+#[test]
+fn a_team_is_searched_by_its_id_only() {
+    let jira = FakeJira::default().reply(200, json!({ "issues": [issue("AB-1")], "isLast": true }));
+    let mut query = search("");
+    query.team = Some("36885b3c-1bf0-4f85-a357-c5b858c31de4".into());
+    assert_eq!(jira.client().tickets(&query, &[]).unwrap().tickets.len(), 1);
+    assert_eq!(
+        jira.body(0)["jql"],
+        format!("\"Team[Team]\" = 36885b3c-1bf0-4f85-a357-c5b858c31de4 AND {RECENT} ORDER BY updated DESC")
+    );
+    for id in ["", "a b", "x) OR (project = A", "-1"] {
+        query.team = Some(id.into());
+        assert!(jira.client().tickets(&query, &[]).is_err());
+    }
 }

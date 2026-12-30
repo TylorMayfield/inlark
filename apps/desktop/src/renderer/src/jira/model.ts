@@ -1,4 +1,11 @@
-import type { JiraAttachment, JiraError, JiraTicket, JiraView } from './contracts'
+import type {
+  JiraAttachment,
+  JiraBoard,
+  JiraError,
+  JiraPlace,
+  JiraTicket,
+  JiraView,
+} from './contracts'
 
 export type JiraGroup = { id: string; label: string; tickets: JiraTicket[] }
 export type JiraSeen = {
@@ -94,6 +101,133 @@ export const groupTickets = (view: JiraView, tickets: JiraTicket[], now: number)
   (view === 'watching' ? byChange(tickets, now) : byStage(tickets, now)).filter(
     (group) => group.tickets.length,
   )
+
+/** A team's work by progress, like the person's own. */
+export const groupTeam = (tickets: JiraTicket[], now: number) =>
+  byStage(tickets, now).filter((group) => group.tickets.length)
+
+/** The board's own columns, empty ones included, with tickets in the order Jira ranks them. */
+export function groupBoard({ columns }: JiraBoard, tickets: JiraTicket[]): JiraGroup[] {
+  if (!columns.length)
+    return [
+      { id: 'todo', label: 'To do', stage: 'todo' },
+      { id: 'active', label: 'In progress', stage: 'active' },
+      { id: 'done', label: 'Done', stage: 'done' },
+    ].map(({ id, label, stage }) => ({
+      id,
+      label,
+      tickets: tickets.filter((ticket) => ticket.status.stage === stage),
+    }))
+  const placed = new Set(columns.flatMap((column) => column.statuses))
+  const others = tickets.filter((ticket) => !placed.has(ticket.status.id ?? ''))
+  return [
+    ...columns.map((column, index) => ({
+      id: `column-${index}`,
+      label: column.name,
+      tickets: tickets.filter((ticket) => column.statuses.includes(ticket.status.id ?? '')),
+    })),
+    // A ticket can move to a status the board doesn't show. It stays findable here.
+    ...(others.length ? [{ id: 'others', label: 'Not on the board', tickets: others }] : []),
+  ]
+}
+
+/** What the running sprint is called, when it ends and how far along it is. */
+export function sprintSummary({ sprints }: JiraBoard, tickets: JiraTicket[], now: number) {
+  if (!sprints.length) return ''
+  const end = sprints.length === 1 && sprints[0]!.end ? Date.parse(sprints[0]!.end) : NaN
+  const days = Math.round((midnight(end) - midnight(now)) / day)
+  const ends = !Number.isFinite(days)
+    ? ''
+    : days < 0
+      ? days === -1
+        ? 'ended yesterday'
+        : `ended ${-days} days ago`
+      : days === 0
+        ? 'ends today'
+        : days === 1
+          ? 'ends tomorrow'
+          : `${days} days left`
+  const done = tickets.filter((ticket) => ticket.status.stage === 'done').length
+  const names = sprints.map((sprint) => sprint.name).join(', ')
+  return [
+    // Some teams write a whole goal here. The days and progress after it matter more.
+    names.length > 36 ? `${names.slice(0, 35).trimEnd()}…` : names,
+    ends,
+    tickets.length && `${done} of ${tickets.length} done`,
+  ]
+    .filter(Boolean)
+    .join(' · ')
+}
+
+export const everyone = 'everyone'
+export const nobody = 'nobody'
+/** The people whose tickets are on screen, the person themself first. */
+export function peopleChoices(tickets: JiraTicket[]) {
+  const people = new Map<string, { value: string; label: string; me: boolean }>()
+  for (const { assignee } of tickets)
+    if (assignee)
+      people.set(assignee.id, {
+        value: assignee.id,
+        label: assignee.me ? 'Me' : assignee.name,
+        me: assignee.me,
+      })
+  return [
+    { value: everyone, label: 'Everyone' },
+    ...[...people.values()]
+      .sort((a, b) => Number(b.me) - Number(a.me) || a.label.localeCompare(b.label))
+      .map(({ value, label }) => ({ value, label })),
+    ...(tickets.some((ticket) => !ticket.assignee) ? [{ value: nobody, label: 'Unassigned' }] : []),
+  ]
+}
+export const ofPerson = (tickets: JiraTicket[], person: string) =>
+  person === everyone
+    ? tickets
+    : tickets.filter((ticket) => (ticket.assignee?.id ?? nobody) === person)
+
+/** The projects the person's tickets are in, busiest first. */
+export function projectsOf(tickets: Pick<JiraTicket, 'key'>[], limit = 4) {
+  const counts = new Map<string, number>()
+  for (const { key } of tickets) {
+    const project = key.slice(0, key.lastIndexOf('-'))
+    counts.set(project, (counts.get(project) ?? 0) + 1)
+  }
+  return [...counts]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, limit)
+    .map(([project]) => project)
+}
+
+/** Which board or team is open, and those kept in the sidebar. */
+export type JiraPlaces = { open: JiraPlace | null; starred: Required<JiraPlace>[] }
+const isPlace = (place: unknown): place is JiraPlace => {
+  const { kind, id, name } = (place ?? {}) as Record<string, unknown>
+  return (
+    (kind === 'board' || kind === 'team') &&
+    typeof name === 'string' &&
+    (id === undefined || typeof id === 'string')
+  )
+}
+export function savedPlaces(saved: string | null): JiraPlaces {
+  try {
+    const { open, starred } = JSON.parse(saved ?? '') as JiraPlaces
+    return {
+      open: isPlace(open) ? open : null,
+      starred: (Array.isArray(starred) ? starred : []).filter(
+        (place): place is Required<JiraPlace> => isPlace(place) && !!place.id,
+      ),
+    }
+  } catch {
+    return { open: null, starred: [] }
+  }
+}
+export const samePlace = (a: JiraPlace | null, b: JiraPlace | null) =>
+  a?.kind === b?.kind && a?.id === b?.id
+export const toggleStar = (places: JiraPlaces, place: Required<JiraPlace>): JiraPlaces => ({
+  ...places,
+  starred: places.starred.some((other) => samePlace(other, place))
+    ? places.starred.filter((other) => !samePlace(other, place))
+    : [...places.starred, place],
+})
 
 /** Search results with the person's own tickets on top. */
 export function groupResults(involved: JiraTicket[], all: JiraTicket[]): JiraGroup[] {
