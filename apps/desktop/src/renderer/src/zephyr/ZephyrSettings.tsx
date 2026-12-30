@@ -16,16 +16,16 @@ const tones = {
 /** Zephyr in Settings → Integrations, below the Jira connection it builds on. */
 export function ZephyrSettings() {
   const id = useId()
-  const { key, account, ready } = useZephyrKey()
+  const { key, account, opening, ready } = useZephyrKey()
   // Loading the projects is also what shows whether the saved key still works.
   const projects = useProjects(ready)
   const [editing, setEditing] = useState(false)
   const [leaving, setLeaving] = useState(false)
   const failure = key.error ?? (ready ? projects.error : null)
-  const elsewhere = !!account && !!key.data && !ready
+  const elsewhere = !!account && !!key.data && !opening && !ready
   const health = elsewhere
     ? ({ tone: 'problem', label: 'Needs a new key' } as const)
-    : jiraHealth(ready, failure, key.isPending || (!!ready && projects.isPending))
+    : jiraHealth(ready, failure, key.isPending || opening || (!!ready && projects.isPending))
   const [pill, dot] = tones[health.tone]
   return (
     <section

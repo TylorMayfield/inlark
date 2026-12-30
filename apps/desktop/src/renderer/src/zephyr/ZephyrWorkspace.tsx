@@ -41,11 +41,11 @@ import '../jira/jira.css'
 import './zephyr.css'
 
 export function ZephyrWorkspace({ active, openJira }: { active: boolean; openJira: () => void }) {
-  const { jira, key, account, ready } = useZephyrKey()
+  const { jira, key, account, opening, ready } = useZephyrKey()
   const { view, replacing, setReplacing } = useZephyr()
   const jiraTab = useJira()
   const Screen = view === 'library' ? ZephyrLibraryScreen : Connected
-  if (jira.isPending || key.isPending)
+  if (jira.isPending || key.isPending || opening)
     return <div className="jira" role="status" aria-label="Opening Zephyr" />
   const cause = jira.error ?? key.error
   if (cause && jiraError(cause).kind !== 'signIn')

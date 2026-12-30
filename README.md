@@ -69,7 +69,8 @@ directly.
   cycles of your projects, and all test cases by folder, with search and filters. Record results for a test or its steps, write what happened, comment,
   and open linked tickets. Write and edit test cases, create test cycles and fill them with tests, log a
   run of any test, and see everyone's runs of the last two weeks. It works with Zephyr Cloud (formerly Zephyr Scale), needs a connected
-  Jira, and has its own key, added there or in Settings → Integrations. Zephyr Squad and Zephyr
+  Jira, and has its own key, added there or in Settings → Integrations. Tests are kept on your computer so the tab opens right
+  away, until you disconnect Zephyr or change your Jira account. Zephyr Squad and Zephyr
   Essential use other APIs and aren't supported.
 - Create Projects for a connected Gmail account and link conversations from
   the reader. A project stores local links, not email bodies. Unlinking or

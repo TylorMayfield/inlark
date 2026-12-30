@@ -1,8 +1,17 @@
-import { QueryClient, useQuery } from '@tanstack/react-query'
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react'
+import { QueryClient, useQuery, type QueryFilters } from '@tanstack/react-query'
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
 import type { JiraAccount } from '../jira/contracts'
 import { jiraError } from '../jira/model'
-import { useJiraAccount } from '../jira/runtime'
+import { useJira, useJiraAccount } from '../jira/runtime'
 import type {
   ZephyrCaseDetail,
   ZephyrCycle,
@@ -16,6 +25,7 @@ import type {
 } from './contracts'
 import { recordLast, type ZephyrFilters } from './library'
 import { addTest, chosenProjects, replaceTest } from './model'
+import { SavedZephyr } from './saved'
 
 const stored = (key: string) => {
   try {
@@ -53,6 +63,7 @@ export type ZephyrForm =
   | { kind: 'fill'; cycle: { key: string; name: string } }
   | { kind: 'run'; test?: { key: string; name: string } }
 
+const ownerOf = (account: JiraAccount) => `${account.site}:${account.id}`
 const projectsKey = (account: JiraAccount) => `zephyr-projects:${account.site}:${account.id}`
 
 /** Zephyr limits how often it may be asked, so lists are renewed calmly. */
@@ -65,17 +76,33 @@ const showsProject =
     Array.isArray(queryKey[3]) && queryKey[3].includes(project)
 
 function useZephyrState(services: ZephyrServices) {
-  // Like tickets, tests are company data and stay in memory only.
   const [client] = useState(
     () =>
       new QueryClient({
         defaultOptions: {
           queries: {
-            gcTime: 30 * 60_000,
+            // Coming back to something read before shows it at once, however long ago that was.
+            gcTime: Infinity,
             retry: (count, cause) => count < 1 && jiraError(cause).kind === 'network',
           },
         },
       }),
+  )
+  const [saved] = useState(() => new SavedZephyr(client))
+  /** The account whose saved tests were brought back. */
+  const [opened, setOpened] = useState('')
+  const openSaved = useCallback(
+    (owner: string) => void saved.open(owner).then(() => setOpened(owner)),
+    [saved],
+  )
+  const forget = useCallback(
+    /** Whose tests may stay, if they are the ones that are here. */
+    (owner?: string) => {
+      if (owner && saved.holds(owner)) return
+      void saved.clear()
+      setOpened('')
+    },
+    [saved],
   )
   const [view, showView] = useState<ZephyrView>(() => {
     const last = stored('zephyr-view')
@@ -132,7 +159,7 @@ function useZephyrState(services: ZephyrServices) {
   )
   const connected = useCallback(
     (key: { site: string } | null) => {
-      client.removeQueries({ predicate: (query) => query.queryKey[0] !== 'key' })
+      forget()
       openCycle('')
       openFolder('')
       setFilters({})
@@ -140,40 +167,51 @@ function useZephyrState(services: ZephyrServices) {
       setReplacing(false)
       client.setQueryData(['key'], key)
     },
-    [client, openCycle],
+    [client, forget, openCycle],
+  )
+  /**
+   * Changes what is shown without calling it new: only one test in it is, and the rest is as old as
+   * it was.
+   */
+  const patch = useCallback(
+    <T,>(filters: QueryFilters, change: (data: T | undefined) => T | undefined) => {
+      for (const { queryKey, state } of client.getQueryCache().findAll(filters))
+        client.setQueryData<T>(queryKey, change, { updatedAt: state.dataUpdatedAt })
+    },
+    [client],
   )
   /** Shows a confirmed change everywhere at once. */
   const changed = useCallback(
     (site: string, test: ZephyrTestDetail) => {
       client.setQueryData(['test', site, test.id], test)
-      client.setQueriesData<ZephyrTestList>(
+      patch<ZephyrTestList>(
         { queryKey: ['mine'] },
         (list) => list && { ...list, tests: replaceTest(list.tests, test) },
       )
-      client.setQueriesData<ZephyrTestList>(
+      patch<ZephyrTestList>(
         { queryKey: ['recent'] },
         (list) => list && { ...list, tests: replaceTest(list.tests, test) },
       )
-      client.setQueriesData<ZephyrCycleTests>(
+      patch<ZephyrCycleTests>(
         { queryKey: ['cycle'] },
         (list) => list && { ...list, tests: replaceTest(list.tests, test) },
       )
-      client.setQueriesData<ZephyrLibrary>(
+      patch<ZephyrLibrary>(
         { queryKey: ['library'] },
         (list) => list && { ...list, cases: list.cases.map((item) => recordLast(item, test)) },
       )
-      client.setQueryData<ZephyrCaseDetail>(
-        ['case', site, test.case],
+      patch<ZephyrCaseDetail>(
+        { queryKey: ['case', site, test.case] },
         (item) => item && { ...recordLast(item, test), runs: replaceTest(item.runs, test) },
       )
     },
-    [client],
+    [client, patch],
   )
   /** Shows a saved or new test case everywhere at once. */
   const caseSaved = useCallback(
     (site: string, detail: ZephyrCaseDetail) => {
       client.setQueryData(['case', site, detail.key], detail)
-      client.setQueriesData<ZephyrLibrary>(
+      patch<ZephyrLibrary>(
         { queryKey: ['library'], predicate: showsProject(detail.project) },
         (list) => {
           if (!list) return list
@@ -187,15 +225,15 @@ function useZephyrState(services: ZephyrServices) {
         },
       )
     },
-    [client],
+    [client, patch],
   )
   const cycleCreated = useCallback(
     (cycle: ZephyrCycle) =>
-      client.setQueriesData<ZephyrCycleList>(
+      patch<ZephyrCycleList>(
         { queryKey: ['cycles'], predicate: showsProject(cycle.project) },
         (list) => list && { ...list, cycles: [...list.cycles, cycle] },
       ),
-    [client],
+    [patch],
   )
   /** Tests were added to a cycle, which changes what is to run. */
   const cycleFilled = useCallback(() => {
@@ -206,21 +244,24 @@ function useZephyrState(services: ZephyrServices) {
   const runLogged = useCallback(
     (site: string, test: ZephyrTestDetail) => {
       changed(site, test)
-      client.setQueriesData<ZephyrTestList>(
+      patch<ZephyrTestList>(
         { queryKey: ['recent'], predicate: showsProject(test.project) },
         (list) => (list && test.ended ? { ...list, tests: addTest(list.tests, test) } : list),
       )
-      client.setQueryData<ZephyrCaseDetail>(
-        ['case', site, test.case],
+      patch<ZephyrCaseDetail>(
+        { queryKey: ['case', site, test.case] },
         (item) => item && { ...item, runs: addTest(item.runs, test) },
       )
       void client.invalidateQueries({ queryKey: ['cycle'] })
       void client.invalidateQueries({ queryKey: ['mine'] })
     },
-    [client, changed],
+    [client, changed, patch],
   )
   return useMemo(
     () => ({
+      opened,
+      openSaved,
+      forget,
       editing,
       setEditing,
       form,
@@ -256,6 +297,9 @@ function useZephyrState(services: ZephyrServices) {
       changed,
     }),
     [
+      opened,
+      openSaved,
+      forget,
       editing,
       form,
       onlyMine,
@@ -295,9 +339,23 @@ export function ZephyrProvider({
   services: ZephyrServices
   children: ReactNode
 }) {
-  return (
-    <ZephyrContext.Provider value={useZephyrState(services)}>{children}</ZephyrContext.Provider>
+  const zephyr = useZephyrState(services)
+  const { forget } = zephyr
+  // Watches who is signed in to Jira without asking, which would read the credential store early.
+  const jira = useJira()
+  const { data: account } = useQuery(
+    { queryKey: ['account'], queryFn: jira.services.status, enabled: false, gcTime: Infinity },
+    jira.client,
   )
+  const owner = account === undefined ? undefined : account && ownerOf(account)
+  const before = useRef<typeof owner>(undefined)
+  useEffect(() => {
+    if (owner === undefined || owner === before.current) return
+    // Someone else's tests, or nobody's, are not kept.
+    if (owner === null || before.current) forget(owner ?? undefined)
+    before.current = owner
+  }, [owner, forget])
+  return <ZephyrContext.Provider value={zephyr}>{children}</ZephyrContext.Provider>
 }
 
 export function useZephyr() {
@@ -308,19 +366,27 @@ export function useZephyr() {
 
 /** The saved key, and the Jira account it works with. */
 export function useZephyrKey() {
-  const { client, services } = useZephyr()
+  const { client, services, opened, openSaved } = useZephyr()
   const jira = useJiraAccount()
   const key = useQuery(
     { queryKey: ['key'], queryFn: services.status, staleTime: Infinity, gcTime: Infinity },
     client,
   )
   const account = jira.data ?? null
+  const matching = account && key.data?.site === account.site ? account : null
+  const owner = matching && ownerOf(matching)
+  const opening = !!owner && opened !== owner
+  useEffect(() => {
+    if (opening) openSaved(owner)
+  }, [opening, owner, openSaved])
   return {
     jira,
     key,
     account,
+    /** Both are there and belong together, and the tests saved here are still being read. */
+    opening,
     /** Set once both are there and belong together. */
-    ready: account && key.data?.site === account.site ? account : null,
+    ready: opening ? null : matching,
   }
 }
 

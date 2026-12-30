@@ -1,5 +1,8 @@
 import type { JiraPerson, JiraTicket } from '../jira/contracts'
 
+// Lists, cycles, test cases and runs are also kept on disk. When their shape changes, raise the
+// version in saved.ts.
+
 export type ZephyrOutcome = 'todo' | 'active' | 'pass' | 'fail' | 'blocked' | 'other'
 export type ZephyrStatus = { id: number; name: string; outcome: ZephyrOutcome }
 export type ZephyrProject = { key: string; name: string | null; mine: boolean }

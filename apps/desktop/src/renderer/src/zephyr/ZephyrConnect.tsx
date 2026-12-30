@@ -163,7 +163,7 @@ export function ZephyrDisconnect({
         setProblem('')
       }}
       title="Disconnect Zephyr?"
-      description="inlark forgets your Zephyr key. Jira stays connected, and nothing changes in Zephyr."
+      description="inlark forgets your Zephyr key and the tests saved on this computer. Jira stays connected, and nothing changes in Zephyr."
     >
       {problem && (
         <p role="alert" className="mb-3 text-xs text-danger">

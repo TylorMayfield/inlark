@@ -266,7 +266,14 @@ Zephyr has no "assigned to me" filter and limits requests. Each chosen project i
 once, then asked only for what changed (`updatedAfter`), and read in full again every hour because
 changes don't mention deleted tests. Projects too large for that are read for a shorter period,
 which the list says. After a "too many requests" answer nothing is sent until the pause is over.
-Lists refresh every 10 minutes while the tab is open. Everything is held in memory only.
+Lists refresh every 10 minutes while the tab is open. The native client
+holds everything in memory only.
+
+`zephyr/saved.ts` keeps the last answers (lists, opened cycles, test cases and runs) in IndexedDB, as
+mail does, so the tab opens with them and renews them in the background. They keep their age, so
+nothing is asked again before it is due. They belong to one Jira site and account, and are deleted
+when Zephyr is disconnected, its key is replaced, or Jira is signed out or changes account. Anything
+older than 30 days is dropped. Raise its `version` when the shape of a kept answer changes.
 
 "All tests" (`zephyr/library.rs`) reads test cases the same way, at most 20,000 for each project,
 and says when there are more. How a test case last went comes from the runs that "My tests" already
