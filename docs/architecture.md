@@ -223,6 +223,11 @@ same name are treated as one: `fixVersion = "name"` finds its tickets in every p
 `Client::releases` collects the list from recently changed tickets, because Jira has no list across
 projects, and typing a name also asks Jira for older ones.
 
+Teams that name a release differently are joined by the person, never automatically. `releases.ts`
+keeps these bundles in local storage by account and suggests likely ones; Jira is not changed. A
+bundle is identified by its first release, so stars and links to any of its releases lead to it. If
+Jira no longer knows one of the names, the others are still shown and the missing one is named.
+
 A ticket's branches and pull requests come from `/rest/dev-status`, which Jira's own pages use but
 Atlassian doesn't document, so it can change without notice. The summary names each code host by
 the key the detail request needs; GitHub's isn't always `GitHub`. A refusal there is shown beside the ticket and

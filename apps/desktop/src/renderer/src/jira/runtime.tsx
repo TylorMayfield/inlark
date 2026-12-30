@@ -20,6 +20,15 @@ import {
   type JiraRefresh,
   type JiraSeen,
 } from './model'
+import {
+  changeBundle,
+  keepApart,
+  movePlaces,
+  resolvePlace,
+  savedBundles,
+  type JiraBundle,
+  type JiraBundles,
+} from './releases'
 
 type Pages = { pages: JiraTicketPage[]; pageParams: unknown[] }
 
@@ -60,6 +69,7 @@ function readSeen(account: JiraAccount): JiraSeen {
 }
 
 const placesKey = (account: JiraAccount) => `jira-places:${account.site}:${account.id}`
+const bundlesKey = (account: JiraAccount) => `jira-releases:${account.site}:${account.id}`
 
 const views: readonly string[] = ['mine', 'watching', 'reported'] satisfies JiraView[]
 
@@ -131,14 +141,50 @@ function useJiraState(services: JiraServices) {
     },
     [placesFor],
   )
+  const [bundles, setBundles] = useState<{ account: string; value: JiraBundles }>()
+  const bundlesFor = useCallback(
+    (account: JiraAccount) =>
+      bundles?.account === bundlesKey(account)
+        ? bundles.value
+        : savedBundles(stored(bundlesKey(account))),
+    [bundles],
+  )
+  const saveBundles = useCallback((account: JiraAccount, value: JiraBundles) => {
+    setBundles({ account: bundlesKey(account), value })
+    store(bundlesKey(account), JSON.stringify(value))
+  }, [])
+  /** Combines releases, or separates them again when fewer than two are left. */
+  const combine = useCallback(
+    (account: JiraAccount, before: string[], next: JiraBundle, offered: string[]) => {
+      const value = changeBundle(bundlesFor(account), before, next, offered)
+      saveBundles(account, value)
+      changePlaces(account, (places) => movePlaces(places, value, before, next.releases))
+    },
+    [bundlesFor, saveBundles, changePlaces],
+  )
+  /** Stops suggesting that these are one release. Each list is one entry's names. */
+  const separate = useCallback(
+    (account: JiraAccount, parts: string[][]) =>
+      saveBundles(
+        account,
+        parts.reduce(
+          (value, names, index) => keepApart(value, names, parts.slice(index + 1).flat()),
+          bundlesFor(account),
+        ),
+      ),
+    [bundlesFor, saveBundles],
+  )
   /** Opens a board, a team or the list of either. Null goes back to the person's own lists. */
   const setPlace = useCallback(
     (account: JiraAccount, open: JiraPlace | null) => {
-      changePlaces(account, (before) => ({ ...before, open }))
+      changePlaces(account, (before) => ({
+        ...before,
+        open: open && resolvePlace(bundlesFor(account), open),
+      }))
       setSearch('')
       select('')
     },
-    [changePlaces],
+    [changePlaces, bundlesFor],
   )
   const star = useCallback(
     (account: JiraAccount, place: Required<JiraPlace>) =>
@@ -208,6 +254,9 @@ function useJiraState(services: JiraServices) {
       placesFor,
       setPlace,
       star,
+      bundlesFor,
+      combine,
+      separate,
       selected,
       select,
       search,
@@ -233,6 +282,9 @@ function useJiraState(services: JiraServices) {
       placesFor,
       setPlace,
       star,
+      bundlesFor,
+      combine,
+      separate,
       selected,
       search,
       openOnly,

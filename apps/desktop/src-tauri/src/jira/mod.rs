@@ -75,8 +75,8 @@ pub struct TicketQuery {
     #[serde(default)]
     pub sprints: Vec<String>,
     pub team: Option<String>,
-    /// By name, which finds the release in every project that has one called this.
-    pub release: Option<String>,
+    /// The names a release goes by. Each is found in every project that has one called this.
+    pub release: Option<Vec<String>>,
     #[serde(default)]
     pub text: String,
     /// Narrows a search to tickets assigned to, reported by or watched by the person.
@@ -124,6 +124,7 @@ const TEAM_PAGES: usize = 3;
 /// What is left in a release only means something once all of it is counted.
 const RELEASE_PAGES: usize = 5;
 const UPCOMING_PAGES: usize = 3;
+const RELEASE_NAMES: usize = 20;
 /// A ticket rarely has code in more than one place, such as GitHub and Bitbucket.
 const CODE_HOSTS: usize = 4;
 const RECENT: &str = "(statusCategory != Done OR updated >= -14d)";
@@ -694,8 +695,8 @@ impl Client<'_> {
             format!("sprint in ({})", sprints.join(", "))
         };
         let mut all = TicketPage {
-            tickets: Vec::new(),
             next: query.page.clone(),
+            ..TicketPage::default()
         };
         for _ in 0..BOARD_PAGES {
             let mut request = Request::get(format!("/rest/software/1.0/board/{id}/issue"))
@@ -870,18 +871,32 @@ impl Client<'_> {
 
     fn release_tickets(
         &self,
-        name: &str,
+        names: &[String],
         query: &TicketQuery,
         changed: &[u64],
     ) -> Result<TicketPage> {
-        let jql = format!("fixVersion = {} ORDER BY updated DESC", release_name(name)?);
+        let gone =
+            || Error::other("This release was renamed or removed, or you don’t have access to it.");
+        if names.is_empty() || names.len() > RELEASE_NAMES {
+            return Err(gone());
+        }
+        let mut quoted = names
+            .iter()
+            .map(|name| release_name(name))
+            .collect::<Result<Vec<_>>>()?;
+        let mut missing = Vec::new();
         let mut all = TicketPage {
-            tickets: Vec::new(),
             next: query.page.clone(),
+            ..TicketPage::default()
         };
-        for _ in 0..RELEASE_PAGES {
+        let mut pages = 0;
+        while pages < RELEASE_PAGES {
+            let jql = format!(
+                "fixVersion in ({}) ORDER BY updated DESC",
+                quoted.join(", ")
+            );
             let mut body = json!({ "jql": jql, "maxResults": LIST_PAGE, "fields": LIST_FIELDS });
-            if let Some(page) = all.next.take() {
+            if let Some(page) = &all.next {
                 body["nextPageToken"] = json!(page);
             }
             if !changed.is_empty() {
@@ -889,20 +904,41 @@ impl Client<'_> {
             }
             let response =
                 self.send(Request::json(Method::POST, "/rest/api/3/search/jql", body))?;
-            // Jira refuses a name that no release has.
+            // Jira refuses a name that no release has. One of several must not hide the others.
             if response.status == 400 {
-                return Err(Error::other(
-                    "This release was renamed or removed, or you don’t have access to it.",
-                ));
+                if quoted.len() < 2 || !missing.is_empty() {
+                    return Err(gone());
+                }
+                let mut found = Vec::new();
+                for (name, value) in names.iter().zip(quoted) {
+                    let response = self.send(Request::json(
+                        Method::POST,
+                        "/rest/api/3/search/jql",
+                        json!({ "jql": format!("fixVersion = {value}"), "maxResults": 1, "fields": ["project"] }),
+                    ))?;
+                    if response.status == 400 {
+                        missing.push(name.clone());
+                    } else {
+                        response.check()?;
+                        found.push(value);
+                    }
+                }
+                if found.is_empty() || missing.is_empty() {
+                    return Err(gone());
+                }
+                quoted = found;
+                continue;
             }
             response.check()?;
             let page = model::ticket_page(&response.json()?, &self.connection);
             all.tickets.extend(page.tickets);
             all.next = page.next;
+            pages += 1;
             if all.next.is_none() {
                 break;
             }
         }
+        all.missing = missing;
         Ok(all)
     }
 

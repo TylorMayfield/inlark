@@ -36,7 +36,12 @@ export type JiraReleaseName = JiraRelease & {
   /** It has tickets assigned to or reported by the person. */
   mine: boolean
 }
-export type JiraTicketPage = { tickets: JiraTicket[]; next: string | null }
+export type JiraTicketPage = {
+  tickets: JiraTicket[]
+  next: string | null
+  /** Release names that were asked for but that Jira doesn't have any more. */
+  missing?: string[]
+}
 
 /** A node of Jira's document format. Everything in it comes from other people. */
 export type JiraNode = {
@@ -130,7 +135,8 @@ export type JiraQuery = {
   /** Of the board: only what is in these. */
   sprints?: string[]
   team?: string
-  release?: string
+  /** The names a release goes by. */
+  release?: string[]
   text?: string
   /** Only tickets assigned to, reported by or watched by the person. */
   involved?: boolean

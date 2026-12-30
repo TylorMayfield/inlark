@@ -348,7 +348,7 @@ describe('Jira releases', () => {
   ]
 
   it('shows a release by project, with work left first and finished work folded', () => {
-    const groups = groupRelease(tickets, 'Spring', [], '', now)
+    const groups = groupRelease(tickets, ['Spring'], [], '', now)
     expect(outline(groups)).toEqual([
       ['Billing', ['PAY-1']],
       ['Shop', ['SHOP-3', 'SHOP-2']],
@@ -360,13 +360,15 @@ describe('Jira releases', () => {
       [1, 1, 1],
     ])
     expect(groups.map(({ note }) => note)).toEqual(['', '', expect.stringMatching(/^Released /)])
-    expect(releaseSummary(tickets, 'Spring', true, now)).toMatch(/^Due .+ · 2 of 5 done · 1 late$/)
-    expect(releaseSummary(tickets, 'Spring', false, now)).toContain('2 of the latest 5 done')
+    expect(releaseSummary(tickets, ['Spring'], true, now)).toMatch(
+      /^Due .+ · 2 of 5 done · 1 late$/,
+    )
+    expect(releaseSummary(tickets, ['Spring'], false, now)).toContain('2 of the latest 5 done')
   })
 
   it('unfolds one project, and keeps the open ticket in view once it is done', () => {
     const shown = (unfolded: string[], keep: string) =>
-      groupRelease(tickets, 'Spring', unfolded, keep, now).flatMap((group) =>
+      groupRelease(tickets, ['Spring'], unfolded, keep, now).flatMap((group) =>
         group.tickets.map(({ key }) => key),
       )
     expect(shown(['APP'], '')).toEqual(['PAY-1', 'SHOP-3', 'SHOP-2', 'APP-1'])

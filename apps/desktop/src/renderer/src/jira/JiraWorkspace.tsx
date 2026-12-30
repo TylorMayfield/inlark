@@ -1,11 +1,12 @@
-import { Button, ContextMenuTarget, EmptyState, Notice, Select } from '@inlark/ui'
-import { ExternalLink, Eye, Search, Ticket, X } from '@inlark/ui/icons'
+import { Button, ContextMenuTarget, EmptyState, IconButton, Notice, Select } from '@inlark/ui'
+import { ExternalLink, Eye, Layers, Search, Ticket, X } from '@inlark/ui/icons'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { copyContextText } from '../ContextMenus'
 import { MailListLoading } from '../LoadingStates'
 import { shortDate } from '../mail-date'
 import { ScreenHeader } from '../ScreenHeader'
 import type { JiraAccount, JiraError, JiraPlace, JiraTicket, JiraView } from './contracts'
+import { JiraCombine } from './JiraCombine'
 import { JiraConnect } from './JiraConnect'
 import { JiraDirectory } from './JiraDirectory'
 import { jiraViews } from './JiraNavigation'
@@ -29,6 +30,7 @@ import {
 } from './model'
 import type { JiraGroup } from './model'
 import { useBoard, useSettled, useTickets } from './queries'
+import { bundleOf, listNames } from './releases'
 import { useJira, useJiraAccount } from './runtime'
 import { current as running, sprintSteps } from './sprints'
 import { PriorityMark, StatusMark } from './StatusMark'
@@ -117,6 +119,9 @@ function Tickets({
   const [person, setPerson] = useState(everyone)
   /** Projects of a release whose finished tickets are shown too. */
   const [unfolded, setUnfolded] = useState<string[]>([])
+  const [combining, setCombining] = useState(false)
+  const bundle =
+    place?.kind === 'release' ? bundleOf(jira.bundlesFor(account), place.id) : undefined
   const board = useBoard(place?.kind === 'board' ? place.id : undefined)
   const [sprint, setSprint] = useState(running)
   const sprints = useSprints(board.data && place?.id)
@@ -128,7 +133,7 @@ function Tickets({
     place?.kind === 'board'
       ? { board: place.id, sprints: shown?.sprints ?? [] }
       : place?.kind === 'release'
-        ? { release: place.id }
+        ? { release: bundle?.releases ?? [place.id] }
         : place
           ? { team: place.id }
           : { view },
@@ -148,7 +153,9 @@ function Tickets({
   // Someone whose last ticket left the list can't keep the rest hidden.
   const chosen = people.some((choice) => choice.value === person) ? person : everyone
   const columns = place?.kind === 'board' && !searching
-  const release = place?.kind === 'release' && !searching ? place.id : undefined
+  const release =
+    place?.kind === 'release' && !searching ? (bundle?.releases ?? [place.id]) : undefined
+  const missing = (release && listed.data?.pages[0]?.missing) || []
   const parts =
     release && loaded
       ? groupRelease(ofPerson(listed.tickets ?? [], chosen), release, unfolded, selected, now)
@@ -189,7 +196,13 @@ function Tickets({
       '\u00a0'
     )
   ) : release ? (
-    (loaded && releaseSummary(listed.tickets ?? [], release, whole, now)) || '\u00a0'
+    // Without room for one line it breaks between the parts, not inside "1 late".
+    (loaded &&
+      releaseSummary(listed.tickets ?? [], release, whole, now)
+        .split(' · ')
+        .map((part) => part.replaceAll(' ', '\u00a0'))
+        .join(' · ')) ||
+    '\u00a0'
   ) : whole && (place || view === 'mine') ? (
     digest(listed.tickets ?? [], now)
   ) : undefined
@@ -299,6 +312,16 @@ function Tickets({
       <section aria-label={title} className="jira-list">
         <ScreenHeader title={title} subtitle={subtitle} bordered={false}>
           <JiraRefresh updatedAt={main.dataUpdatedAt} fetching={fetching}>
+            {release && (
+              <IconButton
+                label={bundle ? 'Change combined releases' : 'Combine with other releases'}
+                aria-pressed={!!bundle}
+                className="jira-watch"
+                onClick={() => setCombining(true)}
+              >
+                <Layers size={15} aria-hidden />
+              </IconButton>
+            )}
             {place && !searching && <JiraStar account={account} place={place} />}
           </JiraRefresh>
         </ScreenHeader>
@@ -387,6 +410,16 @@ function Tickets({
             }
           >
             {failure.message}
+          </Notice>
+        )}
+        {missing.length > 0 && (
+          <Notice
+            layout="bar"
+            tone="warning"
+            action={{ label: 'Change', run: () => setCombining(true) }}
+          >
+            {listNames(missing)} {missing.length > 1 ? 'were' : 'was'} renamed or removed in Jira.
+            The rest is shown.
           </Notice>
         )}
         <div
@@ -511,6 +544,9 @@ function Tickets({
           )}
         </div>
       </section>
+      {combining && place && (
+        <JiraCombine account={account} offered={[place.id]} close={() => setCombining(false)} />
+      )}
       <div className="jira-reader">
         {selected ? (
           <TicketView

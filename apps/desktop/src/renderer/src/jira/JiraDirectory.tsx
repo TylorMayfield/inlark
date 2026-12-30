@@ -1,9 +1,10 @@
 import { Button, EmptyState, Notice } from '@inlark/ui'
-import { Kanban, Package, Search, Users, X } from '@inlark/ui/icons'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Kanban, Layers, Package, Search, Users, X } from '@inlark/ui/icons'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { MailListLoading } from '../LoadingStates'
 import { ScreenHeader } from '../ScreenHeader'
-import type { JiraAccount, JiraPlace, JiraReleaseName } from './contracts'
+import type { JiraAccount, JiraPlace } from './contracts'
+import { JiraCombine } from './JiraCombine'
 import { JiraStar } from './JiraStar'
 import { jiraError, projectsOf, releaseDay, releaseSections } from './model'
 import {
@@ -15,6 +16,15 @@ import {
   useTeams,
   useTickets,
 } from './queries'
+import {
+  bundleOf,
+  listNames,
+  releaseEntries,
+  releasePlace,
+  suggestBundles,
+  type JiraMatch,
+  type JiraReleaseEntry,
+} from './releases'
 import { useJira } from './runtime'
 
 type Entry = { place: Required<JiraPlace>; about?: string | null }
@@ -120,6 +130,12 @@ function Teams({ account, active }: { account: JiraAccount; active: boolean }) {
   )
 }
 
+const reasons: Record<JiraMatch, string> = {
+  name: 'Their names are nearly the same.',
+  version: 'They have the same version number.',
+  day: 'They are due on the same day.',
+}
+
 function Releases({ account, active }: { account: JiraAccount; active: boolean }) {
   const [typed, setTyped] = useState('')
   const text = useSettled(typed.trim())
@@ -127,19 +143,24 @@ function Releases({ account, active }: { account: JiraAccount; active: boolean }
   const names = useReleaseNames(text)
   const now = Date.now()
   const match = typed.trim().toLowerCase()
-  const known = releases.data ?? []
+  const jira = useJira()
+  const bundles = jira.bundlesFor(account)
+  const [combining, setCombining] = useState<string[] | null>(null)
+  const known = releaseEntries(releases.data ?? [], bundles)
+  const suggestion = match ? undefined : suggestBundles(known, bundles)[0]
   const { mine, others, out } = releaseSections(
     known.filter(
-      ({ name, projects }) =>
-        name.toLowerCase().includes(match) ||
+      ({ name, parts, projects }) =>
+        [name, ...parts].some((item) => item.toLowerCase().includes(match)) ||
         projects.some((project) => project.toLowerCase().includes(match)),
     ),
     now,
   )
-  const listed = new Set([...mine, ...others, ...out].map(({ name }) => name))
-  const entry = (release: JiraReleaseName): Entry => ({
-    place: { kind: 'release', id: release.name, name: release.name },
+  const listed = new Set([...mine, ...others, ...out].map(({ id }) => id))
+  const entry = (release: JiraReleaseEntry): Entry => ({
+    place: { kind: 'release', id: release.id, name: release.name },
     about: [
+      release.parts.length > 1 && `${release.parts.length} combined`,
       release.projects.length > 2
         ? `${release.projects.length} projects`
         : release.projects.join(', '),
@@ -149,41 +170,88 @@ function Releases({ account, active }: { account: JiraAccount; active: boolean }
       .join(' · '),
   })
   return (
-    <Directory
-      account={account}
-      active={active}
-      title="Releases"
-      subtitle="Projects that use the same release name are shown together"
-      find="Find a release or project"
-      icon={Package}
-      typed={typed}
-      setTyped={setTyped}
-      loaded={!!releases.data && !(match && !listed.size && names.isLoading)}
-      failure={releases.error}
-      retry={() => void releases.refetch()}
-      sections={[
-        { id: 'mine', label: 'With your tickets', entries: mine.map(entry) },
-        {
-          id: 'others',
-          label: mine.length ? 'Also coming up' : 'Coming up',
-          entries: others.map(entry),
-        },
-        { id: 'out', label: 'Recently released', entries: out.map(entry) },
-        {
-          id: 'names',
-          label: 'More matches',
-          entries: match
-            ? [...new Set(names.data)]
-                .filter((name) => !listed.has(name) && name.toLowerCase().includes(match))
-                .map((name): Entry => ({ place: { kind: 'release', id: name, name } }))
-            : [],
-        },
-      ]}
-      nothing={[
-        'No releases yet',
-        'A release shows up here once a ticket has it as its fix version in Jira.',
-      ]}
-    />
+    <>
+      <Directory
+        account={account}
+        active={active && !combining}
+        title="Releases"
+        subtitle="What goes out together, across projects"
+        find="Find a release or project"
+        icon={Package}
+        typed={typed}
+        setTyped={setTyped}
+        loaded={!!releases.data && !(match && !listed.size && names.isLoading)}
+        failure={releases.error}
+        retry={() => void releases.refetch()}
+        sections={[
+          { id: 'mine', label: 'With your tickets', entries: mine.map(entry) },
+          {
+            id: 'others',
+            label: mine.length ? 'Also coming up' : 'Coming up',
+            entries: others.map(entry),
+          },
+          { id: 'out', label: 'Recently released', entries: out.map(entry) },
+          {
+            id: 'names',
+            label: 'More matches',
+            entries: match
+              ? [...new Set(names.data)]
+                  .filter(
+                    (name) =>
+                      name.toLowerCase().includes(match) &&
+                      !listed.has(releasePlace(bundles, name).id) &&
+                      // A combined release is one entry, however many of its names match.
+                      (bundleOf(bundles, name)?.releases.find((part) =>
+                        names.data?.includes(part),
+                      ) ?? name) === name,
+                  )
+                  .map((name): Entry => ({ place: releasePlace(bundles, name) }))
+              : [],
+          },
+        ]}
+        nothing={[
+          'No releases yet',
+          'A release shows up here once a ticket has it as its fix version in Jira.',
+        ]}
+        actions={
+          <Button size="small" onClick={() => setCombining([])}>
+            <Layers size={13} aria-hidden /> Combine
+          </Button>
+        }
+        hint={
+          suggestion && (
+            <div className="jira-suggestion" role="note">
+              <Layers size={15} aria-hidden />
+              <p>
+                <strong>{listNames(suggestion.entries.map(({ name }) => name))}</strong> could be
+                one release. {reasons[suggestion.reason]}
+              </p>
+              <Button
+                size="small"
+                onClick={() => setCombining(suggestion.entries.flatMap(({ parts }) => parts))}
+              >
+                Combine…
+              </Button>
+              <Button
+                size="small"
+                variant="ghost"
+                onClick={() =>
+                  jira.separate(
+                    account,
+                    suggestion.entries.map(({ parts }) => parts),
+                  )
+                }
+              >
+                Keep separate
+              </Button>
+            </div>
+          )
+        }
+      />
+      {combining && (
+        <JiraCombine account={account} offered={combining} close={() => setCombining(null)} />
+      )}
+    </>
   )
 }
 
@@ -202,6 +270,8 @@ function Directory({
   sections,
   nothing,
   more,
+  actions,
+  hint,
 }: {
   account: JiraAccount
   active: boolean
@@ -217,6 +287,9 @@ function Directory({
   sections: Section[]
   nothing: [string, string]
   more?: { loading: boolean; load: () => void }
+  actions?: ReactNode
+  /** Shown above the entries once they are loaded. */
+  hint?: ReactNode
 }) {
   const jira = useJira()
   const field = useRef<HTMLInputElement>(null)
@@ -245,7 +318,9 @@ function Directory({
 
   return (
     <section aria-label={title} className="jira-directory">
-      <ScreenHeader title={title} subtitle={subtitle} bordered={false} />
+      <ScreenHeader title={title} subtitle={subtitle} bordered={false}>
+        {actions}
+      </ScreenHeader>
       <form
         role="search"
         className="jira-search"
@@ -326,6 +401,7 @@ function Directory({
                 description={typed.trim() ? 'Try fewer letters.' : nothing[1]}
               />
             )}
+        {loaded && hint}
         {loaded &&
           shown.map((section) => (
             <section key={section.id} aria-labelledby={`jira-places-${section.id}`}>

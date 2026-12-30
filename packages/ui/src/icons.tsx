@@ -62,6 +62,7 @@ import {
   LockKeyholeOpenIcon as LockOpenGlyph,
   LockKeyholeIcon as LockGlyph,
   KanbanIcon as KanbanGlyph,
+  Layers01Icon as LayersGlyph,
   PackageIcon as PackageGlyph,
   Mail as MailGlyph,
   MailMinus01Icon as MailMinusGlyph,
@@ -216,6 +217,7 @@ export const Square = icon(SquareGlyph)
 export const SquarePen = icon(SquarePenGlyph)
 export const Star = icon(StarGlyph)
 export const Kanban = icon(KanbanGlyph)
+export const Layers = icon(LayersGlyph)
 export const Package = icon(PackageGlyph)
 export const Users = icon(UsersGlyph)
 export const Sun = icon(SunGlyph)

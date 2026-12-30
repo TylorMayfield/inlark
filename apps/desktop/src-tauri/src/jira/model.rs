@@ -85,6 +85,8 @@ pub struct ReleaseName {
 pub struct TicketPage {
     pub tickets: Vec<Ticket>,
     pub next: Option<String>,
+    /// Release names that were asked for but that Jira doesn't have any more.
+    pub missing: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -371,6 +373,7 @@ pub(super) fn ticket_page(value: &Value, connection: &Connection) -> TicketPage 
             .filter_map(|issue| ticket(issue, connection))
             .collect(),
         next: next_page(value),
+        missing: Vec::new(),
     }
 }
 

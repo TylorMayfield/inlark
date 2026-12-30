@@ -60,7 +60,7 @@ directly.
 - Follow your Jira Cloud tickets in the Jira tab: what's assigned to you, what you watch,
   and what you reported. Images show inside descriptions, comments and attachments. Open any board as columns, with its running sprint, or see what a
   team is working on, and star the ones you use to keep them in the sidebar. See everything in a
-  release across projects, with what is done and what is left. Search every ticket, comment, change status, link tickets,
+  release across projects, with what is done and what is left, and combine releases that teams name differently. Search every ticket, comment, change status, link tickets,
   open or copy the GitHub branch with a ticket's code,
   edit labels, watch, and assign tickets to yourself. Add your Atlassian API key there or in Settings → Integrations;
   it is kept in your system's credential store. Creating tickets and @mentions aren't supported yet.

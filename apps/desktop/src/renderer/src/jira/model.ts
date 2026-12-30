@@ -15,7 +15,7 @@ export type JiraReleaseGroup = JiraGroup & {
   done: number
   total: number
   folded: number
-  /** Where this project differs from the release as a whole. */
+  /** What this project calls the release, and where it differs from the rest. */
   note: string
 }
 export type JiraSeen = {
@@ -141,21 +141,26 @@ export function groupBoard({ columns }: JiraBoard, tickets: JiraTicket[]): JiraG
   ]
 }
 
-const sameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
-const releaseOf = (tickets: JiraTicket[], name: string) => {
+/** What tickets say about a release, by the names it goes by. */
+const releaseOf = (tickets: JiraTicket[], names: string[]) => {
+  const wanted = names.map((name) => name.toLowerCase())
   const parts = tickets.flatMap((ticket) =>
-    ticket.releases.filter((release) => sameName(release.name, name)),
+    ticket.releases.filter((release) => wanted.includes(release.name.toLowerCase())),
   )
   const ahead = parts.filter((release) => !release.released)
   const dates = (ahead.length ? ahead : parts).flatMap(({ date }) => date ?? []).sort()
   return {
+    names: [...new Set(parts.map((release) => release.name))],
     released: parts.length > 0 && !ahead.length,
     date: (ahead.length ? dates[0] : dates.at(-1)) ?? null,
   }
 }
 
 /** When a release goes out, or did. */
-export function releaseDay({ date, released }: Omit<JiraRelease, 'name'>, now: number) {
+export function releaseDay(
+  { date, released }: Pick<JiraRelease, 'date' | 'released'>,
+  now: number,
+) {
   const time = date ? dueDay(date) : NaN
   if (!Number.isFinite(time)) return released ? 'Released' : ''
   const days = Math.round((time - midnight(now)) / day)
@@ -172,11 +177,16 @@ export function releaseDay({ date, released }: Omit<JiraRelease, 'name'>, now: n
 }
 
 /** How far along a release is, over all its projects. */
-export function releaseSummary(tickets: JiraTicket[], name: string, whole: boolean, now: number) {
+export function releaseSummary(
+  tickets: JiraTicket[],
+  names: string[],
+  whole: boolean,
+  now: number,
+) {
   const done = tickets.filter((ticket) => ticket.status.stage === 'done').length
   const late = tickets.filter((ticket) => dueLabel(ticket, now)?.tone === 'late').length
   return [
-    releaseDay(releaseOf(tickets, name), now),
+    releaseDay(releaseOf(tickets, names), now),
     tickets.length &&
       (whole
         ? `${done} of ${tickets.length} done`
@@ -190,7 +200,7 @@ export function releaseSummary(tickets: JiraTicket[], name: string, whole: boole
 /** A release by project, those with work left first. `keep` stays visible once it is done. */
 export function groupRelease(
   tickets: JiraTicket[],
-  name: string,
+  names: string[],
   unfolded: string[],
   keep: string,
   now: number,
@@ -200,7 +210,7 @@ export function groupRelease(
     const id = ticket.key.slice(0, ticket.key.lastIndexOf('-'))
     projects.set(id, [...(projects.get(id) ?? []), ticket])
   }
-  const whole = releaseDay(releaseOf(tickets, name), now)
+  const whole = releaseDay(releaseOf(tickets, names), now)
   return [...projects]
     .map(([id, all]) => {
       const [active, todo, done] = byStage(all, now).map((group) => group.tickets) as [
@@ -209,7 +219,8 @@ export function groupRelease(
         JiraTicket[],
       ]
       const shown = unfolded.includes(id) ? done : done.filter((ticket) => ticket.key === keep)
-      const own = releaseDay(releaseOf(all, name), now)
+      const own = releaseOf(all, names)
+      const day = releaseDay(own, now)
       return {
         id,
         label: all[0]!.project || id,
@@ -217,7 +228,9 @@ export function groupRelease(
         done: done.length,
         total: all.length,
         folded: done.length - shown.length,
-        note: own === whole ? '' : own,
+        note: [names.length > 1 && own.names.join(', '), day !== whole && day]
+          .filter(Boolean)
+          .join(' · '),
       }
     })
     .sort(
@@ -227,8 +240,8 @@ export function groupRelease(
 }
 
 /** Releases to pick from: what is coming up by date, then what went out lately. */
-export function releaseSections(releases: JiraReleaseName[], now: number) {
-  const byDate = (direction: 1 | -1) => (a: JiraReleaseName, b: JiraReleaseName) =>
+export function releaseSections<T extends JiraReleaseName>(releases: T[], now: number) {
+  const byDate = (direction: 1 | -1) => (a: T, b: T) =>
     Number(!a.date) - Number(!b.date) ||
     direction * (a.date ?? '').localeCompare(b.date ?? '') ||
     a.name.localeCompare(b.name, undefined, { numeric: true })

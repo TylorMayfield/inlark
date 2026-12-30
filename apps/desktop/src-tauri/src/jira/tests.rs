@@ -933,7 +933,7 @@ fn a_release_is_read_whole_from_every_project() {
         .reply(200, json!({ "nextPageToken": "two", "issues": [planned("Shop", json!([{ "name": "2.0 \"Fox\"", "released": false }]))] }))
         .reply(200, json!({ "isLast": true, "issues": [issue("CD-2")] }));
     let query = TicketQuery {
-        release: Some("2.0 \"Fox\"".into()),
+        release: Some(vec!["2.0 \"Fox\"".into()]),
         ..search("")
     };
     let page = jira.client().tickets(&query, &[7]).unwrap();
@@ -942,7 +942,7 @@ fn a_release_is_read_whole_from_every_project() {
     assert_eq!(page.tickets[0].releases[0].name, "2.0 \"Fox\"");
     assert_eq!(
         jira.body(0)["jql"],
-        r#"fixVersion = "2.0 \"Fox\"" ORDER BY updated DESC"#
+        r#"fixVersion in ("2.0 \"Fox\"") ORDER BY updated DESC"#
     );
     assert_eq!(jira.body(1)["nextPageToken"], "two");
     assert_eq!(jira.body(1)["reconcileIssues"], json!([7]));
@@ -960,7 +960,7 @@ fn a_release_name_cannot_change_the_query() {
 fn a_renamed_release_says_so() {
     let jira = FakeJira::default().reply(400, json!({ "errorMessages": ["no such value"] }));
     let query = TicketQuery {
-        release: Some("Gone".into()),
+        release: Some(vec!["Gone".into()]),
         ..search("")
     };
     let error = jira.client().tickets(&query, &[]).unwrap_err();
@@ -976,5 +976,30 @@ fn finds_releases_by_name_without_the_quotes_jira_adds() {
     assert_eq!(
         jira.client().suggestions("fixVersion", "s").unwrap(),
         ["Spring", "2.0 \"Fox\""]
+    );
+}
+
+#[test]
+fn a_renamed_release_does_not_hide_those_combined_with_it() {
+    let page = json!({ "isLast": true, "issues": [issue("AB-1")] });
+    let jira = FakeJira::default()
+        .reply(400, json!({}))
+        .reply(200, page.clone())
+        .reply(400, json!({}))
+        .reply(200, page);
+    let query = TicketQuery {
+        release: Some(vec!["App 2.1".into(), "Web 2.1".into()]),
+        ..search("")
+    };
+    let page = jira.client().tickets(&query, &[]).unwrap();
+    assert_eq!(page.tickets.len(), 1);
+    assert_eq!(page.missing, ["Web 2.1"]);
+    assert_eq!(
+        jira.body(0)["jql"],
+        r#"fixVersion in ("App 2.1", "Web 2.1") ORDER BY updated DESC"#
+    );
+    assert_eq!(
+        jira.body(3)["jql"],
+        r#"fixVersion in ("App 2.1") ORDER BY updated DESC"#
     );
 }
