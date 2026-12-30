@@ -229,6 +229,12 @@ fn person(value: &Value, connection: &Connection) -> Option<Person> {
     })
 }
 
+pub(super) fn people(value: &Value, connection: &Connection) -> Vec<Person> {
+    list(&value["values"])
+        .filter_map(|value| person(value, connection))
+        .collect()
+}
+
 pub(super) fn ticket(value: &Value, connection: &Connection) -> Option<Ticket> {
     let fields = &value["fields"];
     let key = text(&value["key"])?;

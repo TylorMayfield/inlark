@@ -229,6 +229,28 @@ A comment whose result is unknown is reported as unconfirmed and never retried
 automatically. Service-desk comments default to an internal note because plain comments
 are visible to customers.
 
+## Zephyr
+
+The Zephyr tab builds on the Jira connection, which says who the person is and what ticket and
+account ids stand for. `src-tauri/src/zephyr` owns every request. The key is kept in the system
+credential store with the Jira site it belongs to, and is only sent to SmartBear's four regional
+hosts; the one that knows the company's projects is found when the key is added.
+
+Zephyr has no "assigned to me" filter and limits requests. Each chosen project is therefore read
+once, then asked only for what changed (`updatedAfter`), and read in full again every hour because
+changes don't mention deleted tests. Projects too large for that are read for a shorter period,
+which the list says. After a "too many requests" answer nothing is sent until the pause is over.
+Lists refresh every 10 minutes while the tab is open. Everything is held in memory only.
+
+Zephyr replaces all steps of a test at once. `Client::set_steps` reads them first, checks that the
+step is still the one the person saw, and sends the others back unchanged. Comments and results are
+HTML in Zephyr and plain text here; text with formatting is shown but can't be changed, so nothing
+is lost. A change whose result is unknown is reported as unconfirmed and never repeated. Unsaved
+text stays in local storage.
+
+The addresses behind "Open in browser" are not documented by Zephyr; `zephyr::page` is the only
+place that builds them.
+
 ## Enforced checks and remaining work
 
 Run `pnpm test:architecture` for dependency checks. They also run in `pnpm test` and CI.

@@ -95,6 +95,7 @@ import {
   Star as StarGlyph,
   Sun as SunGlyph,
   TerminalIcon as TerminalGlyph,
+  TestTube01Icon as TestTubeGlyph,
   Ticket01Icon as TicketGlyph,
   Trash2 as Trash2Glyph,
   Undo2 as Undo2Glyph,
@@ -209,6 +210,7 @@ export const Kanban = icon(KanbanGlyph)
 export const Users = icon(UsersGlyph)
 export const Sun = icon(SunGlyph)
 export const Terminal = icon(TerminalGlyph)
+export const TestTube = icon(TestTubeGlyph)
 export const Trash2 = icon(Trash2Glyph)
 export const Undo2 = icon(Undo2Glyph)
 export const Ticket = icon(TicketGlyph)

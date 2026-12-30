@@ -164,6 +164,9 @@ import type { CalendarRequest } from '../../calendar'
 const JiraWorkspace = lazyScreen(() =>
   import('../../jira/JiraWorkspace').then((m) => m.JiraWorkspace),
 )
+const ZephyrWorkspace = lazyScreen(() =>
+  import('../../zephyr/ZephyrWorkspace').then((m) => m.ZephyrWorkspace),
+)
 const ContactsDirectory = lazyScreen(() =>
   import('../../ContactsDirectory').then((m) => m.ContactsDirectory),
 )
@@ -257,6 +260,7 @@ export function MailWorkspace({
   const showProjects = panel === 'projects'
   const showContacts = panel === 'contacts'
   const showJira = panel === 'jira'
+  const showZephyr = panel === 'zephyr'
   const showDrafts = panel === 'drafts'
   const catchUpOpen = panel === 'catch-up'
   const messageList = useRef<HTMLDivElement>(null)
@@ -371,6 +375,7 @@ export function MailWorkspace({
     !showProjects &&
     !showContacts &&
     !showJira &&
+    !showZephyr &&
     !showFollowUps &&
     !showOutbox &&
     !catchUpOpen &&
@@ -927,6 +932,7 @@ export function MailWorkspace({
     showProjects,
     showContacts,
     showJira,
+    showZephyr,
     showDrafts,
     showOutbox,
     showFollowUps,
@@ -2027,6 +2033,7 @@ export function MailWorkspace({
     !showProjects &&
     !showContacts &&
     !showJira &&
+    !showZephyr &&
     !(showDrafts && !compose) &&
     !catchUpOpen
   const refreshButton = (
@@ -2336,6 +2343,11 @@ export function MailWorkspace({
               />
             ) : showJira ? (
               <JiraWorkspace active={!settingsOpen && !calendarOpen && !sidebar.open} />
+            ) : showZephyr ? (
+              <ZephyrWorkspace
+                active={!settingsOpen && !calendarOpen && !sidebar.open}
+                openJira={() => openPanel('jira')}
+              />
             ) : showContacts ? (
               <ContactsDirectory
                 gmailAccountId={provider === 'gmail' ? managed.id : undefined}
@@ -2684,6 +2696,7 @@ export function MailWorkspace({
           !showProjects &&
           !showContacts &&
           !showJira &&
+          !showZephyr &&
           !showDrafts &&
           !showOutbox &&
           !showFollowUps && (
