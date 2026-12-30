@@ -66,7 +66,7 @@ export function groupCycles(cycles: ZephyrCycle[]): ZephyrCycleGroup[] {
   ].filter((group) => group.cycles.length)
 }
 
-const matches = (text: string, ...fields: (string | undefined)[]) => {
+export const matches = (text: string, ...fields: (string | undefined)[]) => {
   const all = fields.join(' ').toLowerCase()
   return text
     .toLowerCase()

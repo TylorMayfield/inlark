@@ -1,10 +1,20 @@
 import { describe, expect, it, vi } from 'vitest'
 import type {
+  ZephyrCase,
   ZephyrCycle,
+  ZephyrFolder,
   ZephyrOutcome,
   ZephyrStep,
   ZephyrTest,
 } from '../apps/desktop/src/renderer/src/zephyr/contracts'
+import {
+  filterCases,
+  libraryRows,
+  options,
+  places,
+  recordLast,
+  within,
+} from '../apps/desktop/src/renderer/src/zephyr/library'
 import {
   chosenProjects,
   digest,
@@ -172,6 +182,115 @@ describe('Zephyr projects', () => {
     expect(chosenProjects(many, '["C","GONE"]')).toEqual(['C'])
     for (const broken of ['["GONE"]', '{', '7'])
       expect(chosenProjects([project('A', true)], broken)).toEqual(['A'])
+  })
+})
+
+describe('All Zephyr tests', () => {
+  const folder = (id: number, parent: number | null, name: string, index = 0): ZephyrFolder => ({
+    id,
+    parent,
+    name,
+    index,
+    project: 'SHOP',
+  })
+  const item = (key: string, change: Partial<ZephyrCase> = {}): ZephyrCase => ({
+    key,
+    name: `Name of ${key}`,
+    project: 'SHOP',
+    folder: null,
+    state: 'Approved',
+    priority: null,
+    labels: [],
+    owner: null,
+    last: null,
+    lastAt: null,
+    ...change,
+  })
+  const folders = [
+    folder(2, 1, 'Cards'),
+    folder(3, null, 'Account', 1),
+    folder(1, null, 'Checkout'),
+  ]
+  const cases = [
+    item('SHOP-T10', { folder: 2, labels: ['smoke', 'slow'], last: status('fail') }),
+    item('SHOP-T2', { folder: 2, labels: ['smoke'], last: status('pass') }),
+    item('SHOP-T3', { folder: 1 }),
+    item('SHOP-T4', { state: 'Draft' }),
+  ]
+
+  it('lists folders below the one they are in, and counts what is inside', () => {
+    const all = places(folders, cases)
+    expect(all.map(({ path, depth, count }) => [path, depth, count])).toEqual([
+      ['Checkout', 0, 3],
+      ['Checkout / Cards', 1, 2],
+      ['Account', 0, 0],
+      ['No folder', 0, 1],
+    ])
+    expect([...within(all, 'folder:1')!]).toEqual(['folder:1', 'folder:2'])
+    expect([...within(all, 'none:SHOP')!]).toEqual(['none:SHOP'])
+    expect(within(all, 'folder:gone')).toBeNull()
+  })
+
+  it('never loses a test case, whatever the folders look like', () => {
+    const odd = [folder(1, 2, 'A'), folder(2, 1, 'B'), folder(3, 99, 'C')]
+    const inside = [1, 2, 3, null].map((id, index) => item(`SHOP-T${index}`, { folder: id }))
+    const other = item('APP-T1', { project: 'APP' })
+    const all = places(odd, [...inside, other])
+    const rows = libraryRows(all, [...inside, other])
+    expect(rows.filter((row) => 'item' in row)).toHaveLength(5)
+    expect(all.filter(({ depth }) => !depth).map(({ key, count }) => [key, count])).toEqual([
+      ['project:APP', 1],
+      ['project:SHOP', 4],
+    ])
+  })
+
+  it('shows test cases under their folder in the order of their numbers', () => {
+    const rows = libraryRows(places(folders, cases), cases)
+    expect(rows.map((row) => ('item' in row ? row.item.key : row.place.path))).toEqual([
+      'Checkout',
+      'SHOP-T3',
+      'Checkout / Cards',
+      'SHOP-T2',
+      'SHOP-T10',
+      'No folder',
+      'SHOP-T4',
+    ])
+  })
+
+  it('combines words, filters and a folder', () => {
+    const find = (...rest: [string, Parameters<typeof filterCases>[2], (string | null)?]) =>
+      filterCases(
+        cases,
+        rest[0],
+        rest[1],
+        rest[2] ? within(places(folders, cases), rest[2]) : null,
+      ).map(({ key }) => key)
+    expect(find('smoke t10', {})).toEqual(['SHOP-T10'])
+    expect(find('', { last: ['fail', 'pass'], label: ['slow'] })).toEqual(['SHOP-T10'])
+    expect(find('', { last: ['todo'] }, 'folder:1')).toEqual(['SHOP-T3'])
+    expect(find('', { label: [''] })).toEqual(['SHOP-T3', 'SHOP-T4'])
+  })
+
+  it('offers what there is to choose, and keeps a choice that matches nothing', () => {
+    expect(options(cases, 'last').map(({ value, count }) => [value, count])).toEqual([
+      ['fail', 1],
+      ['pass', 1],
+      ['todo', 2],
+    ])
+    expect(options(cases, 'label', ['old']).map(({ label, count }) => [label, count])).toEqual([
+      ['old', 0],
+      ['slow', 1],
+      ['smoke', 2],
+      ['No label', 2],
+    ])
+  })
+
+  it('shows a new result, unless a later one is known', () => {
+    const ran = test('SHOP-T2', 'fail', { ended: '2026-12-05T00:00:00Z' })
+    expect(recordLast(item('SHOP-T2'), ran).last?.outcome).toBe('fail')
+    const later = item('SHOP-T2', { last: status('pass'), lastAt: '2026-12-09T00:00:00Z' })
+    expect(recordLast(later, ran)).toBe(later)
+    expect(recordLast(item('SHOP-T3'), ran).last).toBeNull()
   })
 })
 

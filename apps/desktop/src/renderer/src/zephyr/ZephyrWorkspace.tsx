@@ -1,34 +1,16 @@
-import {
-  Button,
-  ContextMenuTarget,
-  Dropdown,
-  EmptyState,
-  IconButton,
-  MenuCheckboxItem,
-  Notice,
-} from '@inlark/ui'
-import {
-  ArrowLeft,
-  ChevronDown,
-  ExternalLink,
-  List,
-  RefreshCw,
-  Search,
-  TestTube,
-  X,
-} from '@inlark/ui/icons'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { ContextMenuTarget, EmptyState, IconButton, Notice } from '@inlark/ui'
+import { ArrowLeft, ExternalLink, List, Search, TestTube } from '@inlark/ui/icons'
+import { useEffect, useRef } from 'react'
 import { copyContextText } from '../ContextMenus'
 import type { JiraAccount } from '../jira/contracts'
 import { JiraConnectForm } from '../jira/JiraConnect'
-import { jiraError, updatedLabel } from '../jira/model'
+import { jiraError } from '../jira/model'
 import { useJira } from '../jira/runtime'
 import { MailListLoading } from '../LoadingStates'
 import { shortDate } from '../mail-date'
 import { ScreenHeader } from '../ScreenHeader'
-import type { ZephyrCycle, ZephyrFailed, ZephyrProject, ZephyrTest } from './contracts'
+import type { ZephyrCycle, ZephyrFailed, ZephyrTest } from './contracts'
 import {
-  canAddProject,
   digest,
   filterCycles,
   filterTests,
@@ -41,14 +23,16 @@ import { OutcomeMark } from './OutcomeMark'
 import { useCycle, useCycles, useMyTests, useProjects, useZephyr, useZephyrKey } from './runtime'
 import { TestView } from './TestView'
 import { ZephyrConnect } from './ZephyrConnect'
+import { ZephyrLibraryScreen } from './ZephyrLibrary'
+import { FilterField, pressAction, ProjectPicker, Refresh, useShortcuts } from './ZephyrTools'
 import '../jira/jira.css'
 import './zephyr.css'
 
-const shortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl K'
-
 export function ZephyrWorkspace({ active, openJira }: { active: boolean; openJira: () => void }) {
   const { jira, key, account, ready } = useZephyrKey()
-  const { replacing, setReplacing } = useZephyr()
+  const { view, replacing, setReplacing } = useZephyr()
+  const jiraTab = useJira()
+  const Screen = view === 'library' ? ZephyrLibraryScreen : Connected
   if (jira.isPending || key.isPending)
     return <div className="jira" role="status" aria-label="Opening Zephyr" />
   const cause = jira.error ?? key.error
@@ -81,11 +65,15 @@ export function ZephyrWorkspace({ active, openJira }: { active: boolean; openJir
           </JiraConnectForm>
         </div>
       ) : ready && !replacing ? (
-        <Connected
+        <Screen
           key={account.site + account.id}
           account={account}
           active={active}
-          openJira={openJira}
+          openTicket={(key) => {
+            jiraTab.setSearch('')
+            jiraTab.select(key)
+            openJira()
+          }}
         />
       ) : (
         <ZephyrConnect
@@ -109,14 +97,13 @@ export function ZephyrWorkspace({ active, openJira }: { active: boolean; openJir
 function Connected({
   account,
   active,
-  openJira,
+  openTicket,
 }: {
   account: JiraAccount
   active: boolean
-  openJira: () => void
+  openTicket: (key: string) => void
 }) {
   const zephyr = useZephyr()
-  const jira = useJira()
   const { view, cycle: cycleKey, openCycle, selected, select, filter, setFilter } = zephyr
   const root = useRef<HTMLDivElement>(null)
   const list = useRef<HTMLDivElement>(null)
@@ -169,54 +156,16 @@ function Connected({
     select('')
     requestAnimationFrame(() => row?.focus())
   }
-  const keys = useRef<(event: KeyboardEvent) => void>(() => undefined)
-  useLayoutEffect(() => {
-    keys.current = (event) => {
-      if (!active || event.defaultPrevented || event.isComposing) return
-      const target = event.target instanceof Element ? event.target : null
-      if (target?.closest('dialog, [role="dialog"], [role="menu"], [role="listbox"]')) return
-      const modified = event.metaKey || event.ctrlKey
-      const key = event.key.toLowerCase()
-      const typing = !!target?.closest('input, textarea, select, [contenteditable]')
-      const focusFilter = modified
-        ? !event.shiftKey && !event.altKey && (key === 'k' || key === 'f')
-        : key === '/' && !typing
-      if (focusFilter) {
-        event.preventDefault()
-        field.current?.focus()
-        field.current?.select()
-        return
-      }
-      if (modified || event.altKey || event.shiftKey || typing) return
-      if (key === 'escape') {
-        if (!selected && !filter && !cycleKey) return
-        event.preventDefault()
-        if (selected) closeTest()
-        else if (filter) setFilter('')
-        else openCycle('')
-      } else if (key === 'j' || key === 'k') {
-        event.preventDefault()
-        step(key === 'j' ? 1 : -1)
-      } else if (key === 'r') {
-        event.preventDefault()
-        if (!event.repeat) zephyr.refreshNow()
-      } else {
-        const action = { s: 'result', c: 'comment', o: 'open' }[key]
-        if (!action || event.repeat || !selected) return
-        const control = root.current?.querySelector<HTMLElement>(`[data-zephyr-action="${action}"]`)
-        if (!control) return
-        event.preventDefault()
-        control.focus()
-        if (action === 'comment') control.scrollIntoView({ block: 'nearest' })
-        else control.click()
-      }
-    }
+  useShortcuts(active, field, (key, event) => {
+    if (key === 'escape') {
+      if (selected) closeTest()
+      else if (filter) setFilter('')
+      else if (cycleKey) openCycle('')
+      else return false
+    } else if (key === 'j' || key === 'k') step(key === 'j' ? 1 : -1)
+    else return !!selected && pressAction(root.current, key, event)
+    return true
   })
-  useEffect(() => {
-    const listener = (event: KeyboardEvent) => keys.current(event)
-    window.addEventListener('keydown', listener)
-    return () => window.removeEventListener('keydown', listener)
-  }, [])
   useEffect(() => {
     if (selected)
       list.current?.querySelector(`[data-row="${selected}"]`)?.scrollIntoView({ block: 'nearest' })
@@ -245,48 +194,12 @@ function Connected({
         </ScreenHeader>
         {cycleKey && view === 'cycles' && all.length > 0 && <Progress tests={all} />}
         <div className="jira-tools">
-          <div className="jira-search">
-            <Search size={14} aria-hidden />
-            <input
-              ref={field}
-              type="text"
-              aria-label={choosing ? 'Filter test cycles' : 'Filter tests'}
-              placeholder={choosing ? 'Filter test cycles' : 'Filter tests'}
-              title={shortcut}
-              value={filter}
-              maxLength={200}
-              spellCheck={false}
-              onChange={(event) => setFilter(event.currentTarget.value)}
-              onKeyDown={(event) => {
-                if (event.nativeEvent.isComposing) return
-                if (event.key === 'Escape') {
-                  event.preventDefault()
-                  event.stopPropagation()
-                  if (filter) setFilter('')
-                  else event.currentTarget.blur()
-                } else if (event.key === 'ArrowDown') {
-                  event.preventDefault()
-                  list.current?.querySelector<HTMLElement>('[data-row]')?.focus()
-                } else if (event.key === 'Enter' && tests[0]) {
-                  event.preventDefault()
-                  select(tests[0].id)
-                }
-              }}
-            />
-            {filter && (
-              <button
-                type="button"
-                className="jira-clear"
-                aria-label="Clear filter"
-                onClick={() => {
-                  setFilter('')
-                  field.current?.focus()
-                }}
-              >
-                <X size={14} aria-hidden />
-              </button>
-            )}
-          </div>
+          <FilterField
+            field={field}
+            label={choosing ? 'Filter test cycles' : 'Filter tests'}
+            enter={() => tests[0] && select(tests[0].id)}
+            down={() => list.current?.querySelector<HTMLElement>('[data-row]')?.focus()}
+          />
           {!cycleKey && projects.data && projects.chosen && (
             <ProjectPicker
               account={account}
@@ -414,11 +327,7 @@ function Connected({
             preview={all.find((test) => test.id === selected)}
             account={account}
             close={closeTest}
-            openTicket={(key) => {
-              jira.setSearch('')
-              jira.select(key)
-              openJira()
-            }}
+            openTicket={openTicket}
           />
         ) : (
           shown > 0 && (
@@ -438,92 +347,6 @@ function Connected({
         )}
       </div>
     </div>
-  )
-}
-
-function Refresh({ updatedAt, fetching }: { updatedAt: number; fetching: boolean }) {
-  const { refreshNow } = useZephyr()
-  const [, tick] = useState(0)
-  useEffect(() => {
-    const timer = setInterval(() => tick((count) => count + 1), 20_000)
-    return () => clearInterval(timer)
-  }, [])
-  return (
-    <div className="jira-refresh">
-      {updatedAt > 0 && (
-        <span className="zephyr-updated" title="Refreshes every 10 minutes while open">
-          {updatedLabel(updatedAt, Date.now())}
-        </span>
-      )}
-      <IconButton
-        label={fetching ? 'Refreshing…' : 'Refresh (R)'}
-        disabled={fetching}
-        onClick={refreshNow}
-      >
-        <RefreshCw
-          size={15}
-          className={fetching ? 'motion-safe:animate-spin' : undefined}
-          aria-hidden
-        />
-      </IconButton>
-    </div>
-  )
-}
-
-function ProjectPicker({
-  account,
-  projects,
-  chosen,
-  large,
-}: {
-  account: JiraAccount
-  projects: ZephyrProject[]
-  chosen: string[]
-  /** Nothing is chosen yet, so this is the next thing to do. */
-  large: boolean
-}) {
-  const { chooseProjects } = useZephyr()
-  return (
-    <Dropdown
-      className="max-h-80"
-      trigger={
-        <Button variant={large ? 'primary' : 'default'} className="zephyr-projects">
-          <span className="truncate">
-            {!chosen.length
-              ? 'Choose projects'
-              : chosen.length < 3
-                ? chosen.join(', ')
-                : `${chosen.length} projects`}
-          </span>
-          <ChevronDown size={12} aria-hidden />
-        </Button>
-      }
-    >
-      <div className="px-2.5 py-1.75 text-[11px] text-muted">
-        {canAddProject(chosen) ? 'Show tests from' : 'Up to 10 projects can be shown'}
-      </div>
-      {projects.map(({ key, name }) => {
-        const on = chosen.includes(key)
-        return (
-          <MenuCheckboxItem
-            key={key}
-            checked={on}
-            onCheckedChange={() => {
-              // The last one stays, because without any there is nothing to show.
-              if (on ? chosen.length > 1 : canAddProject(chosen))
-                chooseProjects(
-                  account,
-                  on ? chosen.filter((item) => item !== key) : [...chosen, key],
-                )
-            }}
-          >
-            <span className="truncate">
-              {name ?? key} {name && <span className="text-faint">{key}</span>}
-            </span>
-          </MenuCheckboxItem>
-        )
-      })}
-    </Dropdown>
   )
 }
 

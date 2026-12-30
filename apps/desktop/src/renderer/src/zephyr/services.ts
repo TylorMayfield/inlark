@@ -11,6 +11,8 @@ export function createZephyrServices(invoke: Invoke): ZephyrServices {
     mine: (projects) => invoke('zephyr_mine', { projects }),
     cycles: (projects) => invoke('zephyr_cycles', { projects }),
     cycle: (key) => invoke('zephyr_cycle', { key }),
+    library: (projects) => invoke('zephyr_library', { projects }),
+    case: (key) => invoke('zephyr_case', { key }),
     test: (id) => invoke('zephyr_test', { id }),
     result: (id, status) => invoke('zephyr_result', { id, status }),
     comment: (id, text) => invoke('zephyr_comment', { id, text }),

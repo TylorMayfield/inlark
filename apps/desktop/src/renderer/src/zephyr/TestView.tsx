@@ -2,7 +2,7 @@ import { Avatar, Button, Dropdown, IconButton, MenuItem, Notice } from '@inlark/
 import { ArrowLeft, Check, ChevronDown, ExternalLink, UserRound } from '@inlark/ui/icons'
 import { useMutation } from '@tanstack/react-query'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { JiraAccount } from '../jira/contracts'
+import type { JiraAccount, JiraTicket } from '../jira/contracts'
 import { jiraError } from '../jira/model'
 import { StatusMark } from '../jira/StatusMark'
 import { LoadingState } from '../LoadingStates'
@@ -183,29 +183,11 @@ export function TestView({
                       />
                     )}
                   </section>
-                  {(detail.tickets.length > 0 || detail.hiddenTickets > 0) && (
-                    <section className="zephyr-section" aria-label="Linked tickets">
-                      <h3>Linked tickets</h3>
-                      <ul className="zephyr-tickets">
-                        {detail.tickets.map((ticket) => (
-                          <li key={ticket.id}>
-                            <button type="button" onClick={() => openTicket(ticket.key)}>
-                              <StatusMark status={ticket.status} />
-                              <span className="jira-key">{ticket.key}</span>
-                              <span className="truncate">{ticket.summary}</span>
-                            </button>
-                          </li>
-                        ))}
-                      </ul>
-                      {detail.hiddenTickets > 0 && (
-                        <p className="zephyr-note">
-                          {detail.hiddenTickets === 1
-                            ? '1 linked ticket couldn’t be shown.'
-                            : `${detail.hiddenTickets} linked tickets couldn’t be shown.`}
-                        </p>
-                      )}
-                    </section>
-                  )}
+                  <LinkedTickets
+                    tickets={detail.tickets}
+                    hidden={detail.hiddenTickets}
+                    open={openTicket}
+                  />
                 </>
               ) : (
                 <LoadingState label="Loading test" className="jira-loading">
@@ -222,13 +204,56 @@ export function TestView({
   )
 }
 
-function Text({ title, code, children }: { title: string; code?: boolean; children: string }) {
+export function Text({
+  title,
+  code,
+  children,
+}: {
+  title: string
+  code?: boolean
+  children: string
+}) {
   return (
     <section className="zephyr-section" aria-label={title}>
       <h3>{title}</h3>
       <p className="zephyr-text" data-code={code || undefined}>
         {children}
       </p>
+    </section>
+  )
+}
+
+export function LinkedTickets({
+  tickets,
+  hidden,
+  open,
+}: {
+  tickets: JiraTicket[]
+  hidden: number
+  open: (key: string) => void
+}) {
+  if (!tickets.length && !hidden) return null
+  return (
+    <section className="zephyr-section" aria-label="Linked tickets">
+      <h3>Linked tickets</h3>
+      <ul className="zephyr-tickets">
+        {tickets.map((ticket) => (
+          <li key={ticket.id}>
+            <button type="button" onClick={() => open(ticket.key)}>
+              <StatusMark status={ticket.status} />
+              <span className="jira-key">{ticket.key}</span>
+              <span className="truncate">{ticket.summary}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      {hidden > 0 && (
+        <p className="zephyr-note">
+          {hidden === 1
+            ? '1 linked ticket couldn’t be shown.'
+            : `${hidden} linked tickets couldn’t be shown.`}
+        </p>
+      )}
     </section>
   )
 }

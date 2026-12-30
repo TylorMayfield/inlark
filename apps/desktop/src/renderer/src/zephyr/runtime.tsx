@@ -4,12 +4,15 @@ import type { JiraAccount } from '../jira/contracts'
 import { jiraError } from '../jira/model'
 import { useJiraAccount } from '../jira/runtime'
 import type {
+  ZephyrCaseDetail,
   ZephyrCycleTests,
+  ZephyrLibrary,
   ZephyrServices,
   ZephyrTestDetail,
   ZephyrTestList,
   ZephyrView,
 } from './contracts'
+import { recordLast, type ZephyrFilters } from './library'
 import { chosenProjects, replaceTest } from './model'
 
 const stored = (key: string) => {
@@ -54,20 +57,32 @@ function useZephyrState(services: ZephyrServices) {
         },
       }),
   )
-  const [view, showView] = useState<ZephyrView>(() =>
-    stored('zephyr-view') === 'cycles' ? 'cycles' : 'mine',
-  )
+  const [view, showView] = useState<ZephyrView>(() => {
+    const last = stored('zephyr-view')
+    return last === 'cycles' || last === 'library' ? last : 'mine'
+  })
   const [cycle, showCycle] = useState('')
-  const [selected, select] = useState('')
+  const [selected, setSelected] = useState('')
+  /** A run opened from its test case. */
+  const [run, openRun] = useState('')
+  const [folder, openFolder] = useState('')
+  const [filters, setFilters] = useState<ZephyrFilters>({})
   const [filter, setFilter] = useState('')
   const [replacing, setReplacing] = useState(false)
   const [chosen, setChosen] = useState<{ account: string; saved: string }>()
 
-  const openCycle = useCallback((key: string) => {
-    showCycle(key)
-    select('')
-    setFilter('')
+  const select = useCallback((id: string) => {
+    setSelected(id)
+    openRun('')
   }, [])
+  const openCycle = useCallback(
+    (key: string) => {
+      showCycle(key)
+      select('')
+      setFilter('')
+    },
+    [select],
+  )
   const setView = useCallback(
     (next: ZephyrView) => {
       showView(next)
@@ -94,6 +109,8 @@ function useZephyrState(services: ZephyrServices) {
     (key: { site: string } | null) => {
       client.removeQueries({ predicate: (query) => query.queryKey[0] !== 'key' })
       openCycle('')
+      openFolder('')
+      setFilters({})
       setReplacing(false)
       client.setQueryData(['key'], key)
     },
@@ -111,6 +128,14 @@ function useZephyrState(services: ZephyrServices) {
         { queryKey: ['cycle'] },
         (list) => list && { ...list, tests: replaceTest(list.tests, test) },
       )
+      client.setQueriesData<ZephyrLibrary>(
+        { queryKey: ['library'] },
+        (list) => list && { ...list, cases: list.cases.map((item) => recordLast(item, test)) },
+      )
+      client.setQueryData<ZephyrCaseDetail>(
+        ['case', site, test.case],
+        (item) => item && { ...recordLast(item, test), runs: replaceTest(item.runs, test) },
+      )
     },
     [client],
   )
@@ -124,6 +149,12 @@ function useZephyrState(services: ZephyrServices) {
       openCycle,
       selected,
       select,
+      run,
+      openRun,
+      folder,
+      openFolder,
+      filters,
+      setFilters,
       filter,
       setFilter,
       replacing,
@@ -142,6 +173,10 @@ function useZephyrState(services: ZephyrServices) {
       cycle,
       openCycle,
       selected,
+      select,
+      run,
+      folder,
+      filters,
       filter,
       replacing,
       savedProjects,
@@ -245,6 +280,32 @@ export function useCycle(account: JiraAccount, key: string) {
       queryFn: () => services.cycle(key),
       enabled: !!key,
       ...calm,
+    },
+    client,
+  )
+}
+
+export function useLibrary(account: JiraAccount) {
+  const { client, services } = useZephyr()
+  const { chosen } = useProjects(account)
+  return useQuery(
+    {
+      queryKey: ['library', account.site, account.id, chosen],
+      queryFn: () => services.library(chosen!),
+      enabled: !!chosen?.length,
+      ...calm,
+    },
+    client,
+  )
+}
+
+export function useCase(account: JiraAccount, key: string) {
+  const { client, services } = useZephyr()
+  return useQuery(
+    {
+      queryKey: ['case', account.site, key],
+      queryFn: () => services.case(key),
+      staleTime: 5 * 60_000,
     },
     client,
   )

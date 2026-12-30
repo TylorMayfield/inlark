@@ -64,8 +64,8 @@ directly.
   open or copy the GitHub branch with a ticket's code,
   edit labels, watch, and assign tickets to yourself. Add your Atlassian API key there or in Settings → Integrations;
   it is kept in your system's credential store. Creating tickets and @mentions aren't supported yet.
-- Run your Zephyr tests in the Zephyr tab, beside Jira: the tests assigned to you, and the test
-  cycles of your projects. Record results for a test or its steps, write what happened, comment,
+- Run your Zephyr tests in the Zephyr tab, beside Jira: the tests assigned to you, the test
+  cycles of your projects, and all test cases by folder, with search and filters. Record results for a test or its steps, write what happened, comment,
   and open linked tickets. It works with Zephyr Cloud (formerly Zephyr Scale), needs a connected
   Jira, and has its own key, added there or in Settings → Integrations. Zephyr Squad and Zephyr
   Essential use other APIs and aren't supported. Creating tests and cycles isn't supported yet.

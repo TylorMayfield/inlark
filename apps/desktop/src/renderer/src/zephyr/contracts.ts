@@ -67,7 +67,49 @@ export type ZephyrStepChange = {
   status?: number
   actual?: string
 }
-export type ZephyrView = 'mine' | 'cycles'
+export type ZephyrFolder = {
+  id: number
+  parent: number | null
+  name: string
+  index: number
+  project: string
+}
+/** A test case, whether or not anyone is to run it. */
+export type ZephyrCase = {
+  key: string
+  name: string
+  project: string
+  folder: number | null
+  /** Such as Draft or Approved. */
+  state: string | null
+  priority: string | null
+  labels: string[]
+  owner: JiraPerson | null
+  /** How it last went, in any cycle and for anyone. */
+  last: ZephyrStatus | null
+  lastAt: string | null
+}
+export type ZephyrLibrary = {
+  folders: ZephyrFolder[]
+  cases: ZephyrCase[]
+  /** Projects with more test cases than were read. */
+  more: string[]
+  /** Results older than this many days are not known. */
+  days: number | null
+  failed: ZephyrFailed[]
+}
+export type ZephyrCaseDetail = ZephyrCase & {
+  objective: string
+  precondition: string
+  script: string | null
+  steps: { action: string; data: string; expected: string; calls: string | null }[]
+  tickets: JiraTicket[]
+  hiddenTickets: number
+  runs: ZephyrTest[]
+  moreRuns: boolean
+  url: string
+}
+export type ZephyrView = 'mine' | 'cycles' | 'library'
 
 export type ZephyrServices = {
   status: () => Promise<{ site: string } | null>
@@ -77,6 +119,8 @@ export type ZephyrServices = {
   mine: (projects: string[]) => Promise<ZephyrTestList>
   cycles: (projects: string[]) => Promise<ZephyrCycleList>
   cycle: (key: string) => Promise<ZephyrCycleTests>
+  library: (projects: string[]) => Promise<ZephyrLibrary>
+  case: (key: string) => Promise<ZephyrCaseDetail>
   test: (id: string) => Promise<ZephyrTestDetail>
   result: (id: string, status: number) => Promise<ZephyrTestDetail>
   comment: (id: string, text: string) => Promise<ZephyrTestDetail>

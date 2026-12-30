@@ -252,6 +252,12 @@ changes don't mention deleted tests. Projects too large for that are read for a 
 which the list says. After a "too many requests" answer nothing is sent until the pause is over.
 Lists refresh every 10 minutes while the tab is open. Everything is held in memory only.
 
+"All tests" (`zephyr/library.rs`) reads test cases the same way, at most 20,000 for each project,
+and says when there are more. How a test case last went comes from the runs that "My tests" already
+reads, so it costs no further requests but only reaches back as far as those do. Folders, statuses
+and priorities are read again after an hour, or when a test case is in a folder that isn't known.
+Search and filters work on what is in memory and never ask Zephyr.
+
 Zephyr replaces all steps of a test at once. `Client::set_steps` reads them first, checks that the
 step is still the one the person saw, and sends the others back unchanged. Comments and results are
 HTML in Zephyr and plain text here; text with formatting is shown but can't be changed, so nothing
