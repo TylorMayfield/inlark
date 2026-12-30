@@ -51,6 +51,7 @@ describe('native mail navigation', () => {
     expect(activeWorkspaceModule('contacts', true)).toBe('calendar')
     expect(activeWorkspaceModule('contacts', false)).toBe('contacts')
     expect(activeWorkspaceModule('jira', false)).toBe('jira')
+    expect(activeWorkspaceModule('zephyr', false)).toBe('zephyr')
     for (const panel of ['projects', 'drafts', 'scheduled', 'follow-ups', null] as const)
       expect(activeWorkspaceModule(panel, false)).toBe('mail')
   })

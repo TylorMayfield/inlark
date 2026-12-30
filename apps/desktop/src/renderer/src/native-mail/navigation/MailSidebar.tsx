@@ -24,6 +24,7 @@ import { useEffect, useState, type RefObject } from 'react'
 import { copyContextText } from '../../ContextMenus'
 import { CodexSidebarControl } from '../../CodexControls'
 import { JiraNavigation } from '../../jira/JiraNavigation'
+import { ZephyrNavigation } from '../../zephyr/ZephyrNavigation'
 import { LoadingState } from '../../LoadingStates'
 import { AccountBadge } from '../accounts/AccountBadge'
 import type { NativeAccount, NativeFolder, NativeMailProvider, NativeSession } from '../contracts'
@@ -266,6 +267,8 @@ export function MailSidebar({
             </nav>
           ) : module === 'jira' ? (
             <JiraNavigation disabled={disabled} close={close} />
+          ) : module === 'zephyr' ? (
+            <ZephyrNavigation disabled={disabled} close={close} />
           ) : (
             <>
               <nav className="grid gap-0.5" aria-label="Folders">
@@ -395,7 +398,10 @@ export function MailSidebar({
               </nav>
             </>
           )}
-          <div className="mt-4 grid grid-cols-1 gap-1.5 px-2 pt-1" hidden={module === 'jira'}>
+          <div
+            className="mt-4 grid grid-cols-1 gap-1.5 px-2 pt-1"
+            hidden={module === 'jira' || module === 'zephyr'}
+          >
             <div className="flex items-center justify-between">
               <h2 className="text-[10px] font-medium text-faint">Accounts</h2>
               {actions.addAccount && (

@@ -8,8 +8,8 @@ mod tests;
 
 pub use credentials::{Connection, CredentialStore};
 pub use model::{
-    Account, Board, BoardNames, Comment, CommentPage, Relation, Team, Ticket, TicketDetail,
-    TicketPage, Transition,
+    Account, Board, BoardNames, Comment, CommentPage, Person, Relation, Stage, Status, Team,
+    Ticket, TicketDetail, TicketPage, Transition,
 };
 
 use http::{Host, JiraHttp, Request, Transport};
@@ -43,7 +43,7 @@ pub struct Error {
 }
 
 impl Error {
-    fn new(kind: ErrorKind, message: impl Into<String>) -> Self {
+    pub(crate) fn new(kind: ErrorKind, message: impl Into<String>) -> Self {
         Self {
             kind,
             message: message.into(),
@@ -258,6 +258,16 @@ impl JiraState {
 
     pub fn relations(&self) -> Result<Vec<Relation>> {
         self.client()?.relations()
+    }
+
+    /// For Zephyr, which names tickets by id only. Tickets the person can't see are left out.
+    pub(crate) fn tickets_by_id(&self, ids: &[u64]) -> Result<Vec<Ticket>> {
+        self.client()?.tickets_by_id(ids)
+    }
+
+    /// For Zephyr, which names people by account id only.
+    pub(crate) fn people(&self, ids: &[String]) -> Result<Vec<Person>> {
+        self.client()?.people(ids)
     }
 
     pub fn labels(&self, text: &str) -> Result<Vec<String>> {
@@ -808,6 +818,33 @@ impl Client<'_> {
         )?;
         response.check()?;
         model::ticket(&response.json()?, &self.connection).ok_or_else(http::unreadable)
+    }
+
+    fn tickets_by_id(&self, ids: &[u64]) -> Result<Vec<Ticket>> {
+        let ids: Vec<_> = ids.iter().take(100).map(u64::to_string).collect();
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let response = self.send(Request::json(
+            Method::POST,
+            "/rest/api/3/issue/bulkfetch",
+            json!({ "issueIdsOrKeys": ids, "fields": LIST_FIELDS }),
+        ))?;
+        response.check()?;
+        Ok(model::ticket_page(&response.json()?, &self.connection).tickets)
+    }
+
+    fn people(&self, ids: &[String]) -> Result<Vec<Person>> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut request = Request::get("/rest/api/3/user/bulk").query("maxResults", "100");
+        for id in ids.iter().take(100) {
+            request = request.query("accountId", id);
+        }
+        let response = self.send(request)?;
+        response.check()?;
+        Ok(model::people(&response.json()?, &self.connection))
     }
 
     fn comments(&self, key: &str, start: u32) -> Result<CommentPage> {

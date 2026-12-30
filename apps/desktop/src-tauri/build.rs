@@ -115,6 +115,17 @@ fn main() {
             "gmail_draft_load",
             "gmail_draft_save",
             "gmail_draft_clear",
+            "zephyr_status",
+            "zephyr_connect",
+            "zephyr_disconnect",
+            "zephyr_projects",
+            "zephyr_mine",
+            "zephyr_cycles",
+            "zephyr_cycle",
+            "zephyr_test",
+            "zephyr_result",
+            "zephyr_comment",
+            "zephyr_steps",
         ]),
     ))
     .expect("could not configure inlark preview capabilities");

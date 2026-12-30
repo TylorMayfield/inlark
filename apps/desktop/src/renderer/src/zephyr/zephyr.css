@@ -1,0 +1,254 @@
+/* The layout and rows are shared with Jira (jira.css), so both tabs feel like one place. */
+
+.zephyr-mark {
+  flex-shrink: 0;
+  color: var(--faint);
+}
+
+.zephyr-mark[data-outcome='active'],
+.zephyr-mark[data-outcome='blocked'] {
+  color: var(--star);
+}
+
+.zephyr-mark[data-outcome='pass'] {
+  color: var(--green);
+}
+
+.zephyr-mark[data-outcome='fail'] {
+  color: var(--red);
+}
+
+.zephyr-mark[data-outcome='other'] {
+  color: var(--accent);
+}
+
+.zephyr-mark-line {
+  fill: none;
+  stroke: var(--bg);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.zephyr-mark-dot {
+  fill: var(--bg);
+}
+
+.zephyr-updated {
+  padding: 3px 6px;
+  color: var(--faint);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.zephyr-projects.button {
+  flex-shrink: 0;
+  max-width: 170px;
+  height: 34px;
+}
+
+.zephyr-progress {
+  display: flex;
+  gap: 2px;
+  height: 5px;
+  margin: 0 20px 12px;
+}
+
+.zephyr-progress i {
+  flex-basis: 3px;
+  border-radius: 3px;
+  background: var(--border-strong);
+}
+
+.zephyr-progress [data-outcome='pass'] {
+  background: var(--green);
+}
+
+.zephyr-progress [data-outcome='fail'] {
+  background: var(--red);
+}
+
+.zephyr-progress [data-outcome='blocked'] {
+  background: var(--star);
+}
+
+.zephyr-progress [data-outcome='other'] {
+  background: var(--accent);
+}
+
+.zephyr-limit {
+  margin: 16px 12px;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.zephyr-section {
+  margin-top: 26px;
+}
+
+.zephyr-section > h3 {
+  margin: 0 0 8px;
+  color: var(--text-strong);
+  font-size: 13px;
+  font-weight: 550;
+}
+
+.zephyr-text {
+  margin: 0;
+  color: var(--text);
+  font-size: 13.5px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.zephyr-text[data-code] {
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: var(--field);
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 12.5px;
+}
+
+.zephyr-note {
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.zephyr-steps {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.zephyr-steps > li {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) 32px;
+  gap: 0 10px;
+  padding: 13px 0;
+  border-top: 1px solid var(--border);
+}
+
+.zephyr-step-number {
+  color: var(--faint);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  line-height: 21px;
+}
+
+.zephyr-steps dl {
+  display: grid;
+  grid-template-columns: 62px minmax(0, 1fr);
+  gap: 4px 8px;
+  margin: 7px 0 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.zephyr-steps dl + dl {
+  margin-top: 4px;
+}
+
+.zephyr-steps dt {
+  color: var(--muted);
+}
+
+.zephyr-steps dd {
+  margin: 0;
+  color: var(--secondary);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.zephyr-step-result {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  margin-top: -5px;
+  border-radius: 7px;
+}
+
+button.zephyr-step-result:hover:not(:disabled),
+button.zephyr-step-result[data-popup-open] {
+  background: var(--hover);
+}
+
+button.zephyr-step-result:focus-visible,
+.zephyr-add:focus-visible,
+.zephyr-tickets button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.zephyr-add {
+  margin-top: 6px;
+  border-radius: 4px;
+  color: var(--faint);
+  font-size: 11.5px;
+}
+
+.zephyr-add:hover {
+  color: var(--text);
+}
+
+.zephyr-suggestion {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 14px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  background: var(--hover);
+  color: var(--text);
+  font-size: 12.5px;
+}
+
+.zephyr-suggestion > .button {
+  margin-left: auto;
+}
+
+.zephyr-tickets {
+  display: grid;
+  margin: 0 -8px;
+  padding: 0;
+  list-style: none;
+}
+
+.zephyr-tickets button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 34px;
+  padding: 0 8px;
+  border-radius: 7px;
+  color: var(--text);
+  font-size: 13px;
+  text-align: left;
+}
+
+.zephyr-tickets button:hover {
+  background: var(--hover);
+}
+
+.zephyr-how {
+  display: grid;
+  gap: 5px;
+  margin: 0;
+  padding-left: 18px;
+  color: var(--secondary);
+  font-size: 12.5px;
+  line-height: 1.55;
+  list-style: decimal;
+}
+
+.zephyr-how strong {
+  color: var(--text-strong);
+  font-weight: 550;
+}
