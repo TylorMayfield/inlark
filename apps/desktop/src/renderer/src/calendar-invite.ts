@@ -90,9 +90,9 @@ export function savedFromInvite(invite: CalendarInvite, events: CalendarEvent[])
 }
 
 const sameDetails = (a: CalendarEvent, b: CalendarEvent) =>
-  (['title', 'date', 'endDate', 'allDay', 'start', 'end', 'location', 'notes'] as const).every(
-    (field) => a[field] === b[field],
-  )
+  (
+    ['title', 'date', 'endDate', 'allDay', 'start', 'end', 'location', 'notes', 'call'] as const
+  ).every((field) => a[field] === b[field])
 
 export function inviteState(
   invite: CalendarInvite,

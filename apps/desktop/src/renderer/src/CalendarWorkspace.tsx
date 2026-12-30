@@ -3,9 +3,9 @@ import { useAssistantName } from './CodexControls'
 import { useInboxStyle } from './native-mail/settings/inbox-style'
 import { CalendarSubscriptions, type useCalendarSubscriptions } from './CalendarSubscriptions'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { Calendar, ChevronLeft, ChevronRight, Sparkles, X } from '@inlark/ui/icons'
+import { Calendar, ChevronLeft, ChevronRight, Sparkles, Video, X } from '@inlark/ui/icons'
 import { ContextMenuTarget, Notice } from '@inlark/ui'
-import { copyContextText } from './ContextMenus'
+import { copyContextText, openContextLink } from './ContextMenus'
 import {
   dateKey,
   eventsOn,
@@ -18,6 +18,7 @@ import {
   type CalendarRequest,
 } from './calendar'
 import './calendar.css'
+import { callIsOn, eventCall, locationLabel, type Call } from './calendar-call'
 import { calendarConnectionStatus } from './calendar-connection'
 import { useLocalCalendar } from './use-local-calendar'
 import { useWorkspacePlanner } from './planning/runtime'
@@ -68,6 +69,8 @@ export function CalendarWorkspace({
   const connection = calendarConnectionStatus(sync)
   const [externalId, setExternalId] = useState('')
   const [today, setToday] = useState(dateKey)
+  const [now, setNow] = useState(() => new Date())
+  const [joinError, setJoinError] = useState('')
   const [selected, select] = useState(today)
   const [mode, setMode] = useState<'month' | 'week'>('month')
   const { calendar, ...store } = useLocalCalendar()
@@ -85,7 +88,10 @@ export function CalendarWorkspace({
   const agenda = useRef<HTMLElement>(null)
   const opener = useRef<HTMLElement | null>(null)
   useEffect(() => {
-    const refreshDay = () => setToday(dateKey())
+    const refreshDay = () => {
+      setToday(dateKey())
+      setNow(new Date())
+    }
     const timer = window.setInterval(refreshDay, 60000)
     return () => {
       window.clearInterval(timer)
@@ -123,6 +129,7 @@ export function CalendarWorkspace({
   const external = selectedEvents.find((event) => event.id === externalId && event.source)
   function chooseDay(day: string) {
     setExternalId('')
+    setJoinError('')
     select(day)
   }
   const first = days[0]
@@ -152,6 +159,13 @@ export function CalendarWorkspace({
         location: '',
         notes: '',
       },
+    )
+  }
+
+  function join(call: Call) {
+    setJoinError('')
+    openContextLink(call.url).catch(() =>
+      setJoinError('Could not open this call. Right-click the event to copy its link.'),
     )
   }
 
@@ -432,6 +446,7 @@ export function CalendarWorkspace({
             {conflict && !editing && (
               <Notice className="mx-4 mt-3">{'Reopen Calendar to load its latest events.'}</Notice>
             )}
+            {joinError && !editing && <Notice className="mx-4 mt-3">{joinError}</Notice>}
             {!store.blocked && !selectedEvents.length && !editing && (
               <p className="cal-empty">
                 {!sync.ready
@@ -572,64 +587,88 @@ export function CalendarWorkspace({
               </form>
             ) : (
               <ul className="cal-agenda-events">
-                {selectedEvents.map((item) => (
-                  <ContextMenuTarget
-                    key={item.id}
-                    label="Calendar event actions"
-                    items={[
-                      {
-                        label: item.source ? 'View event details' : 'Edit event…',
-                        disabled: !item.source && (store.blocked || conflict),
-                        onSelect: () => (item.source ? setExternalId(item.id) : begin(item)),
-                      },
-                      { label: 'Copy event title', onSelect: () => copyContextText(item.title) },
-                      ...(item.location
-                        ? [
-                            {
-                              label: 'Copy location',
-                              onSelect: () => copyContextText(item.location),
-                            },
-                          ]
-                        : []),
-                      ...(!item.source
-                        ? [
-                            {
-                              label: 'Delete event…',
-                              danger: true,
-                              disabled: store.blocked || conflict,
-                              onSelect: () => {
-                                begin(item)
-                                setConfirmDelete(true)
+                {selectedEvents.map((item) => {
+                  const call = eventCall(item)
+                  const joinable = call && item.endDate >= today ? call : undefined
+                  return (
+                    <ContextMenuTarget
+                      key={item.id}
+                      label="Calendar event actions"
+                      items={[
+                        ...(joinable
+                          ? [{ label: 'Join call', onSelect: () => join(joinable) }]
+                          : []),
+                        {
+                          label: item.source ? 'View event details' : 'Edit event…',
+                          disabled: !item.source && (store.blocked || conflict),
+                          onSelect: () => (item.source ? setExternalId(item.id) : begin(item)),
+                        },
+                        { label: 'Copy event title', onSelect: () => copyContextText(item.title) },
+                        ...(item.location
+                          ? [
+                              {
+                                label: 'Copy location',
+                                onSelect: () => copyContextText(item.location),
                               },
-                            },
-                          ]
-                        : []),
-                    ]}
-                  >
-                    <li>
-                      <button
-                        className="cal-event"
-                        disabled={!item.source && (store.blocked || conflict)}
-                        aria-expanded={item.source ? externalId === item.id : undefined}
-                        onClick={() =>
-                          item.source
-                            ? setExternalId(externalId === item.id ? '' : item.id)
-                            : begin(item)
-                        }
-                      >
-                        <strong>{item.title}</strong>
-                        <span>{eventTime(item)}</span>
-                        {item.location && <span>{item.location}</span>}
-                        {item.source && (
-                          <span className="cal-source">{item.source} · Read-only</span>
+                            ]
+                          : []),
+                        ...(call
+                          ? [{ label: 'Copy call link', onSelect: () => copyContextText(call.url) }]
+                          : []),
+                        ...(!item.source
+                          ? [
+                              {
+                                label: 'Delete event…',
+                                danger: true,
+                                disabled: store.blocked || conflict,
+                                onSelect: () => {
+                                  begin(item)
+                                  setConfirmDelete(true)
+                                },
+                              },
+                            ]
+                          : []),
+                      ]}
+                    >
+                      <li>
+                        <div className="cal-event-row">
+                          <button
+                            className="cal-event"
+                            disabled={!item.source && (store.blocked || conflict)}
+                            aria-expanded={item.source ? externalId === item.id : undefined}
+                            onClick={() =>
+                              item.source
+                                ? setExternalId(externalId === item.id ? '' : item.id)
+                                : begin(item)
+                            }
+                          >
+                            <strong>{item.title}</strong>
+                            <span>{eventTime(item)}</span>
+                            {item.location && <span>{locationLabel(item.location)}</span>}
+                            {item.source && (
+                              <span className="cal-source">{item.source} · Read-only</span>
+                            )}
+                          </button>
+                          {joinable && (
+                            <button
+                              type="button"
+                              className={`cal-button cal-join${callIsOn(item, now) ? ' cal-join-on' : ''}`}
+                              aria-label={`Join ${joinable.provider || 'call'}: ${item.title}`}
+                              title={`Join ${joinable.provider || new URL(joinable.url).hostname}`}
+                              onClick={() => join(joinable)}
+                            >
+                              <Video size={13} aria-hidden />
+                              Join
+                            </button>
+                          )}
+                        </div>
+                        {external?.id === item.id && (
+                          <div className="cal-feed-notes">{item.notes || 'No event notes.'}</div>
                         )}
-                      </button>
-                      {external?.id === item.id && (
-                        <div className="cal-feed-notes">{item.notes || 'No event notes.'}</div>
-                      )}
-                    </li>
-                  </ContextMenuTarget>
-                ))}
+                      </li>
+                    </ContextMenuTarget>
+                  )
+                })}
               </ul>
             )}
           </section>

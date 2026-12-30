@@ -308,6 +308,36 @@
   text-align: left;
   overflow-wrap: anywhere;
 }
+.cal-event-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+}
+.cal-event-row .cal-event {
+  flex: 1;
+  min-width: 0;
+}
+.cal-join {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 5px;
+  margin: 8px 4px 0 0;
+  color: var(--accent);
+  font-weight: 600;
+}
+.cal-join-on,
+.cal-join-on:not(:disabled):hover {
+  border-color: transparent;
+  background: var(--accent-solid);
+  color: #fff;
+}
+.cal-join-on:not(:disabled):hover {
+  filter: brightness(1.08);
+}
+.cal-join-on:focus-visible {
+  outline-offset: 2px;
+}
 .cal-event span {
   font-size: 11px;
   color: var(--muted);

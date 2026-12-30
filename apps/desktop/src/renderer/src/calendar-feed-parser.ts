@@ -1,5 +1,13 @@
 import ICAL from 'ical.js'
-import { addDays, dateKey, validateEvent, type CalendarEvent } from './calendar'
+import {
+  addDays,
+  dateKey,
+  maxLocation,
+  maxNotes,
+  validateEvent,
+  type CalendarEvent,
+} from './calendar'
+import { callFrom, eventCall, findCall, type Call } from './calendar-call'
 import { feedEventId } from './calendar-invite'
 
 export type ParsedFeed = { events: CalendarEvent[]; limited: boolean }
@@ -19,6 +27,26 @@ function stamp(t: ICAL.Time) {
 export const uidOf = (component: ICAL.Component) => {
   const uid = component.getFirstPropertyValue('uid')
   return typeof uid === 'string' ? uid : ''
+}
+
+/** Calendars each have their own field for a call, and some only write it in the description. */
+function callOf(component: ICAL.Component): Call | undefined {
+  const values = (name: string) =>
+    component.getAllProperties(name).map((property) => String(property.getFirstValue() ?? ''))
+  for (const name of [
+    'conference',
+    'x-google-conference',
+    'x-microsoft-skypeteamsmeetingurl',
+    'x-microsoft-onlinemeetingexternallink',
+  ])
+    for (const value of values(name)) {
+      const call = callFrom(value, true)
+      if (call) return call
+    }
+  return (
+    findCall([...values('location'), ...values('url')].join('\n')) ??
+    values('description').map(findCall).find(Boolean)
+  )
 }
 
 /** ical.js keeps time zones in one shared list, so each file gets it to itself. */
@@ -76,6 +104,8 @@ export function expandEvents(
 ): ParsedFeed {
   const results: CalendarEvent[] = []
   const ids = new Set<string>()
+  // Every date of a series shares one component, so its text is only searched once.
+  const calls = new Map<ICAL.Component, Call | undefined>()
   const isCancelled = (component: ICAL.Component) =>
     !includeCancelled &&
     String(component.getFirstPropertyValue('status')).toUpperCase() === 'CANCELLED'
@@ -124,9 +154,12 @@ export function expandEvents(
       allDay: start.isDate,
       start: a.time,
       end: b.time,
-      location: short(item.location, 180),
-      notes: short(item.description, 1000),
+      location: short(item.location, maxLocation),
+      notes: short(item.description, maxNotes),
     }
+    if (!calls.has(item.component)) calls.set(item.component, callOf(item.component))
+    const call = calls.get(item.component)
+    if (call && eventCall(event)?.url !== call.url) event.call = call.url
     if (!validateEvent(event)) {
       ids.add(event.id)
       results.push(event)

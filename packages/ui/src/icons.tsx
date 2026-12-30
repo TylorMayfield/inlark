@@ -109,6 +109,7 @@ import {
   UserCheck01Icon as UserCheckGlyph,
   UserMultiple02Icon as UsersGlyph,
   UserRound as UserRoundGlyph,
+  Video01Icon as VideoGlyph,
   WifiOff as WifiOffGlyph,
   WindowsNewIcon as WindowsGlyph,
   X as XGlyph,
@@ -229,6 +230,7 @@ export const Ticket = icon(TicketGlyph)
 export const Unlink = icon(UnlinkGlyph)
 export const UserCheck = icon(UserCheckGlyph)
 export const UserRound = icon(UserRoundGlyph)
+export const Video = icon(VideoGlyph)
 export const WifiOff = icon(WifiOffGlyph)
 export const Windows = icon(WindowsGlyph)
 export const X = icon(XGlyph)

@@ -1,5 +1,7 @@
 export const calendarKey = 'inlark.calendar.v1'
 export const maxEvents = 2000
+export const maxLocation = 180
+export const maxNotes = 1000
 
 export type CalendarEvent = {
   id: string
@@ -11,6 +13,8 @@ export type CalendarEvent = {
   end: string
   location: string
   notes: string
+  /** The meeting's call link, when the location and notes shown here don't include it. */
+  call?: string
   /** Left by the removed Tasks workspace. Kept so saved calendars still load. */
   taskId?: string
   /** Which revision of an emailed event this is, and whether an email named just this date. */
@@ -82,7 +86,7 @@ export function validateEvent(event: CalendarEvent) {
       `${event.endDate}T${event.end}` <= `${event.date}T${event.start}`)
   )
     return 'End must be after start.'
-  if (event.location.length > 180 || event.notes.length > 1000)
+  if (event.location.length > maxLocation || event.notes.length > maxNotes)
     return 'The location or notes are too long.'
   return ''
 }
@@ -103,6 +107,8 @@ export function decodeCalendar(raw: string | null): CalendarEvent[] {
       event.id.length > 64 ||
       (event.taskId !== undefined &&
         (typeof event.taskId !== 'string' || !event.taskId || event.taskId.length > 64)) ||
+      (event.call !== undefined &&
+        (typeof event.call !== 'string' || !event.call || event.call.length > 2048)) ||
       (event.invite !== undefined && !validInvite(event.invite)) ||
       ids.has(event.id) ||
       validateEvent(event)
