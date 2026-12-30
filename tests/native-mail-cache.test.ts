@@ -166,6 +166,36 @@ describe('native mail cache', () => {
     expect(order).toHaveLength(10)
   })
 
+  it('readies the small pictures inside an email, once', async () => {
+    const saved = cache()
+    const picture = (id: string, size: number) => ({
+      id,
+      filename: `${id}.png`,
+      contentType: 'image/png',
+      size,
+      contentId: id,
+    })
+    const attachment = vi.fn(async () => ({ base64: '' }))
+    const options = {
+      cache: saved,
+      client: {
+        message: async () => ({
+          ...message,
+          htmlBody: '<img src="cid:logo"><img src="cid:photo">',
+          attachments: [picture('logo', 5_000), picture('photo', 3_000_000), picture('unused', 10)],
+        }),
+      },
+      provider: 'gmail' as const,
+      accountId: account,
+      messages: [message],
+      signal: new AbortController().signal,
+      gmail: { attachment } as never,
+    }
+    await precacheNativeMessages(options)
+    await precacheNativeMessages(options)
+    expect(attachment.mock.calls).toEqual([[account, 'one', 'logo']])
+  })
+
   it('preloads only the newest twenty bodies, with two requests at a time, and reuses them on open', async () => {
     const { store } = storage()
     const saved = cache(store)

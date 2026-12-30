@@ -8,6 +8,7 @@ import type {
   NativeMessage,
 } from './contracts'
 import { inviteFiles, inviteQuery } from './invite-query'
+import { pictureQuery, picturesToPreload } from './placed-pictures'
 import { mailPreloadCount, validMailPreloadCount } from './preload-count'
 
 /** Providers accept at most 100 summaries per request. */
@@ -37,6 +38,9 @@ const replySubject = /^\s*(?:re|aw|sv|vs|antw|res|fwd?|wg|tr|rv)\s*:/i
 const mayHaveHistory = (message: NativeMessage) =>
   (message.threadSize ?? 0) > 1 || replySubject.test(message.subject ?? '')
 
+/** All pictures loaded ahead together, so a long preload list can't fill memory. */
+const maxPictures = 12_000_000
+
 /** Warm mail only: reading via the provider does not mark mail read or load remote images. */
 export async function precacheNativeMessages({
   cache,
@@ -55,7 +59,7 @@ export async function precacheNativeMessages({
   messages: readonly NativeMessage[]
   signal: AbortSignal
   limit?: number
-  /** Also readies what appears around the text: earlier messages and invites. */
+  /** Also readies what appears with the text: earlier messages, invites and small pictures. */
   gmail?: Pick<NativeGmailClient, 'conversation' | 'attachment' | 'identities'>
 }) {
   if (!validMailPreloadCount(limit)) return
@@ -113,6 +117,21 @@ export async function precacheNativeMessages({
         queryKey: nativeMailKeys.conversation(accountId, message.id),
         queryFn: () => gmail.conversation(accountId, message.id),
       })
+    }),
+  )
+  let room = maxPictures
+  await run(
+    queue.map((message) => async () => {
+      const body = cache.client.getQueryData<NativeBody>(
+        nativeMailKeys.message(provider, accountId, message.id),
+      )
+      for (const file of body ? picturesToPreload(body) : []) {
+        room -= file.size ?? 0
+        if (signal.aborted || room < 0) return
+        const query = pictureQuery(gmail, accountId, message.id, file)
+        if (cache.client.getQueryState(query.queryKey)?.status === 'error') continue
+        await cache.client.ensureQueryData(query).catch(() => undefined)
+      }
     }),
   )
 }

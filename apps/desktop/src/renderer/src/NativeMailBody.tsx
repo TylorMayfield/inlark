@@ -1,19 +1,28 @@
 import { invoke } from '@tauri-apps/api/core'
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { prepareNativeMailHtml } from './native-mail-html'
+import { picturePlaceholder, prepareNativeMailHtml } from './native-mail-html'
 import { useDocumentContextMenu } from './ContextMenus'
 import { useResolvedTheme } from './theme'
 import { useRemoteImagesAllowed } from './native-mail/settings/remote-images'
 import { observeEmailFrameSize } from './email-frame-sizing'
 import { mailTextParts } from './mail-links'
 
+/** The pictures that came with an email. Must stay the same value for the same email. */
+export type MailPictures = {
+  has: (id: string) => boolean
+  /** The picture at once if it is already here, or null if it can't be shown. */
+  load: (id: string) => string | null | Promise<string | null>
+}
+
 export function NativeMailBody({
   html,
   text,
+  pictures,
 }: {
   html?: string | null
   /** A function is read only when plain text is shown; it must return a saved value. */
   text: string | (() => string)
+  pictures?: MailPictures
 }) {
   const [plain, setPlain] = useState(false)
   const [frameError, setFrameError] = useState(false)
@@ -27,12 +36,12 @@ export function NativeMailBody({
   const body = useMemo(() => {
     if (!html) return null
     try {
-      return prepareNativeMailHtml(html, theme === 'dark', allowRemoteImages)
+      return prepareNativeMailHtml(html, theme === 'dark', allowRemoteImages, pictures?.has)
     } catch {
       // A malformed or unsupported message should never take down the reading pane.
       return null
     }
-  }, [html, theme, allowRemoteImages])
+  }, [html, theme, allowRemoteImages, pictures])
   const shownText = !body || plain || frameError ? (typeof text === 'function' ? text() : text) : ''
   const textParts = useMemo(() => mailTextParts(shownText), [shownText])
   const openLink = useCallback((event: MouseEvent, url: string) => {
@@ -60,6 +69,27 @@ export function NativeMailBody({
       return
     }
     let stopSizing: (() => void) | undefined
+    let closed = false
+    const showPictures = () => {
+      for (const image of doc.querySelectorAll<HTMLImageElement>('img[data-mail-picture]')) {
+        const id = body.pictures[Number(image.dataset.mailPicture)]
+        const failed = () => {
+          if (!closed)
+            image.replaceWith(
+              picturePlaceholder(doc, image.alt.trim() || 'This picture couldn’t be shown.'),
+            )
+        }
+        const show = (source: string | null) => {
+          if (closed) return
+          if (!source) return failed()
+          image.addEventListener('error', failed, { once: true })
+          image.src = source
+        }
+        const loaded = id && pictures ? pictures.load(id) : null
+        if (loaded instanceof Promise) void loaded.then(show, failed)
+        else show(loaded)
+      }
+    }
     const click = (event: MouseEvent) => {
       const target = event.target as Element | null
       const link = target?.closest?.('a[data-mail-link]')
@@ -107,6 +137,7 @@ export function NativeMailBody({
       doc.open()
       doc.write(body.source)
       doc.close()
+      showPictures()
       doc.addEventListener('click', click, true)
       doc.addEventListener('auxclick', click, true)
       doc.addEventListener('contextmenu', contextMenu)
@@ -116,13 +147,14 @@ export function NativeMailBody({
       setFrameError(true)
     }
     return () => {
+      closed = true
       stopSizing?.()
       doc.removeEventListener('click', click, true)
       doc.removeEventListener('auxclick', click, true)
       doc.removeEventListener('contextmenu', contextMenu)
       doc.removeEventListener('keydown', contextKey)
     }
-  }, [body, frameError, plain, openLink])
+  }, [body, frameError, plain, openLink, pictures])
 
   return (
     <div className="min-w-0">

@@ -1,9 +1,9 @@
 import { Notice } from '@inlark/ui'
 import { NativeMailBody } from '../../NativeMailBody'
 import { MessageBodyLoading } from '../../LoadingStates'
-import { messageText } from '../formatting'
 import { useNativeMailServices, useNativeMailCache } from '../runtime'
 import { nativeMailKeys } from '../../native-mail-cache'
+import { MessageText } from '../reader/MessageText'
 import { ThreadMessage } from '../reader/Thread'
 import type { useReplyConversation } from './useReplyConversation'
 import type { ComposeQuote } from '../../compose-quote-format'
@@ -77,7 +77,7 @@ export function ReplyConversation({
         <ThreadMessage key={message.id} message={message} sent={message.sent}>
           <div className="mt-3">
             {body.data ? (
-              <NativeMailBody html={body.data.htmlBody} text={() => messageText(body.data)} />
+              <MessageText accountId={accountId} emailId={message.id} body={body.data} />
             ) : body.isError ? (
               <Notice
                 className="my-2"
