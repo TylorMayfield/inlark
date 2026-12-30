@@ -215,6 +215,23 @@ export function MenuRadioItem({
     </Menu.RadioItem>
   )
 }
+export function MenuCheckboxItem({
+  children,
+  ...props
+}: {
+  children: React.ReactNode
+  checked: boolean
+  onCheckedChange: (checked: boolean) => void
+}) {
+  return (
+    <Menu.CheckboxItem closeOnClick className={menuItemClassName} {...props}>
+      {children}
+      <Menu.CheckboxItemIndicator className="ml-auto flex shrink-0 text-primary">
+        <Check size={14} />
+      </Menu.CheckboxItemIndicator>
+    </Menu.CheckboxItem>
+  )
+}
 export const TooltipProvider = Tooltip.Provider
 export function Spinner({ size = 16 }: { size?: number }) {
   return <LoaderCircle className="spin animate-spin" size={size} aria-label="Loading" />

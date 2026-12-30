@@ -1,5 +1,5 @@
-import { Button, ContextMenuTarget, EmptyState, IconButton, Notice } from '@inlark/ui'
-import { ExternalLink, Eye, RefreshCw, Search, Ticket, X } from '@inlark/ui/icons'
+import { Button, ContextMenuTarget, EmptyState, Notice } from '@inlark/ui'
+import { ExternalLink, Eye, Search, Ticket, X } from '@inlark/ui/icons'
 import { useEffect, useLayoutEffect, useRef } from 'react'
 import { copyContextText } from '../ContextMenus'
 import { MailListLoading } from '../LoadingStates'
@@ -8,6 +8,7 @@ import { ScreenHeader } from '../ScreenHeader'
 import type { JiraAccount, JiraError, JiraTicket, JiraView } from './contracts'
 import { JiraConnect } from './JiraConnect'
 import { jiraViews } from './JiraNavigation'
+import { JiraRefresh } from './JiraRefresh'
 import { digest, dueLabel, groupResults, groupTickets, isUnseen, jiraError } from './model'
 import type { JiraGroup } from './model'
 import { useSettled, useTickets } from './queries'
@@ -134,6 +135,9 @@ function Tickets({ account, active }: { account: JiraAccount; active: boolean })
       } else if (key === 'j' || key === 'k') {
         event.preventDefault()
         step(key === 'j' ? 1 : -1)
+      } else if (key === 'r') {
+        event.preventDefault()
+        if (!event.repeat) jira.refreshNow()
       } else {
         const action = {
           s: 'status',
@@ -172,16 +176,7 @@ function Tickets({ account, active }: { account: JiraAccount; active: boolean })
     <div ref={root} className="jira-split" data-open={!!selected || undefined}>
       <section aria-label={title} className="jira-list">
         <ScreenHeader title={title} subtitle={subtitle} bordered={false}>
-          <IconButton
-            label={fetching ? 'Refreshing…' : 'Refresh'}
-            onClick={() => void jira.client.refetchQueries({ type: 'active' })}
-          >
-            <RefreshCw
-              size={15}
-              className={fetching ? 'motion-safe:animate-spin' : undefined}
-              aria-hidden
-            />
-          </IconButton>
+          <JiraRefresh updatedAt={main.dataUpdatedAt} fetching={fetching} />
         </ScreenHeader>
         <form
           role="search"

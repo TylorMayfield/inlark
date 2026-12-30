@@ -1,10 +1,8 @@
 import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import type { JiraQuery } from './contracts'
+import { refreshOptions } from './model'
 import { useJira } from './runtime'
-
-const listRefresh = 2 * 60_000
-const ticketRefresh = 60_000
 
 /** Waits for a pause in typing, but clears at once. */
 export function useSettled(value: string, delay = 300) {
@@ -17,14 +15,14 @@ export function useSettled(value: string, delay = 300) {
 }
 
 export function useTickets(query: JiraQuery, enabled: boolean) {
-  const { client, services } = useJira()
+  const { client, services, refresh } = useJira()
   const result = useInfiniteQuery(
     {
       queryKey: ['tickets', query],
       queryFn: ({ pageParam }) => services.tickets({ ...query, page: pageParam }),
       initialPageParam: undefined as string | undefined,
       getNextPageParam: (page) => page.next ?? undefined,
-      refetchInterval: listRefresh,
+      ...refreshOptions(refresh),
       // Old results stay while typing, instead of the list flashing empty on every letter.
       placeholderData: query.view ? undefined : keepPreviousData,
       enabled,
@@ -35,12 +33,12 @@ export function useTickets(query: JiraQuery, enabled: boolean) {
 }
 
 export function useTicket(key: string) {
-  const { client, services } = useJira()
+  const { client, services, refresh } = useJira()
   return useQuery(
     {
       queryKey: ['ticket', key],
       queryFn: () => services.ticket(key),
-      refetchInterval: ticketRefresh,
+      ...refreshOptions(refresh),
     },
     client,
   )
@@ -55,14 +53,14 @@ export function useTransitions(key: string) {
 }
 
 export function useComments(key: string) {
-  const { client, services } = useJira()
+  const { client, services, refresh } = useJira()
   return useInfiniteQuery(
     {
       queryKey: ['comments', key],
       queryFn: ({ pageParam }) => services.comments(key, pageParam),
       initialPageParam: 0,
       getNextPageParam: (page) => page.next ?? undefined,
-      refetchInterval: ticketRefresh,
+      ...refreshOptions(refresh),
     },
     client,
   )

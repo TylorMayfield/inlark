@@ -8,7 +8,14 @@ import type {
   JiraTicketPage,
   JiraView,
 } from './contracts'
-import { jiraError, markSeen, type JiraSeen } from './model'
+import {
+  isOldOnReturn,
+  jiraError,
+  markSeen,
+  savedRefresh,
+  type JiraRefresh,
+  type JiraSeen,
+} from './model'
 
 type Pages = { pages: JiraTicketPage[]; pageParams: unknown[] }
 
@@ -74,6 +81,33 @@ function useJiraState(services: JiraServices) {
   // Shared, so a new key added in Settings also closes the form left open in the Jira tab.
   const [reconnecting, setReconnecting] = useState(false)
   const [seen, setSeen] = useState<{ account: string; value: JiraSeen }>()
+
+  const [refresh, showRefresh] = useState(() => savedRefresh(stored('jira-refresh')))
+  const setRefresh = useCallback((next: JiraRefresh) => {
+    showRefresh(next)
+    store('jira-refresh', JSON.stringify(next))
+  }, [])
+  /** What is on screen now; everything else when it is next opened. */
+  const refreshNow = useCallback(
+    () =>
+      void client.invalidateQueries({
+        // Pictures never change, so only those that failed are fetched again.
+        predicate: ({ queryKey, state }) =>
+          state.status === 'error' || !['image', 'media'].includes(String(queryKey[0])),
+      }),
+    [client],
+  )
+  const returned = useCallback(
+    () =>
+      void client.refetchQueries({
+        type: 'active',
+        predicate: ({ queryKey, state }) =>
+          ['tickets', 'ticket', 'comments'].includes(String(queryKey[0])) &&
+          state.fetchStatus === 'idle' &&
+          isOldOnReturn(state.dataUpdatedAt, Date.now()),
+      }),
+    [client],
+  )
 
   const setView = useCallback((next: JiraView) => {
     showView(next)
@@ -141,6 +175,10 @@ function useJiraState(services: JiraServices) {
       setOpenOnly,
       reconnecting,
       setReconnecting,
+      refresh,
+      setRefresh,
+      refreshNow,
+      returned,
       seenFor,
       see,
       signedIn,
@@ -155,6 +193,10 @@ function useJiraState(services: JiraServices) {
       search,
       openOnly,
       reconnecting,
+      refresh,
+      setRefresh,
+      refreshNow,
+      returned,
       seenFor,
       see,
       signedIn,

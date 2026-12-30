@@ -206,6 +206,9 @@ turns Jira's rich text into small typed models. The token is never returned to t
 `renderer/src/jira` has its own query client, so tickets are held in memory only and mail
 caches are unaffected. Unsent comments are kept in local storage on the device.
 
+How often tickets refresh is the person's choice, kept in local storage and applied to every live
+query by `refreshOptions`. Nothing refreshes while the Jira tab is closed.
+
 Links and labels are changed one at a time, so edits made by others meanwhile are kept. When a
 link is created, Jira's `inwardIssue` is the ticket that reads "blocks", which is the opposite of
 what the name suggests; `Client::link` is the only place that maps the direction.

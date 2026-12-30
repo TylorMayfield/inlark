@@ -13,6 +13,9 @@ import {
   jiraHealth,
   labelChoices,
   labelText,
+  refreshOptions,
+  savedRefresh,
+  updatedLabel,
   linkedTicket,
   markSeen,
   pictureSize,
@@ -194,6 +197,32 @@ describe('text written in Jira', () => {
     const media = { type: 'mediaSingle', content: [{ type: 'media', attrs: { alt: 'a.png' } }] }
     expect(hasContent({ type: 'doc', content: [media] })).toBe(true)
   })
+})
+
+it('refreshes only as often as the person chose', () => {
+  expect(savedRefresh(null)).toEqual({ every: 2, onReturn: true })
+  expect(savedRefresh('{"every":0.01,"onReturn":false}')).toEqual({ every: 2, onReturn: true })
+  expect(savedRefresh('{"every":0,"onReturn":false}')).toEqual({ every: 0, onReturn: false })
+
+  const old = { state: { dataUpdatedAt: Date.now() - 10 * 60_000 } }
+  const recent = { state: { dataUpdatedAt: Date.now() - 5_000 } }
+  const manual = refreshOptions({ every: 0, onReturn: false })
+  expect(manual).toMatchObject({ staleTime: Infinity, refetchInterval: false })
+  expect(manual.refetchOnMount(old)).toBe(true)
+  const usual = refreshOptions({ every: 5, onReturn: true })
+  expect(usual).toMatchObject({ staleTime: 300_000, refetchInterval: 300_000 })
+  expect(usual.refetchOnMount(old)).toBe('always')
+  expect(usual.refetchOnMount(recent)).toBe(true)
+})
+
+it('says how fresh the list is', () => {
+  const ago = (minutes: number) => updatedLabel(0, minutes * 60_000)
+  expect([0.5, 4.9, 60, 1500].map(ago)).toEqual([
+    'Updated just now',
+    'Updated 4 min ago',
+    'Updated 1 hr ago',
+    'Updated over a day ago',
+  ])
 })
 
 it('offers known labels first and a new one only when it is new', () => {

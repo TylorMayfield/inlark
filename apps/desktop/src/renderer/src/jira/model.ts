@@ -190,6 +190,51 @@ export function pictureSize(attrs: Record<string, unknown>, shownWidth?: unknown
   }
 }
 
+/** `every` is in minutes; 0 leaves refreshing to the person. */
+export type JiraRefresh = { every: number; onReturn: boolean }
+export const refreshChoices = [
+  { every: 1, label: 'Every minute' },
+  { every: 2, label: 'Every 2 minutes' },
+  { every: 5, label: 'Every 5 minutes' },
+  { every: 15, label: 'Every 15 minutes' },
+  { every: 30, label: 'Every 30 minutes' },
+  { every: 0, label: 'Only when I refresh' },
+]
+
+export function savedRefresh(saved: string | null): JiraRefresh {
+  try {
+    const { every, onReturn } = JSON.parse(saved ?? '') as JiraRefresh
+    if (refreshChoices.some((choice) => choice.every === every))
+      return { every, onReturn: onReturn !== false }
+  } catch {
+    // The usual choice below.
+  }
+  return { every: 2, onReturn: true }
+}
+
+/** Going back and forth quickly doesn't ask Jira again each time. */
+export const isOldOnReturn = (updatedAt: number, now: number) => now - updatedAt > 30_000
+
+/** How live data in the Jira tab follows the person's choice. */
+export function refreshOptions({ every, onReturn }: JiraRefresh) {
+  return {
+    staleTime: every ? every * 60_000 : Infinity,
+    refetchInterval: every ? every * 60_000 : (false as const),
+    refetchOnMount: ({ state }: { state: { dataUpdatedAt: number } }) =>
+      onReturn && isOldOnReturn(state.dataUpdatedAt, Date.now()) ? ('always' as const) : true,
+    // The Jira screen handles this itself: the library only notices a fully hidden window.
+    refetchOnWindowFocus: false,
+  }
+}
+
+export function updatedLabel(updatedAt: number, now: number) {
+  const minutes = Math.floor((now - updatedAt) / 60_000)
+  if (minutes < 1) return 'Updated just now'
+  if (minutes < 60) return `Updated ${minutes} min ago`
+  const hours = Math.floor(minutes / 60)
+  return hours < 24 ? `Updated ${hours} hr ago` : 'Updated over a day ago'
+}
+
 /** Labels can't hold spaces, so a typed one becomes a dash where the person can see it. */
 export const labelText = (text: string) => text.replace(/^\s+/, '').replace(/\s+/g, '-')
 
