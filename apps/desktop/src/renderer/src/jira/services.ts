@@ -1,0 +1,21 @@
+import type { JiraServices } from './contracts'
+
+type Invoke = <T>(command: string, args?: Record<string, unknown>) => Promise<T>
+
+export function createJiraServices(invoke: Invoke): JiraServices {
+  return {
+    status: () => invoke('jira_status'),
+    connect: (site, email, token) => invoke('jira_connect', { site, email, token }),
+    disconnect: () => invoke('jira_disconnect'),
+    tickets: (query) => invoke('jira_tickets', { query }),
+    ticket: (key) => invoke('jira_ticket', { key }),
+    comments: (key, start) => invoke('jira_comments', { key, start }),
+    comment: (key, text, internal) => invoke('jira_comment', { key, text, internal }),
+    transitions: (key) => invoke('jira_transitions', { key }),
+    transition: (key, id, resolution) =>
+      invoke('jira_transition', { key, id, resolution: resolution ?? null }),
+    watch: (key, watching) => invoke('jira_watch', { key, watching }),
+    assignToMe: (key) => invoke('jira_assign_to_me', { key }),
+    open: (url) => invoke('open_mail_link', { url }),
+  }
+}

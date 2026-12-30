@@ -161,6 +161,9 @@ import { useCodexMailbox } from '../use-codex-mailbox'
 import type { CalendarRequest } from '../../calendar'
 
 // Mail opens first; everything else loads once it is on screen.
+const JiraWorkspace = lazyScreen(() =>
+  import('../../jira/JiraWorkspace').then((m) => m.JiraWorkspace),
+)
 const ContactsDirectory = lazyScreen(() =>
   import('../../ContactsDirectory').then((m) => m.ContactsDirectory),
 )
@@ -253,6 +256,7 @@ export function MailWorkspace({
   const showFollowUps = panel === 'follow-ups'
   const showProjects = panel === 'projects'
   const showContacts = panel === 'contacts'
+  const showJira = panel === 'jira'
   const showDrafts = panel === 'drafts'
   const catchUpOpen = panel === 'catch-up'
   const messageList = useRef<HTMLDivElement>(null)
@@ -366,6 +370,7 @@ export function MailWorkspace({
     sideBySide &&
     !showProjects &&
     !showContacts &&
+    !showJira &&
     !showFollowUps &&
     !showOutbox &&
     !catchUpOpen &&
@@ -921,6 +926,7 @@ export function MailWorkspace({
     smartMode,
     showProjects,
     showContacts,
+    showJira,
     showDrafts,
     showOutbox,
     showFollowUps,
@@ -2017,7 +2023,12 @@ export function MailWorkspace({
       run(...args)
     }
   const mailboxOpen =
-    !calendarOpen && !showProjects && !showContacts && !(showDrafts && !compose) && !catchUpOpen
+    !calendarOpen &&
+    !showProjects &&
+    !showContacts &&
+    !showJira &&
+    !(showDrafts && !compose) &&
+    !catchUpOpen
   const refreshButton = (
     <IconButton
       label={refreshingMail ? 'Refreshing messages…' : 'Refresh'}
@@ -2323,6 +2334,8 @@ export function MailWorkspace({
                 }}
                 close={() => navigation.closePanel()}
               />
+            ) : showJira ? (
+              <JiraWorkspace active={!settingsOpen && !calendarOpen && !sidebar.open} />
             ) : showContacts ? (
               <ContactsDirectory
                 gmailAccountId={provider === 'gmail' ? managed.id : undefined}
@@ -2670,6 +2683,7 @@ export function MailWorkspace({
           (!readerOpen || split) &&
           !showProjects &&
           !showContacts &&
+          !showJira &&
           !showDrafts &&
           !showOutbox &&
           !showFollowUps && (

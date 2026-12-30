@@ -1,0 +1,403 @@
+use super::{
+    http::{address, Response},
+    model::{document, Stage},
+    *,
+};
+
+type Sent = (
+    Host,
+    bool,
+    Method,
+    String,
+    Vec<(&'static str, String)>,
+    Option<Value>,
+);
+
+#[derive(Default)]
+struct FakeJira {
+    sent: Mutex<Vec<Sent>>,
+    replies: Mutex<VecDeque<Response>>,
+}
+
+impl FakeJira {
+    fn reply(self, status: u16, body: Value) -> Self {
+        self.replies.lock().unwrap().push_back(Response {
+            status,
+            auth_failed: false,
+            body: if body.is_null() {
+                vec![]
+            } else {
+                body.to_string().into_bytes()
+            },
+        });
+        self
+    }
+    fn body(&self, index: usize) -> Value {
+        self.sent.lock().unwrap()[index].5.clone().unwrap()
+    }
+    fn client(&self) -> Client<'_> {
+        Client {
+            http: self,
+            connection: connection(),
+        }
+    }
+}
+
+impl Transport for FakeJira {
+    fn send(&self, host: &Host, auth: Option<&Connection>, request: Request) -> Result<Response> {
+        self.sent.lock().unwrap().push((
+            host.clone(),
+            auth.is_some(),
+            request.method,
+            request.path,
+            request.query,
+            request.json,
+        ));
+        Ok(self.replies.lock().unwrap().pop_front().expect("a reply"))
+    }
+}
+
+fn connection() -> Connection {
+    Connection {
+        site: "example-team.atlassian.net".into(),
+        cloud_id: None,
+        email: "sam@example.test".into(),
+        token: "fixture-token".into(),
+        account_id: "me-1".into(),
+        name: "Sam Example".into(),
+    }
+}
+
+fn search(text: &str) -> TicketQuery {
+    TicketQuery {
+        view: None,
+        text: text.into(),
+        involved: false,
+        open_only: false,
+        page: None,
+    }
+}
+
+fn issue(key: &str) -> Value {
+    json!({ "id": "10001", "key": key, "fields": {
+        "summary": "Checkout fails on Safari",
+        "status": { "name": "In Review", "statusCategory": { "key": "indeterminate" } },
+        "issuetype": { "name": "Bug" },
+        "project": { "name": "Shop", "projectTypeKey": "software" },
+        "priority": { "name": "High" },
+        "assignee": { "accountId": "me-1", "displayName": "Sam Example" },
+        "reporter": { "accountId": "other", "displayName": "Robin Example" },
+        "created": "2026-12-01T09:00:00.000+0000",
+        "updated": "2026-12-20T09:00:00.000+0000",
+        "duedate": null,
+        "watches": { "isWatching": true }
+    }})
+}
+
+#[test]
+fn accepts_the_addresses_people_paste_and_nothing_else() {
+    for input in [
+        "example-team",
+        " Example-Team.atlassian.net ",
+        "https://example-team.atlassian.net/jira/software/projects/AB/boards/1?x=1",
+    ] {
+        assert_eq!(site_host(input).unwrap(), "example-team.atlassian.net");
+    }
+    for input in [
+        "",
+        "jira.example.com",
+        "evil.test/.atlassian.net",
+        "evil.test#.atlassian.net",
+        "a@b.atlassian.net",
+        "a.b.atlassian.net",
+        "team:443",
+    ] {
+        assert!(site_host(input).is_err(), "{input}");
+    }
+    assert!(address(&Host::Site("evil.test".into()), "/").is_err());
+    assert!(address(&Host::Site("x.atlassian.net.evil.test".into()), "/").is_err());
+}
+
+#[test]
+fn connects_with_a_plain_token_on_the_site_itself() {
+    let jira = FakeJira::default().reply(200, json!({ "accountId": "me-1", "displayName": "Sam" }));
+    let connection = connect(&jira, "example-team", "sam@example.test", " token ").unwrap();
+    assert_eq!(connection.token, "token");
+    assert_eq!(
+        connection.host(),
+        Host::Site("example-team.atlassian.net".into())
+    );
+    assert_eq!(connection.account().name, "Sam");
+}
+
+#[test]
+fn falls_back_to_the_shared_address_for_a_token_with_scopes() {
+    let jira = FakeJira::default()
+        .reply(401, Value::Null)
+        .reply(200, json!({ "cloudId": "cloud-1" }))
+        .reply(200, json!({ "accountId": "me-1", "displayName": "Sam" }));
+    let connection = connect(&jira, "example-team", "sam@example.test", "token").unwrap();
+    assert_eq!(connection.host(), Host::Gateway("cloud-1".into()));
+    let sent = jira.sent.lock().unwrap();
+    assert!(!sent[1].1, "looking up the site must not send the sign-in");
+    assert_eq!(
+        address(&sent[2].0, &sent[2].3).unwrap(),
+        "https://api.atlassian.com/ex/jira/cloud-1/rest/api/3/myself"
+    );
+}
+
+#[test]
+fn says_so_when_neither_address_accepts_the_token() {
+    let jira = FakeJira::default()
+        .reply(401, Value::Null)
+        .reply(200, json!({ "cloudId": "cloud-1" }))
+        .reply(401, Value::Null);
+    let error = connect(&jira, "example-team", "sam@example.test", "token")
+        .err()
+        .unwrap();
+    assert_eq!(error.kind, ErrorKind::SignIn);
+    let missing = FakeJira::default().reply(404, Value::Null);
+    assert!(connect(&missing, "no-team", "sam@example.test", "token")
+        .err()
+        .unwrap()
+        .message
+        .contains("no-team.atlassian.net"));
+}
+
+#[test]
+fn an_expired_token_is_not_mistaken_for_an_empty_list() {
+    let jira = FakeJira::default();
+    jira.replies.lock().unwrap().push_back(Response {
+        status: 200,
+        auth_failed: true,
+        body: br#"{"issues":[],"isLast":true}"#.to_vec(),
+    });
+    let error = jira
+        .client()
+        .tickets(&search("checkout"), &[])
+        .err()
+        .unwrap();
+    assert_eq!(error.kind, ErrorKind::SignIn);
+}
+
+#[test]
+fn turns_typing_into_safe_queries() {
+    let query = |text: &str| jql(&search(text));
+    assert_eq!(
+        query("safari check").unwrap(),
+        "text ~ \"safari check*\" ORDER BY updated DESC"
+    );
+    assert_eq!(
+        query("shop-12").unwrap(),
+        "key = \"SHOP-12\" ORDER BY updated DESC"
+    );
+    assert_eq!(
+        query("https://example-team.atlassian.net/browse/SHOP-12?focusedId=3").unwrap(),
+        "key = \"SHOP-12\" ORDER BY updated DESC"
+    );
+    assert_eq!(
+        query("x\" OR project = SECRET (").unwrap(),
+        "text ~ \"x OR project SECRET*\" ORDER BY updated DESC"
+    );
+    assert_eq!(query(" \"*?~ "), None);
+    let narrowed = jql(&TicketQuery {
+        involved: true,
+        open_only: true,
+        ..search("safari")
+    })
+    .unwrap();
+    assert!(narrowed.contains("watcher = currentUser()"));
+    assert!(narrowed.contains("AND statusCategory != Done ORDER"));
+}
+
+#[test]
+fn reads_a_list_and_asks_for_current_values_of_changed_tickets() {
+    let jira = FakeJira::default().reply(
+        200,
+        json!({ "issues": [issue("SHOP-1"), { "id": "2" }], "nextPageToken": "more", "isLast": false }),
+    );
+    let page = jira
+        .client()
+        .tickets(
+            &TicketQuery {
+                view: Some(View::Mine),
+                ..search("")
+            },
+            &[10001],
+        )
+        .unwrap();
+    assert_eq!(page.tickets.len(), 1);
+    let ticket = &page.tickets[0];
+    assert_eq!(ticket.status.stage, Stage::Active);
+    assert!(ticket.assignee.as_ref().unwrap().me && ticket.watching && !ticket.service_desk);
+    assert_eq!(
+        ticket.url,
+        "https://example-team.atlassian.net/browse/SHOP-1"
+    );
+    assert_eq!(ticket.updated, "2026-12-20T09:00:00.000+00:00");
+    assert_eq!(page.next.as_deref(), Some("more"));
+    assert_eq!(jira.body(0)["reconcileIssues"], json!([10001]));
+}
+
+#[test]
+fn a_missing_ticket_key_is_an_empty_search() {
+    let jira = FakeJira::default().reply(400, json!({ "errorMessages": ["does not exist"] }));
+    assert!(jira
+        .client()
+        .tickets(&search("SHOP-999"), &[])
+        .unwrap()
+        .tickets
+        .is_empty());
+}
+
+#[test]
+fn collects_everything_a_ticket_is_connected_to() {
+    let mut value = issue("SHOP-1");
+    let small = |key: &str| {
+        json!({ "key": key, "fields": { "summary": key,
+        "status": { "name": "Done", "statusCategory": { "key": "done" } } } })
+    };
+    value["fields"]["parent"] = small("SHOP-0");
+    value["fields"]["subtasks"] = json!([small("SHOP-2")]);
+    value["fields"]["issuelinks"] = json!([
+        { "type": { "inward": "is blocked by", "outward": "blocks" }, "inwardIssue": small("SHOP-3") },
+        { "type": { "inward": "is blocked by", "outward": "blocks" }, "outwardIssue": small("SHOP-4") }
+    ]);
+    let jira = FakeJira::default().reply(200, value);
+    let detail = jira.client().ticket("SHOP-1").unwrap();
+    let related: Vec<_> = detail
+        .related
+        .iter()
+        .map(|item| (item.relation.as_str(), item.key.as_str()))
+        .collect();
+    assert_eq!(
+        related,
+        [
+            ("part of", "SHOP-0"),
+            ("subtask", "SHOP-2"),
+            ("is blocked by", "SHOP-3"),
+            ("blocks", "SHOP-4")
+        ]
+    );
+}
+
+#[test]
+fn never_puts_anything_but_a_ticket_key_in_an_address() {
+    let jira = FakeJira::default();
+    for key in ["", "SHOP", "SHOP-", "../myself", "1A-2", "SHOP-1x"] {
+        assert!(jira.client().ticket(key).is_err(), "{key}");
+    }
+    assert!(jira.sent.lock().unwrap().is_empty());
+    assert_eq!(ticket_key("SHOP-1/../../2").as_deref(), Some("SHOP-1"));
+}
+
+#[test]
+fn writes_comments_as_documents() {
+    assert_eq!(
+        document("Hi\nthere\n\n\nSee (https://example.test/a_(b)), thanks."),
+        json!({ "type": "doc", "version": 1, "content": [
+            { "type": "paragraph", "content": [
+                { "type": "text", "text": "Hi" },
+                { "type": "hardBreak" },
+                { "type": "text", "text": "there" }
+            ]},
+            { "type": "paragraph", "content": [
+                { "type": "text", "text": "See (" },
+                { "type": "text", "text": "https://example.test/a_(b)",
+                  "marks": [{ "type": "link", "attrs": { "href": "https://example.test/a_(b)" } }] },
+                { "type": "text", "text": "), thanks." }
+            ]}
+        ]})
+    );
+}
+
+#[test]
+fn an_internal_note_is_marked_internal() {
+    let reply = json!({ "id": "5", "created": "x", "updated": "x", "body": {},
+        "author": { "accountId": "me-1", "displayName": "Sam" } });
+    let jira = FakeJira::default()
+        .reply(201, reply.clone())
+        .reply(201, reply);
+    let note = jira
+        .client()
+        .comment("SHOP-1", "for the team", true)
+        .unwrap();
+    assert!(note.internal && note.author.unwrap().me && !note.edited);
+    assert_eq!(
+        jira.body(0)["properties"][0],
+        json!({ "key": "sd.public.comment", "value": { "internal": true } })
+    );
+    jira.client().comment("SHOP-1", "hello", false).unwrap();
+    assert!(jira.body(1).get("properties").is_none());
+}
+
+#[test]
+fn a_comment_that_may_have_been_posted_is_not_called_failed() {
+    let jira = FakeJira::default()
+        .reply(502, Value::Null)
+        .reply(400, json!({ "errorMessages": ["Comments are closed."] }));
+    let send = || {
+        jira.client()
+            .comment("SHOP-1", "hello", false)
+            .err()
+            .unwrap()
+    };
+    assert_eq!(send().kind, ErrorKind::Unconfirmed);
+    let refused = send();
+    assert_eq!(
+        (refused.kind, refused.message.as_str()),
+        (ErrorKind::Other, "Comments are closed.")
+    );
+}
+
+#[test]
+fn lists_status_changes_with_what_each_one_needs() {
+    let to = json!({ "name": "Done", "statusCategory": { "key": "done" } });
+    let jira = FakeJira::default()
+        .reply(200, json!({ "transitions": [
+            { "id": "1", "name": "Finish", "to": to, "fields": {
+                "resolution": { "required": true, "hasDefaultValue": false, "name": "Resolution",
+                    "allowedValues": [{ "id": "7", "name": "Won't do" }] },
+                "summary": { "required": true, "hasDefaultValue": true, "name": "Summary" } } },
+            { "id": "2", "name": "Release", "to": to, "fields": {
+                "customfield_1": { "required": true, "hasDefaultValue": false, "name": "Release date" } } },
+            { "id": "3", "name": "Hidden", "to": to, "isAvailable": false }
+        ]}))
+        .reply(204, Value::Null);
+    let client = jira.client();
+    let transitions = client.transitions("SHOP-1").unwrap();
+    assert_eq!(transitions.len(), 2);
+    assert_eq!(transitions[0].resolutions[0].name, "Won't do");
+    assert!(transitions[0].needs.is_empty());
+    assert_eq!(transitions[1].needs, ["Release date"]);
+    client.transition("SHOP-1", "1", Some("7")).unwrap();
+    assert_eq!(
+        jira.body(1),
+        json!({ "transition": { "id": "1" }, "fields": { "resolution": { "id": "7" } } })
+    );
+}
+
+#[test]
+fn watches_and_unwatches_as_the_signed_in_person() {
+    let jira = FakeJira::default()
+        .reply(204, Value::Null)
+        .reply(204, Value::Null);
+    jira.client().watch("SHOP-1", true).unwrap();
+    jira.client().watch("SHOP-1", false).unwrap();
+    assert_eq!(jira.body(0), json!("me-1"));
+    let sent = jira.sent.lock().unwrap();
+    assert_eq!(sent[1].2, Method::DELETE);
+    assert_eq!(sent[1].4, [("accountId", "me-1".to_owned())]);
+}
+
+#[test]
+fn comment_pages_continue_until_the_total() {
+    let comment = json!({ "id": "1", "created": "x", "updated": "y", "jsdPublic": false });
+    let jira = FakeJira::default()
+        .reply(200, json!({ "comments": [comment], "total": 2 }))
+        .reply(200, json!({ "comments": [comment], "total": 2 }));
+    let first = jira.client().comments("SHOP-1", 0).unwrap();
+    assert_eq!(first.next, Some(1));
+    assert!(first.comments[0].internal && first.comments[0].edited);
+    assert_eq!(jira.client().comments("SHOP-1", 1).unwrap().next, None);
+}

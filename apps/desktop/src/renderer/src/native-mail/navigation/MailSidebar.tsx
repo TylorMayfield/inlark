@@ -23,6 +23,7 @@ import {
 import { useEffect, useState, type RefObject } from 'react'
 import { copyContextText } from '../../ContextMenus'
 import { CodexSidebarControl } from '../../CodexControls'
+import { JiraNavigation } from '../../jira/JiraNavigation'
 import { LoadingState } from '../../LoadingStates'
 import { AccountBadge } from '../accounts/AccountBadge'
 import type { NativeAccount, NativeFolder, NativeMailProvider, NativeSession } from '../contracts'
@@ -30,7 +31,7 @@ import { muted } from '../controls'
 import type { CachedRemoteResult } from '../queries'
 import type { MailPanel } from './navigation-state'
 import { ModuleRail } from './ModuleRail'
-import { activeWorkspaceModule, type WorkspaceModule } from './workspace-modules'
+import { activeWorkspaceModule, workspaceModules, type WorkspaceModule } from './workspace-modules'
 
 const roleIcons = new Map<string, IconComponent>([
   ['inbox', Inbox],
@@ -229,7 +230,7 @@ export function MailSidebar({
       >
         <div className="mb-2 flex h-11 shrink-0 items-center justify-between px-2">
           <h1 className="text-sm font-semibold text-strong">
-            {module === 'mail' ? 'Mail' : module === 'calendar' ? 'Calendar' : 'Contacts'}
+            {workspaceModules.find(({ id }) => id === module)?.label}
           </h1>
           {module === 'mail' && (
             <button
@@ -263,6 +264,8 @@ export function MailSidebar({
                 <UserRound size={16} aria-hidden /> All contacts
               </SidebarItem>
             </nav>
+          ) : module === 'jira' ? (
+            <JiraNavigation disabled={disabled} close={close} />
           ) : (
             <>
               <nav className="grid gap-0.5" aria-label="Folders">
@@ -392,7 +395,7 @@ export function MailSidebar({
               </nav>
             </>
           )}
-          <div className="mt-4 grid gap-1.5 px-2 pt-1">
+          <div className="mt-4 grid gap-1.5 px-2 pt-1" hidden={module === 'jira'}>
             <div className="flex items-center justify-between">
               <h2 className="text-[10px] font-medium text-faint">Accounts</h2>
               {actions.addAccount && (

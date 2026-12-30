@@ -198,6 +198,18 @@ Nothing is uploaded, and scanning begins only when the user chooses a location.
 owns validation, limits, serialization and atomic replacement. Files written by earlier
 versions can contain a `repositories` array; it is preserved unchanged and not shown.
 
+## Jira
+
+The Jira tab is independent of mail. `src-tauri/src/jira` owns every request: it accepts only
+Jira Cloud hosts, builds all JQL, keeps the API token in the system credential store, and
+turns Jira's rich text into small typed models. The token is never returned to the renderer.
+`renderer/src/jira` has its own query client, so tickets are held in memory only and mail
+caches are unaffected. Unsent comments are kept in local storage on the device.
+
+A comment whose result is unknown is reported as unconfirmed and never retried
+automatically. Service-desk comments default to an internal note because plain comments
+are visible to customers.
+
 ## Enforced checks and remaining work
 
 Run `pnpm test:architecture` for dependency checks. They also run in `pnpm test` and CI.

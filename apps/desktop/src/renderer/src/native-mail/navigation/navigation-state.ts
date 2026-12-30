@@ -1,4 +1,5 @@
-export type MailPanel = 'scheduled' | 'follow-ups' | 'projects' | 'contacts' | 'drafts' | 'catch-up'
+export type MailPanel =
+  'scheduled' | 'follow-ups' | 'projects' | 'contacts' | 'drafts' | 'catch-up' | 'jira'
 export type MailNavigationState = {
   accountId: string
   folder: string

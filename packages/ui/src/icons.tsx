@@ -94,8 +94,10 @@ import {
   Star as StarGlyph,
   Sun as SunGlyph,
   TerminalIcon as TerminalGlyph,
+  Ticket01Icon as TicketGlyph,
   Trash2 as Trash2Glyph,
   Undo2 as Undo2Glyph,
+  Unlink01Icon as UnlinkGlyph,
   UserCheck01Icon as UserCheckGlyph,
   UserRound as UserRoundGlyph,
   WifiOff as WifiOffGlyph,
@@ -205,6 +207,8 @@ export const Sun = icon(SunGlyph)
 export const Terminal = icon(TerminalGlyph)
 export const Trash2 = icon(Trash2Glyph)
 export const Undo2 = icon(Undo2Glyph)
+export const Ticket = icon(TicketGlyph)
+export const Unlink = icon(UnlinkGlyph)
 export const UserCheck = icon(UserCheckGlyph)
 export const UserRound = icon(UserRoundGlyph)
 export const WifiOff = icon(WifiOffGlyph)

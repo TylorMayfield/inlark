@@ -1,0 +1,170 @@
+import { createElement } from '../apps/desktop/node_modules/react'
+import { renderToStaticMarkup } from '../apps/desktop/node_modules/react-dom/server'
+import { describe, expect, it, vi } from 'vitest'
+import type { JiraNode, JiraTicket } from '../apps/desktop/src/renderer/src/jira/contracts'
+import { hasContent, JiraDocument } from '../apps/desktop/src/renderer/src/jira/JiraDocument'
+import {
+  digest,
+  dueLabel,
+  groupResults,
+  groupTickets,
+  isUnseen,
+  linkedTicket,
+  markSeen,
+} from '../apps/desktop/src/renderer/src/jira/model'
+import { createJiraServices } from '../apps/desktop/src/renderer/src/jira/services'
+
+const now = new Date(2026, 11, 29, 15).getTime()
+const at = (day: number, hour = 9) => new Date(2026, 11, day, hour).toISOString()
+const ticket = (key: string, change: Partial<JiraTicket> = {}): JiraTicket => ({
+  id: key,
+  key,
+  url: `https://example-team.atlassian.net/browse/${key}`,
+  summary: key,
+  status: { name: 'To Do', stage: 'todo' },
+  kind: 'Task',
+  project: 'Shop',
+  priority: null,
+  assignee: null,
+  reporter: null,
+  created: at(1),
+  updated: at(28),
+  due: null,
+  watching: false,
+  serviceDesk: false,
+  ...change,
+})
+const active = { name: 'In Review', stage: 'active' } as const
+const done = { name: 'Done', stage: 'done' } as const
+const outline = (groups: ReturnType<typeof groupTickets>) =>
+  groups.map(({ label, tickets }) => [label, tickets.map(({ key }) => key)])
+
+describe('Jira lists', () => {
+  it('reads my tickets as a plan, with pressing deadlines first', () => {
+    const tickets = [
+      ticket('A-1'),
+      ticket('A-2', { due: '2026-12-30' }),
+      ticket('A-3', { due: '2026-12-20' }),
+      ticket('A-4', { due: '2027-03-01' }),
+      ticket('A-5', { status: active }),
+      ticket('A-6', { status: done, due: '2026-12-01' }),
+    ]
+    expect(outline(groupTickets('mine', tickets, now))).toEqual([
+      ['In progress', ['A-5']],
+      ['To do', ['A-3', 'A-2', 'A-1', 'A-4']],
+      ['Recently done', ['A-6']],
+    ])
+    expect(digest(tickets, now)).toBe('1 in progress · 4 to do · 1 late')
+  })
+
+  it('reads watched tickets as news, by day', () => {
+    const tickets = [
+      ticket('A-1', { updated: at(29, 1) }),
+      ticket('A-2', { updated: at(28, 23) }),
+      ticket('A-3', { updated: at(24) }),
+      ticket('A-4', { updated: at(2) }),
+    ]
+    expect(outline(groupTickets('watching', tickets, now))).toEqual([
+      ['Today', ['A-1']],
+      ['Yesterday', ['A-2']],
+      ['Past week', ['A-3']],
+      ['Older', ['A-4']],
+    ])
+  })
+
+  it('puts my own tickets above other search results, once', () => {
+    const mine = ticket('A-1')
+    expect(outline(groupResults([mine], [ticket('B-1'), mine]))).toEqual([
+      ['Yours', ['A-1']],
+      ['Everything else', ['B-1']],
+    ])
+  })
+
+  it('names deadlines by calendar day', () => {
+    const due = (due: string) => dueLabel(ticket('A-1', { due }), now)
+    expect(due('2026-12-29')).toEqual({ label: 'Due today', tone: 'soon' })
+    expect(due('2026-12-30')?.label).toBe('Due tomorrow')
+    expect(due('2026-12-28')).toEqual({ label: 'Due yesterday', tone: 'late' })
+    expect(due('2026-12-26')?.label).toBe('3 days late')
+    expect(due('2027-02-01')?.tone).toBe('later')
+    expect(dueLabel(ticket('A-1', { due: '2026-12-01', status: done }), now)).toBeNull()
+  })
+
+  it('marks what changed since the last look, not everything that existed before', () => {
+    const start = { since: Date.parse(at(20)), tickets: {} }
+    const old = ticket('A-1', { updated: at(19) })
+    const news = ticket('A-2', { updated: at(21) })
+    expect(isUnseen(old, start)).toBe(false)
+    expect(markSeen(start, old)).toBe(start)
+    expect(isUnseen(news, start)).toBe(true)
+    const seen = markSeen(start, news)
+    expect(isUnseen(news, seen)).toBe(false)
+    expect(isUnseen({ ...news, updated: at(22) }, seen)).toBe(true)
+  })
+
+  it('opens links to tickets on the connected site inside inlark, and only those', () => {
+    const site = 'example-team.atlassian.net'
+    expect(linkedTicket(`https://${site}/browse/SHOP-12?focusedId=1`, site)).toBe('SHOP-12')
+    expect(linkedTicket('https://other.atlassian.net/browse/SHOP-12', site)).toBeNull()
+    expect(linkedTicket(`https://${site}/wiki/SHOP-12`, site)).toBeNull()
+    expect(linkedTicket('not a link', site)).toBeNull()
+  })
+})
+
+describe('text written in Jira', () => {
+  const show = (...content: JiraNode[]) =>
+    renderToStaticMarkup(
+      createElement(JiraDocument, {
+        body: { type: 'doc', content },
+        open: vi.fn(),
+        openAttachments: vi.fn(),
+      }),
+    )
+  const link = (href: string): JiraNode => ({
+    type: 'text',
+    text: 'here',
+    marks: [{ type: 'link', attrs: { href } }],
+  })
+
+  it('links only to web pages and never runs markup', () => {
+    expect(show(link('https://example.test/a'))).toContain('href="https://example.test/a"')
+    for (const href of ['javascript:alert(1)', 'file:///etc/passwd', '/relative'])
+      expect(show(link(href))).not.toContain('href')
+    expect(show({ type: 'text', text: '<img src=x onerror=alert(1)>' })).not.toContain('<img')
+  })
+
+  it('keeps the text inside kinds of content it does not know', () => {
+    expect(
+      show({
+        type: 'futureNode',
+        content: [{ type: 'paragraph', content: [{ type: 'text', text: 'kept' }] }],
+      }),
+    ).toContain('<p>kept</p>')
+  })
+
+  it('survives endlessly nested content', () => {
+    let node: JiraNode = { type: 'text', text: 'deep' }
+    for (let level = 0; level < 500; level++) node = { type: 'blockquote', content: [node] }
+    expect(show(node)).not.toContain('deep')
+  })
+
+  it('knows an empty description from one that is only a picture', () => {
+    expect(hasContent(null)).toBe(false)
+    expect(hasContent({ type: 'doc', content: [{ type: 'paragraph' }] })).toBe(false)
+    const media = { type: 'mediaSingle', content: [{ type: 'media', attrs: { alt: 'a.png' } }] }
+    expect(hasContent({ type: 'doc', content: [media] })).toBe(true)
+  })
+})
+
+it('sends each Jira action to its native command', async () => {
+  const invoke = vi.fn(async () => null)
+  const jira = createJiraServices(invoke as never)
+  await jira.transition('SHOP-1', '3')
+  await jira.comment('SHOP-1', 'hello', true)
+  await jira.tickets({ view: 'mine' })
+  expect(invoke.mock.calls).toEqual([
+    ['jira_transition', { key: 'SHOP-1', id: '3', resolution: null }],
+    ['jira_comment', { key: 'SHOP-1', text: 'hello', internal: true }],
+    ['jira_tickets', { query: { view: 'mine' } }],
+  ])
+})
