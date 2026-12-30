@@ -198,6 +198,30 @@ Nothing is uploaded, and scanning begins only when the user chooses a location.
 owns validation, limits, serialization and atomic replacement. Files written by earlier
 versions can contain a `repositories` array; it is preserved unchanged and not shown.
 
+## Jira
+
+The Jira tab is independent of mail. `src-tauri/src/jira` owns every request: it accepts only
+Jira Cloud hosts, builds all JQL, keeps the API token in the system credential store, and
+turns Jira's rich text into small typed models. The token is never returned to the renderer.
+`renderer/src/jira` has its own query client, so tickets are held in memory only and mail
+caches are unaffected. Unsent comments are kept in local storage on the device.
+
+How often tickets refresh is the person's choice, kept in local storage and applied to every live
+query by `refreshOptions`. Nothing refreshes while the Jira tab is closed.
+
+Links and labels are changed one at a time, so edits made by others meanwhile are kept. When a
+link is created, Jira's `inwardIssue` is the ticket that reads "blocks", which is the opposite of
+what the name suggests; `Client::link` is the only place that maps the direction.
+
+Pictures are fetched by Rust from Jira itself, without following redirects, and passed to the
+renderer as bytes. Ticket text names a picture by a media id that Jira's API does not map to an
+attachment, so a unique file name decides; otherwise the id is read from the redirect address
+of each candidate's download. Pictures hosted on other sites stay links.
+
+A comment whose result is unknown is reported as unconfirmed and never retried
+automatically. Service-desk comments default to an internal note because plain comments
+are visible to customers.
+
 ## Enforced checks and remaining work
 
 Run `pnpm test:architecture` for dependency checks. They also run in `pnpm test` and CI.

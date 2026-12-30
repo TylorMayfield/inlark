@@ -1,0 +1,233 @@
+import { QueryClient, useQuery } from '@tanstack/react-query'
+import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react'
+import type {
+  JiraAccount,
+  JiraServices,
+  JiraTicket,
+  JiraTicketDetail,
+  JiraTicketPage,
+  JiraView,
+} from './contracts'
+import {
+  isOldOnReturn,
+  jiraError,
+  markSeen,
+  savedRefresh,
+  type JiraRefresh,
+  type JiraSeen,
+} from './model'
+
+type Pages = { pages: JiraTicketPage[]; pageParams: unknown[] }
+
+const stored = (key: string) => {
+  try {
+    return localStorage.getItem(key)
+  } catch {
+    return null
+  }
+}
+const store = (key: string, value: string | null) => {
+  try {
+    if (value === null) localStorage.removeItem(key)
+    else localStorage.setItem(key, value)
+  } catch {
+    // Everything here also works without saved preferences.
+  }
+}
+
+/** Kept until it is sent, so closing the ticket or the app never loses a comment. */
+export const commentDraft = {
+  read: (site: string, key: string) => stored(`jira-comment:${site}:${key}`) ?? '',
+  write: (site: string, key: string, text: string) =>
+    store(`jira-comment:${site}:${key}`, text.trim() ? text : null),
+}
+
+const seenKey = (account: JiraAccount) => `jira-seen:${account.site}:${account.id}`
+function readSeen(account: JiraAccount): JiraSeen {
+  try {
+    const saved = JSON.parse(stored(seenKey(account)) ?? 'null') as JiraSeen | null
+    if (saved && typeof saved.since === 'number' && saved.tickets) return saved
+  } catch {
+    // Start over below.
+  }
+  const fresh = { since: Date.now(), tickets: {} }
+  store(seenKey(account), JSON.stringify(fresh))
+  return fresh
+}
+
+const views: readonly string[] = ['mine', 'watching', 'reported'] satisfies JiraView[]
+
+function useJiraState(services: JiraServices) {
+  // Tickets stay in memory only. They are company data, and a fresh copy is one request away.
+  const [client] = useState(
+    () =>
+      new QueryClient({
+        defaultOptions: {
+          queries: {
+            staleTime: 30_000,
+            gcTime: 30 * 60_000,
+            retry: (count, cause) => count < 1 && jiraError(cause).kind === 'network',
+          },
+        },
+      }),
+  )
+  const [view, showView] = useState<JiraView>(() => {
+    const saved = stored('jira-view')
+    return saved && views.includes(saved) ? (saved as JiraView) : 'mine'
+  })
+  const [selected, select] = useState('')
+  const [search, setSearch] = useState('')
+  const [openOnly, setOpenOnly] = useState(false)
+  // Shared, so a new key added in Settings also closes the form left open in the Jira tab.
+  const [reconnecting, setReconnecting] = useState(false)
+  const [seen, setSeen] = useState<{ account: string; value: JiraSeen }>()
+
+  const [refresh, showRefresh] = useState(() => savedRefresh(stored('jira-refresh')))
+  const setRefresh = useCallback((next: JiraRefresh) => {
+    showRefresh(next)
+    store('jira-refresh', JSON.stringify(next))
+  }, [])
+  /** What is on screen now; everything else when it is next opened. */
+  const refreshNow = useCallback(
+    () =>
+      void client.invalidateQueries({
+        // Pictures never change, so only those that failed are fetched again.
+        predicate: ({ queryKey, state }) =>
+          state.status === 'error' || !['image', 'media'].includes(String(queryKey[0])),
+      }),
+    [client],
+  )
+  const returned = useCallback(
+    () =>
+      void client.refetchQueries({
+        type: 'active',
+        predicate: ({ queryKey, state }) =>
+          ['tickets', 'ticket', 'comments'].includes(String(queryKey[0])) &&
+          state.fetchStatus === 'idle' &&
+          isOldOnReturn(state.dataUpdatedAt, Date.now()),
+      }),
+    [client],
+  )
+
+  const setView = useCallback((next: JiraView) => {
+    showView(next)
+    setSearch('')
+    select('')
+    store('jira-view', next)
+  }, [])
+  const seenFor = useCallback(
+    (account: JiraAccount) => (seen?.account === seenKey(account) ? seen.value : readSeen(account)),
+    [seen],
+  )
+  const see = useCallback((account: JiraAccount, ticket: JiraTicket) => {
+    const key = seenKey(account)
+    setSeen((current) => {
+      const before = current?.account === key ? current.value : readSeen(account)
+      const value = markSeen(before, ticket)
+      if (value !== before) store(key, JSON.stringify(value))
+      return current?.account === key && value === before ? current : { account: key, value }
+    })
+  }, [])
+  const signedIn = useCallback(
+    (account: JiraAccount | null) => {
+      client.removeQueries({ predicate: (query) => query.queryKey[0] !== 'account' })
+      select('')
+      setSearch('')
+      setReconnecting(false)
+      client.setQueryData(['account'], account)
+    },
+    [client],
+  )
+  /** Shows a confirmed change everywhere at once, then lets the lists catch up. */
+  const changed = useCallback(
+    (ticket: JiraTicket) => {
+      client.setQueriesData<Pages>(
+        { queryKey: ['tickets'] },
+        (data) =>
+          data && {
+            ...data,
+            pages: data.pages.map((page) => ({
+              ...page,
+              tickets: page.tickets.map((item) => (item.key === ticket.key ? ticket : item)),
+            })),
+          },
+      )
+      client.setQueryData<JiraTicketDetail>(
+        ['ticket', ticket.key],
+        (detail) => detail && { ...detail, ...ticket },
+      )
+      void client.invalidateQueries({ queryKey: ['tickets'] })
+      void client.invalidateQueries({ queryKey: ['transitions', ticket.key] })
+    },
+    [client],
+  )
+  return useMemo(
+    () => ({
+      services,
+      client,
+      view,
+      setView,
+      selected,
+      select,
+      search,
+      setSearch,
+      openOnly,
+      setOpenOnly,
+      reconnecting,
+      setReconnecting,
+      refresh,
+      setRefresh,
+      refreshNow,
+      returned,
+      seenFor,
+      see,
+      signedIn,
+      changed,
+    }),
+    [
+      services,
+      client,
+      view,
+      setView,
+      selected,
+      search,
+      openOnly,
+      reconnecting,
+      refresh,
+      setRefresh,
+      refreshNow,
+      returned,
+      seenFor,
+      see,
+      signedIn,
+      changed,
+    ],
+  )
+}
+
+const JiraContext = createContext<ReturnType<typeof useJiraState> | null>(null)
+
+/** Outlives the Jira screen, so coming back to it continues where the person left off. */
+export function JiraProvider({
+  services,
+  children,
+}: {
+  services: JiraServices
+  children: ReactNode
+}) {
+  return <JiraContext.Provider value={useJiraState(services)}>{children}</JiraContext.Provider>
+}
+
+export function useJira() {
+  const jira = useContext(JiraContext)
+  if (!jira) throw new Error('Jira screens require JiraProvider.')
+  return jira
+}
+
+export function useJiraAccount() {
+  const { client, services } = useJira()
+  return useQuery(
+    { queryKey: ['account'], queryFn: services.status, staleTime: Infinity, gcTime: Infinity },
+    client,
+  )
+}

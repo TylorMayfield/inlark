@@ -24,6 +24,7 @@ mod gmail_drafts;
 mod gmail_followups;
 mod gmail_schedule;
 mod google_commands;
+mod jira_commands;
 mod jmap_commands;
 mod mail_link;
 mod profile;
@@ -153,6 +154,24 @@ fn main() {
             gmail_cleanup_commands::gmail_cleanup_add,
             gmail_cleanup_commands::gmail_cleanup_remove,
             gmail_cleanup_commands::gmail_cleanup_tick,
+            jira_commands::jira_status,
+            jira_commands::jira_connect,
+            jira_commands::jira_disconnect,
+            jira_commands::jira_tickets,
+            jira_commands::jira_ticket,
+            jira_commands::jira_image,
+            jira_commands::jira_media,
+            jira_commands::jira_comments,
+            jira_commands::jira_comment,
+            jira_commands::jira_transitions,
+            jira_commands::jira_transition,
+            jira_commands::jira_watch,
+            jira_commands::jira_assign_to_me,
+            jira_commands::jira_relations,
+            jira_commands::jira_link,
+            jira_commands::jira_unlink,
+            jira_commands::jira_labels,
+            jira_commands::jira_label,
             jmap_commands::jmap_connect,
             jmap_commands::jmap_disconnect,
             jmap_commands::jmap_mailboxes,
@@ -212,6 +231,9 @@ fn main() {
             app.manage(gmail_followups::Store::new(profile.clone()));
             app.manage(gmail_cleanup_commands::Store::new(profile.clone()));
             app.manage(calendar_feeds::FeedStore::new(profile.clone()));
+            app.manage(std::sync::Arc::new(
+                inlark_tauri_preview::jira::JiraState::new(&profile),
+            ));
             app.manage(contacts::Store::new(profile.clone()));
             app.manage(projects::Store::new(profile.clone()));
             app.manage(subscription_store::Store::new(profile.clone()));

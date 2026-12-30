@@ -10,6 +10,8 @@ import { createStorageServices } from './storage/services'
 import { StorageProvider } from './storage/runtime'
 import { createDockerServices } from './docker/services'
 import { DockerProvider } from './docker/runtime'
+import { createJiraServices } from './jira/services'
+import { JiraProvider } from './jira/runtime'
 import { AppContextMenus } from './ContextMenus'
 import { WorkspaceLoading } from './LoadingStates'
 import '@inlark/ui/styles.css'
@@ -52,6 +54,7 @@ const JmapWorkspace = React.lazy(() =>
 )
 const localToolServices = createLocalToolServices(invoke, isTauri())
 const storageServices = createStorageServices(invoke, isTauri())
+const jiraServices = createJiraServices(invoke)
 const dockerServices = createDockerServices(invoke, isTauri())
 
 function DesktopRoot() {
@@ -66,7 +69,9 @@ function DesktopRoot() {
           <DockerProvider services={dockerServices}>
             <LocalToolsProvider services={localToolServices}>
               <CodexControls>
-                <JmapWorkspace back={() => setLive(false)} />
+                <JiraProvider services={jiraServices}>
+                  <JmapWorkspace back={() => setLive(false)} />
+                </JiraProvider>
               </CodexControls>
             </LocalToolsProvider>
           </DockerProvider>

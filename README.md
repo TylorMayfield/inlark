@@ -57,6 +57,10 @@ directly.
   tags. Preview vCard and Google-style CSV imports before adding contacts;
   matching email addresses and identical cards are skipped, not overwritten. Export
   the book to Downloads as vCard or CSV. There is no cloud sync.
+- Follow your Jira Cloud tickets in the Jira tab: what's assigned to you, what you watch,
+  and what you reported. Images show inside descriptions, comments and attachments. Search every ticket, comment, change status, link tickets,
+  edit labels, watch, and assign tickets to yourself. Add your Atlassian API key there or in Settings → Integrations;
+  it is kept in your system's credential store. Creating tickets and @mentions aren't supported yet.
 - Create Projects for a connected Gmail account and link conversations from
   the reader. A project stores local links, not email bodies. Unlinking or
   deleting a project does not change Gmail.

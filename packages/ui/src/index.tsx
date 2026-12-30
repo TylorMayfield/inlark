@@ -147,18 +147,21 @@ export function Dropdown({
   children,
   container,
   className,
+  align = 'end',
 }: {
   trigger: React.ReactElement
   children: React.ReactNode
   container?: React.RefObject<HTMLElement | null>
   className?: string
+  /** The edge of the trigger the menu lines up with. */
+  align?: 'start' | 'end'
 }) {
   return (
     <Menu.Root>
       <Menu.Trigger render={trigger} />
       <Menu.Portal container={container}>
         {/* Above dialogs such as the composer; the popup's own z-index can't escape this. */}
-        <Menu.Positioner className="dropdown-positioner z-120" sideOffset={6} align="end">
+        <Menu.Positioner className="dropdown-positioner z-120" sideOffset={6} align={align}>
           <Menu.Popup
             className={cn(
               menuPopupClassName,
@@ -210,6 +213,23 @@ export function MenuRadioItem({
         <Check size={14} />
       </Menu.RadioItemIndicator>
     </Menu.RadioItem>
+  )
+}
+export function MenuCheckboxItem({
+  children,
+  ...props
+}: {
+  children: React.ReactNode
+  checked: boolean
+  onCheckedChange: (checked: boolean) => void
+}) {
+  return (
+    <Menu.CheckboxItem closeOnClick className={menuItemClassName} {...props}>
+      {children}
+      <Menu.CheckboxItemIndicator className="ml-auto flex shrink-0 text-primary">
+        <Check size={14} />
+      </Menu.CheckboxItemIndicator>
+    </Menu.CheckboxItem>
   )
 }
 export const TooltipProvider = Tooltip.Provider
