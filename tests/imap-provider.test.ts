@@ -15,7 +15,7 @@ import {
 import { ImapProvider, limitsFor, imapFlowOptions, ImapFlowPort } from '../packages/imap/src'
 import { openInProcessIndex } from '../apps/desktop/src/main/imap-index/sqlite-index'
 import { FakeImapServer } from './support/fake-imap'
-import { detectAuth } from '../apps/desktop/src/main/auth-detection'
+import { detectAuth } from '../apps/desktop/src/shared/auth-detection'
 
 const config: ImapConnectionConfig = {
   protocol: 'imap',

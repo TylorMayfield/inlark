@@ -1,6 +1,6 @@
 # Third-party notices
 
-`apps/desktop/src/main/auth-detection.ts` adapts the code formats, context and
+`apps/desktop/src/shared/auth-detection.ts` adapts the code formats, context and
 candidate scoring from [AuthFill](https://github.com/authfill/authfill),
 `apps/extension/src/utils/detection.ts`, at commit
 `7462d616bc781f07945d5ea87345c316ef2583fa` (AuthFill contributors).

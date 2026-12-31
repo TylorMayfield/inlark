@@ -3,7 +3,7 @@ import {
   detectAuth,
   extractAuthCandidates,
   selectAuthCandidate,
-} from '../apps/desktop/src/main/auth-detection'
+} from '../apps/desktop/src/shared/auth-detection'
 
 describe('authentication value extraction adapted from AuthFill', () => {
   it.each([

@@ -8,7 +8,7 @@ import {
   stateChanges,
   type JmapOptions,
 } from '../packages/jmap/src'
-import { detectAuth } from '../apps/desktop/src/main/auth-detection'
+import { detectAuth } from '../apps/desktop/src/shared/auth-detection'
 import { ipcSchemas } from '../packages/core/src'
 const core = 'urn:ietf:params:jmap:core',
   mail = 'urn:ietf:params:jmap:mail',

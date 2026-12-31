@@ -8,7 +8,7 @@ import {
   type Message,
   type Settings,
 } from '@inlark/core'
-import { selectAuthCandidate, type AuthCandidate } from './auth-detection'
+import { selectAuthCandidate, type AuthCandidate } from '../shared/auth-detection'
 import type { JsonStore } from './storage'
 
 interface AuthMailPorts {

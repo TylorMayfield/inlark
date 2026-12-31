@@ -42,7 +42,7 @@ import { app, clipboard, dialog, shell } from 'electron'
 import { createHash, randomUUID } from 'node:crypto'
 import { chmod, copyFile, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, extname, join } from 'node:path'
-import { detectAuth } from './auth-detection'
+import { detectAuth } from '../shared/auth-detection'
 import { AuthMailService } from './auth-mail'
 import {
   CONNECTIONS_VERSION,
