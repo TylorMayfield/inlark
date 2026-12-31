@@ -143,6 +143,7 @@
     "allow-gmail-email-query",
     "allow-gmail-email-get",
     "allow-gmail-conversation-get",
+    "allow-gmail-conversation-find",
     "allow-gmail-unsubscribe",
     "allow-gmail-attachment-get",
     "allow-gmail-identities",

@@ -177,6 +177,8 @@ export interface NativeGmailClient extends NativeMailClient {
   openAppPasswordSettings?(): Promise<void>
   restore(): Promise<NativeSession | null>
   conversation(accountId: string, emailId: string): Promise<NativeConversation>
+  /** The newest email of a conversation, from its number in Gmail. */
+  findConversation(accountId: string, threadKey: string): Promise<string>
   attachment(accountId: string, emailId: string, partId: string): Promise<NativeAttachmentBytes>
   /** Sends an answer the organizer's calendar can read. Leaves the account's drafts alone. */
   answerInvite(

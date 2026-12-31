@@ -10,32 +10,26 @@ import {
   Heading3,
   Image,
   Link2,
+  Mail,
   Minus,
   NumberedList,
-  Plus,
+  TestTube,
   TextLines,
+  Ticket,
+  UserRound,
   Video,
   type IconComponent,
 } from '@inlark/ui/icons'
 import type { Editor } from '@tiptap/react'
-import {
-  useEffect,
-  useImperativeHandle,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type ReactNode,
-  type Ref,
-} from 'react'
-import { createPortal } from 'react-dom'
+import { useEffect, useRef, useState, type Ref } from 'react'
 import type { NotePage } from './contracts'
-import { pagesNamed, titleOf, type NoteFileKind } from './model'
-import { PageIcon } from './PageIcon'
+import { LinkMenu } from './LinkMenu'
+import type { NoteLinkKind } from './links'
+import { type NoteFileKind } from './model'
 import { useNotes } from './runtime'
+import { SuggestionMenu, type Suggestion, type SuggestionKeys } from './SuggestionMenu'
 
-export type SuggestionKeys = { press: (event: KeyboardEvent) => boolean }
 type Match = { kind: 'block' | 'page'; query: string; from: number; to: number }
-type Item = { id: string; label: string; detail?: string; icon: ReactNode; run: () => void }
 
 /** What is being typed right before the cursor: a `/command` or a `[[page name`. */
 export function suggestionAt(text: string) {
@@ -147,20 +141,22 @@ export function EditorSuggestions({
 }) {
   const notes = useNotes()
   const [match, setMatch] = useState<Match | null>(null)
-  const [active, setActive] = useState(0)
+  /** Set when one kind of link was chosen from the menu, for the brackets that start here. */
+  const [only, setOnly] = useState<{ kind: NoteLinkKind; from: number }>()
   /** Where Escape was pressed. The same text doesn't bring the menu back. */
   const dismissed = useRef<number | null>(null)
-  const popup = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     const update = () => {
       const next = editor.view.hasFocus() ? currentMatch(editor) : null
       if (!next || next.from !== dismissed.current) {
-        if (!next) dismissed.current = null
-        setMatch((now) => {
-          if (now?.query !== next?.query || now?.kind !== next?.kind) setActive(0)
-          return now && next && now.from === next.from && now.to === next.to ? now : next
-        })
+        if (!next) {
+          dismissed.current = null
+          setOnly(undefined)
+        }
+        setMatch((now) =>
+          now && next && now.from === next.from && now.query === next.query ? now : next,
+        )
       }
     }
     const hide = () => setMatch(null)
@@ -173,13 +169,6 @@ export function EditorSuggestions({
   }, [editor])
 
   const replace = ({ from, to }: Match) => editor.chain().focus().deleteRange({ from, to })
-  const link = (at: Match, target: NotePage) =>
-    replace(at)
-      .insertContent([
-        { type: 'pageLink', attrs: { id: target.id, label: titleOf(target) } },
-        { type: 'text', text: ' ' },
-      ])
-      .run()
   const createLinked = async (at: Match, title: string, parent: string | null, show: boolean) => {
     replace(at).run()
     const made = await notes.create({ title, parent }, { show: false })
@@ -197,148 +186,101 @@ export function EditorSuggestions({
     }
   }
 
-  const items: Item[] = []
-  if (match?.kind === 'page') {
-    const query = match.query.trim()
-    for (const found of pagesNamed(
-      [...notes.tree.byId.values()].filter(({ id }) => id !== page.id),
-      query,
-    ))
-      items.push({
-        id: found.id,
-        label: titleOf(found),
-        detail: notes.tree
-          .above(found.id)
-          .map((above) => titleOf(above))
-          .join(' / '),
-        icon: <PageIcon icon={found.icon} />,
-        run: () => link(match, found),
-      })
-    if (query && !items.some(({ label }) => label.toLowerCase() === query.toLowerCase()))
-      items.push({
-        id: 'new',
-        label: `New page “${query}”`,
-        icon: <Plus size={16} aria-hidden />,
-        run: () => void createLinked(match, query, page.id, false),
-      })
-  } else if (match) {
-    const query = match.query.toLowerCase().replaceAll('-', ' ')
-    const all: (Omit<Block, 'run'> & { run: () => void })[] = [
-      ...blocks.map((block) => ({
-        ...block,
-        run: () => {
-          replace(match).run()
-          block.run(editor)
-        },
-      })),
-      ...(
-        [
-          ['Image', 'picture photo', Image, 'image'],
-          ['Video', 'movie recording', Video, 'video'],
-          ['PDF', 'document file', FilePdf, 'pdf'],
-        ] as const
-      ).map(([label, words, icon, kind]) => ({
-        label,
-        words,
-        icon,
-        run: () => {
-          replace(match).run()
-          addFiles(kind)
-        },
-      })),
-      {
-        label: 'Link to page',
-        words: 'mention wiki',
-        icon: Link2,
-        mark: '[[',
-        run: () => void replace(match).insertContent('[[').run(),
-      },
-      {
-        label: 'New page inside',
-        words: 'subpage create',
-        icon: FileText,
-        run: () => void createLinked(match, '', page.id, true),
-      },
-    ]
-    for (const { label, words, icon: Icon, mark, run } of all)
-      if (` ${label} ${words}`.toLowerCase().replaceAll('-', ' ').includes(` ${query}`))
-        items.push({
-          id: label,
-          label,
-          detail: mark,
-          icon: <Icon size={16} strokeWidth={1.65} aria-hidden />,
-          run,
-        })
+  if (!match) return null
+  const dismiss = () => {
+    dismissed.current = match.from
+    setMatch(null)
   }
-  const shown = !!match && items.length > 0
-  const index = Math.min(active, items.length - 1)
+  if (match.kind === 'page')
+    return (
+      <LinkMenu
+        ref={ref}
+        key={match.from}
+        editor={editor}
+        from={match.from}
+        query={match.query}
+        only={only?.from === match.from ? only.kind : undefined}
+        page={page}
+        link={(node) =>
+          replace(match)
+            .insertContent([node, { type: 'text', text: ' ' }])
+            .run()
+        }
+        create={(title) => void createLinked(match, title, page.id, false)}
+        dismiss={dismiss}
+      />
+    )
 
-  useImperativeHandle(ref, () => ({
-    press: (event) => {
-      if (!shown || event.isComposing) return false
-      if (event.key === 'ArrowDown') setActive((index + 1) % items.length)
-      else if (event.key === 'ArrowUp') setActive((index - 1 + items.length) % items.length)
-      else if ((event.key === 'Enter' && !event.shiftKey) || event.key === 'Tab')
-        items[index]!.run()
-      else if (event.key === 'Escape') {
-        dismissed.current = match.from
-        setMatch(null)
-        event.stopPropagation()
-      } else return false
-      return true
+  const items: Suggestion[] = []
+  const query = match.query.toLowerCase().replaceAll('-', ' ')
+  const all: (Omit<Block, 'run'> & { run: () => void })[] = [
+    ...blocks.map((block) => ({
+      ...block,
+      run: () => {
+        replace(match).run()
+        block.run(editor)
+      },
+    })),
+    ...(
+      [
+        ['Image', 'picture photo', Image, 'image'],
+        ['Video', 'movie recording', Video, 'video'],
+        ['PDF', 'document file', FilePdf, 'pdf'],
+      ] as const
+    ).map(([label, words, icon, kind]) => ({
+      label,
+      words,
+      icon,
+      run: () => {
+        replace(match).run()
+        addFiles(kind)
+      },
+    })),
+    ...(
+      [
+        ['Link to page', 'mention wiki', Link2, 'page', '[['],
+        ['Contact', 'link person people mention', UserRound, 'contact'],
+        ['Jira ticket', 'link issue', Ticket, 'ticket'],
+        ['Zephyr test', 'link case cycle', TestTube, 'test'],
+        ['Email', 'link mail message conversation', Mail, 'email'],
+      ] as const
+    ).map(([label, words, icon, kind, mark]) => ({
+      label,
+      words,
+      icon,
+      mark,
+      run: () => {
+        setOnly({ kind, from: match.from })
+        replace(match).insertContent('[[').run()
+      },
+    })),
+    {
+      label: 'New page inside',
+      words: 'subpage create',
+      icon: FileText,
+      run: () => void createLinked(match, '', page.id, true),
     },
-  }))
+  ]
+  for (const { label, words, icon: Icon, mark, run } of all)
+    if (` ${label} ${words}`.toLowerCase().replaceAll('-', ' ').includes(` ${query}`))
+      items.push({
+        id: label,
+        label,
+        detail: mark,
+        icon: <Icon size={16} strokeWidth={1.65} aria-hidden />,
+        run,
+      })
 
-  // Placed by the text it belongs to, above it when there is no room below.
-  useLayoutEffect(() => {
-    const element = popup.current
-    if (!shown || !element) return
-    const place = () => {
-      const at = editor.view.coordsAtPos(Math.min(match.from, editor.state.doc.content.size))
-      const { offsetWidth: width, offsetHeight: height } = element
-      const above = at.bottom + height + 14 > window.innerHeight && at.top > height + 14
-      element.style.left = `${Math.max(8, Math.min(at.left, window.innerWidth - width - 8))}px`
-      element.style.top = `${above ? at.top - height - 6 : at.bottom + 6}px`
-    }
-    place()
-    window.addEventListener('scroll', place, true)
-    window.addEventListener('resize', place)
-    return () => {
-      window.removeEventListener('scroll', place, true)
-      window.removeEventListener('resize', place)
-    }
-  }, [shown, match, items.length, editor])
-  useEffect(() => {
-    popup.current?.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest' })
-  }, [index])
-
-  if (!shown) return null
-  return createPortal(
-    <div
-      ref={popup}
-      className="note-suggestions"
-      role="listbox"
-      aria-label={match.kind === 'page' ? 'Pages' : 'Add to this page'}
-      // The cursor stays in the text.
-      onMouseDown={(event) => event.preventDefault()}
-    >
-      {items.map((item, at) => (
-        <div
-          key={item.id}
-          role="option"
-          aria-selected={at === index}
-          onMouseMove={() => at !== index && setActive(at)}
-          onClick={item.run}
-        >
-          {item.icon}
-          <span>{item.label}</span>
-          {item.detail && <small>{item.detail}</small>}
-        </div>
-      ))}
-      <span role="status" className="sr-only">
-        {items[index]?.label}
-      </span>
-    </div>,
-    document.body,
+  return (
+    <SuggestionMenu
+      ref={ref}
+      // A new word starts at the top again.
+      key={`${match.from}:${match.query}`}
+      editor={editor}
+      from={match.from}
+      label="Add to this page"
+      items={items}
+      dismiss={dismiss}
+    />
   )
 }

@@ -119,6 +119,7 @@ fn main() {
             "gmail_email_query",
             "gmail_email_get",
             "gmail_conversation_get",
+            "gmail_conversation_find",
             "gmail_unsubscribe",
             "gmail_attachment_get",
             "gmail_identities",

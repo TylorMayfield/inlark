@@ -89,6 +89,21 @@ pub async fn gmail_conversation_get(
     let state = state.inner().clone();
     blocking(move || mail::conversation(&state, &account_id, &email_id)).await
 }
+/// The newest email of a conversation, from the number Gmail gave it.
+#[tauri::command]
+pub async fn gmail_conversation_find(
+    state: State<'_, GmailState>,
+    account_id: String,
+    thread_key: String,
+) -> Result<String> {
+    let state = state.inner().clone();
+    blocking(move || {
+        mail::require_account(&state, &account_id)?;
+        let thread = crate::projects::thread_number(&thread_key)?;
+        mail::project_resolve_thread(&state, &account_id, thread)
+    })
+    .await
+}
 #[tauri::command]
 pub async fn gmail_identities(
     state: State<'_, GmailState>,

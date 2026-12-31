@@ -171,6 +171,8 @@ function Pdf({ file, name, tools }: { file: string; name: string; tools: React.R
   const [problem, setProblem] = useState('')
   useEffect(() => {
     const observer = new IntersectionObserver(([entry]) => entry!.isIntersecting && setNear(true), {
+      // The margin only counts around the element that scrolls.
+      root: holder.current!.closest('.note-scroll'),
       rootMargin: '600px 0px',
     })
     observer.observe(holder.current!)

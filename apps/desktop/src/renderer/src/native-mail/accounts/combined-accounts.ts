@@ -300,6 +300,10 @@ export function combineMailAccounts(
         messages: history.messages.map((message) => tagged(to.accountId, message)),
       }
     },
+    async findConversation(accountId, threadKey) {
+      const to = route(accountId, threadKey)
+      return withAccount(to.accountId, await gmail.findConversation(to.accountId, to.id))
+    },
     async attachment(accountId, emailId, partId) {
       const to = route(accountId, emailId)
       return gmail.attachment(to.accountId, to.id, partId)

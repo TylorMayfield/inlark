@@ -926,6 +926,26 @@ textarea.note-title {
   box-shadow: var(--shadow);
 }
 
+.note-suggestions[data-wide] {
+  width: min(400px, calc(100vw - 16px));
+}
+
+.note-suggestions-group {
+  padding: 8px 9px 4px;
+  color: var(--faint);
+  font-size: 11px;
+}
+
+.note-suggestions-group:first-child {
+  padding-top: 4px;
+}
+
+.note-suggestions > p {
+  padding: 7px 9px;
+  color: var(--faint);
+  font-size: 11.5px;
+}
+
 .note-suggestions > [role='option'] {
   display: flex;
   align-items: center;

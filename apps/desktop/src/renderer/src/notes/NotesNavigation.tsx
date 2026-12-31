@@ -21,6 +21,13 @@ import { PageIcon } from './PageIcon'
 import { useNotes } from './runtime'
 import './notes.css'
 
+/** Which part of a row the pointer is over. */
+function whereOn(event: DragEvent): Spot['where'] {
+  const box = event.currentTarget.getBoundingClientRect()
+  const at = (event.clientY - box.top) / box.height
+  return at < 0.28 ? 'before' : at > 0.72 ? 'after' : 'inside'
+}
+
 /** What a dragged page is called while it is carried. */
 export const draggedPage = 'application/x-inlark-page'
 
@@ -107,20 +114,19 @@ export function NotesNavigation({
     if (!dragging || tree.within(id, dragging)) return
     event.preventDefault()
     event.dataTransfer.dropEffect = 'move'
-    const box = event.currentTarget.getBoundingClientRect()
-    const at = (event.clientY - box.top) / box.height
-    const where = at < 0.28 ? 'before' : at > 0.72 ? 'after' : 'inside'
+    const where = whereOn(event)
     if (spot?.id !== id || spot.where !== where) setSpot({ id, where })
   }
   const drop = (event: DragEvent, at: number) => {
     const row = rows[at]!
     event.preventDefault()
-    const target = spot
     setSpot(null)
     setDragging(null)
-    if (!dragging || !target || target.id !== row.page.id) return
-    if (target.where === 'inside') void notes.arrange(dragging, row.page.id, null)
-    else if (target.where === 'before') void notes.arrange(dragging, row.parent, row.page.id)
+    if (!dragging || tree.within(row.page.id, dragging)) return
+    // From the drop itself: a quick one comes before the last move was drawn.
+    const where = whereOn(event)
+    if (where === 'inside') void notes.arrange(dragging, row.page.id, null)
+    else if (where === 'before') void notes.arrange(dragging, row.parent, row.page.id)
     // Below an open page is the place of its first page inside.
     else if (row.more && expanded.has(row.page.id))
       void notes.arrange(

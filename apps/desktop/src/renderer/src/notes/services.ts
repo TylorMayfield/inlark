@@ -1,3 +1,4 @@
+import type { ContactBook } from '../contacts'
 import type { NotesProgress, NotesServices } from './contracts'
 
 type Invoke = <T>(
@@ -55,6 +56,7 @@ export function createNotesServices(
       new Uint8Array(await invoke<ArrayBuffer | number[]>('notes_file_read', { file })),
     openFile: (file) => invoke('notes_file_open', { file }),
     openFolder: () => invoke('notes_folder_open'),
+    contacts: async () => (await invoke<ContactBook>('contacts_list')).contacts,
     openLink: (url) => invoke('open_mail_link', { url }),
     bucket: () => invoke('notes_bucket'),
     connect: (form) => invoke('notes_bucket_connect', { form }),

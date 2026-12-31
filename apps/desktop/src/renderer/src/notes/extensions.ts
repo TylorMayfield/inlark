@@ -41,9 +41,32 @@ export const PageLink = Node.create({
   renderText: ({ node }) => String(node.attrs.label),
 })
 
+/** A link to a contact, ticket, test or email. Its address says which; see links.ts. */
+export const ItemLink = Node.create({
+  name: 'itemLink',
+  group: 'inline',
+  inline: true,
+  atom: true,
+  addAttributes: () => ({
+    href: { default: '' },
+    label: { default: '' },
+  }),
+  parseHTML: () => [{ tag: 'span[data-item-link]' }],
+  renderHTML: ({ HTMLAttributes, node }) => [
+    'span',
+    mergeAttributes({ 'data-item-link': '' }, HTMLAttributes),
+    String(node.attrs.label),
+  ],
+  renderText: ({ node }) => String(node.attrs.label),
+})
+
 /** Everything a page can hold. Each of these can be written as Markdown; see markdown.ts. */
 export const noteExtensions = (
-  views: { media: Node; pageLink: Node } = { media: NoteMedia, pageLink: PageLink },
+  views: { media: Node; pageLink: Node; itemLink: Node } = {
+    media: NoteMedia,
+    pageLink: PageLink,
+    itemLink: ItemLink,
+  },
 ): Extensions => [
   StarterKit.configure({
     underline: false,
@@ -55,4 +78,5 @@ export const noteExtensions = (
   TaskItem.configure({ nested: true }),
   views.media,
   views.pageLink,
+  views.itemLink,
 ]

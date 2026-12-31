@@ -102,6 +102,8 @@ export function nativeGmail(invoke: Invoke): NativeGmailClient {
     send: sendGmail(invoke),
     conversation: (accountId: string, emailId: string) =>
       invoke<NativeConversation>('gmail_conversation_get', { accountId, emailId }),
+    findConversation: (accountId: string, threadKey: string) =>
+      invoke<string>('gmail_conversation_find', { accountId, threadKey }),
     attachment: (accountId: string, emailId: string, partId: string) =>
       invoke<NativeAttachmentBytes>('gmail_attachment_get', { accountId, emailId, partId }),
     answerInvite: (accountId, to, subject, textBody, calendar) =>

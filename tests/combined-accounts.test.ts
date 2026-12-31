@@ -123,6 +123,15 @@ describe('several Gmail accounts as one mailbox', () => {
     expect(accountLetters([{ name: 'sam@a.test' }, { name: 'sue@a.test' }])).toEqual(['1', '2'])
   })
 
+  it('finds a linked conversation in its own account', async () => {
+    answer = (command, args) =>
+      command === 'gmail_conversation_find' ? `mail-${String(args.threadKey)}` : undefined
+    const { gmail } = combined()
+    expect(await gmail.findConversation(work, '17')).toBe(withAccount(work, 'mail-17'))
+    expect(sent('gmail_conversation_find')).toEqual([{ accountId: work, threadKey: '17' }])
+    await expect(gmail.findConversation('gmail-gone', '17')).rejects.toThrow('isn’t connected')
+  })
+
   it('merges folders by what they are, and mail by when it came', async () => {
     const { gmail } = combined()
     const { mailboxes } = await gmail.mailboxes(all)

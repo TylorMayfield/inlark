@@ -448,12 +448,12 @@ export function useOptions(account: JiraAccount, project: string, form: 'case' |
   )
 }
 
-export function useCycles(account: JiraAccount, enabled: boolean) {
+export function useCycles(account: JiraAccount | null, enabled: boolean) {
   const { client, services } = useZephyr()
   const { chosen } = useProjects(account)
   return useQuery(
     {
-      queryKey: ['cycles', account.site, account.id, chosen],
+      queryKey: ['cycles', account?.site, account?.id, chosen],
       queryFn: () => services.cycles(chosen!),
       enabled: enabled && !!chosen?.length,
       ...calm,
@@ -475,12 +475,12 @@ export function useCycle(account: JiraAccount, key: string) {
   )
 }
 
-export function useLibrary(account: JiraAccount) {
+export function useLibrary(account: JiraAccount | null) {
   const { client, services } = useZephyr()
   const { chosen } = useProjects(account)
   return useQuery(
     {
-      queryKey: ['library', account.site, account.id, chosen],
+      queryKey: ['library', account?.site, account?.id, chosen],
       queryFn: () => services.library(chosen!),
       enabled: !!chosen?.length,
       ...calm,

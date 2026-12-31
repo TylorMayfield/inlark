@@ -5,9 +5,11 @@ import { EditorContent, useEditor, type Editor } from '@tiptap/react'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ScreenHeader } from '../ScreenHeader'
 import type { NotePage, OpenNote } from './contracts'
-import { EditorSuggestions, type SuggestionKeys } from './EditorSuggestions'
+import { EditorSuggestions } from './EditorSuggestions'
 import { noteExtensions } from './extensions'
 import { IconPicker } from './IconPicker'
+import { ItemLinkWithView } from './ItemLinkView'
+import { linkedItem } from './links'
 import { readMarkdown, writeMarkdown } from './markdown'
 import { acceptedFiles, namedFile, notesError, titleOf, untitled, type NoteFileKind } from './model'
 import { MoveDialog } from './MoveDialog'
@@ -18,6 +20,7 @@ import { PageLinkWithView } from './PageLinkView'
 import { useNotes } from './runtime'
 import { NoteSaver } from './saver'
 import { SelectionToolbar } from './SelectionToolbar'
+import type { SuggestionKeys } from './SuggestionMenu'
 import { startUpload, uploadOf } from './uploads'
 
 /** Reads a page, then hands it to the editor. */
@@ -158,7 +161,11 @@ function PageEditor({ note }: { note: OpenNote }) {
     editable: !inTrash,
     content: readMarkdown(note.body),
     extensions: [
-      ...noteExtensions({ media: NoteMediaWithView, pageLink: PageLinkWithView }),
+      ...noteExtensions({
+        media: NoteMediaWithView,
+        pageLink: PageLinkWithView,
+        itemLink: ItemLinkWithView,
+      }),
       Placeholder.configure({
         placeholder: ({ node, editor: at }) =>
           node.type.name === 'heading'
@@ -210,6 +217,22 @@ function PageEditor({ note }: { note: OpenNote }) {
           return true
         }
         const text = data?.getData('text/plain') ?? ''
+        const ticket = linkedItem(text.trim())
+        if (
+          ticket?.kind === 'ticket' &&
+          editor.state.selection.empty &&
+          !editor.isActive('codeBlock')
+        ) {
+          editor
+            .chain()
+            .focus()
+            .insertContent([
+              { type: 'itemLink', attrs: { href: ticket.url, label: ticket.key } },
+              { type: 'text', text: ' ' },
+            ])
+            .run()
+          return true
+        }
         if (html || !looksWritten.test(text) || editor.isActive('codeBlock')) return false
         editor
           .chain()

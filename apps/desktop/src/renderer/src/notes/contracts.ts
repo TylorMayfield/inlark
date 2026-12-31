@@ -1,3 +1,5 @@
+import type { Contact } from '../contacts'
+
 export type NotePage = {
   id: string
   title: string
@@ -61,6 +63,8 @@ export type NotesErrorKind = 'signIn' | 'form' | 'network' | 'stopped' | 'other'
 export type NotesError = { kind: NotesErrorKind; message: string }
 
 export type NotesServices = {
+  /** The people saved on this computer, whom a page can link to. */
+  contacts: () => Promise<Contact[]>
   list: () => Promise<NotePage[]>
   read: (id: string) => Promise<OpenNote>
   create: (page: NewNote) => Promise<NotePage>

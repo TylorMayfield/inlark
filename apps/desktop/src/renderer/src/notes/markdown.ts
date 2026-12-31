@@ -6,6 +6,7 @@ import {
   type MarkdownSerializerState,
 } from 'prosemirror-markdown'
 import { noteExtensions } from './extensions'
+import { linkedItem } from './links'
 import { linkedPage, pageHref } from './model'
 
 type Token = ReturnType<InstanceType<typeof MarkdownIt>['parse']>[number]
@@ -38,20 +39,23 @@ const textOf = (tokens: readonly Token[]): string =>
     )
     .join('')
 
-/** Turns links to other pages into one piece, whatever is written inside them. */
+/** Turns links to pages, contacts, tickets, tests and emails into one piece, whatever is written inside them. */
 function pageLinks(children: Token[]) {
   const result: Token[] = []
   for (let i = 0; i < children.length; i++) {
     const item = children[i]!
-    const id =
-      item.type === 'link_open' ? linkedPage(String(item.attrGet('href') ?? '')) : undefined
-    if (id === undefined) {
+    const href = item.type === 'link_open' ? String(item.attrGet('href') ?? '') : ''
+    const id = linkedPage(href)
+    if (id === undefined && !linkedItem(href)) {
       result.push(item)
       continue
     }
     const end = children.findIndex((other, at) => at > i && other.type === 'link_close')
-    const link = token(item, 'page_link', '', 0)
-    link.meta = { id, label: textOf(children.slice(i + 1, end)) }
+    const link = token(item, id === undefined ? 'item_link' : 'page_link', '', 0)
+    link.meta = {
+      ...(id === undefined ? { href } : { id }),
+      label: textOf(children.slice(i + 1, end)),
+    }
     result.push(link)
     i = end
   }
@@ -76,7 +80,7 @@ function separatePictures(open: Token, inline: Token, close: Token): Token[] {
     while (part.length && breaks.has(part.at(-1)!.type)) part.pop()
     if (part[0]?.type === 'text') part[0].content = part[0].content.trimStart()
     if (part.at(-1)?.type === 'text') part.at(-1)!.content = part.at(-1)!.content.trimEnd()
-    if (textOf(part).trim() || part.some((item) => item.type === 'page_link'))
+    if (textOf(part).trim() || part.some((item) => /^(page|item)_link$/.test(item.type)))
       result.push(...withText(part))
     part = []
   }
@@ -214,6 +218,7 @@ const parser = new MarkdownParser(
       }),
     },
     page_link: { node: 'pageLink', getAttrs: (item) => item.meta },
+    item_link: { node: 'itemLink', getAttrs: (item) => item.meta },
     softbreak: { node: 'hardBreak' },
     hardbreak: { node: 'hardBreak' },
     em: { mark: 'italic' },
@@ -333,6 +338,10 @@ const createSerializer = ({ title }: Options) => {
       pageLink(state, node) {
         const name = (title(node.attrs.id) ?? String(node.attrs.label)).replace(/\s+/g, ' ')
         state.write(`[${state.esc(name)}](${pageHref(String(node.attrs.id))})`)
+      },
+      itemLink(state, node) {
+        const name = String(node.attrs.label).replace(/\s+/g, ' ')
+        state.write(`[${state.esc(name)}](${address(String(node.attrs.href))})`)
       },
       hardBreak(state, _node, parent, index) {
         if (parent.type.name === 'heading') state.write(' ')

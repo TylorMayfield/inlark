@@ -74,10 +74,17 @@ import {
   type NativeSession,
 } from '../contracts'
 import { JiraAlerts } from '../../jira/JiraAlerts'
+import type { FoundEmail, NotesOutside } from '../../notes/outside'
 import { CatchUp, catchUpPreference } from '../catch-up/CatchUp'
 import { AccountLine } from '../accounts/AccountBadge'
 import { AddAccountForm } from '../accounts/AddAccountForm'
-import { accountOf, combinedAccountId, gmailAccounts, mailboxSession } from '../combined-ids'
+import {
+  accountOf,
+  combinedAccountId,
+  gmailAccounts,
+  mailboxSession,
+  splitId,
+} from '../combined-ids'
 import { composeFromPreference } from '../accounts/combined-preferences'
 import { mergeMailSession, removeMailAccount } from '../accounts/sessions'
 import { useFollowUps } from '../follow-ups/useFollowUps'
@@ -358,6 +365,8 @@ export function MailWorkspace({
     navigation.closePanel()
   }
   const [draftRevision, setDraftRevision] = useState(0)
+  /** The contact a note led to. */
+  const [contactShown, setContactShown] = useState('')
   const [draftSupportRevision, setDraftSupportRevision] = useState(0)
   const [editingFollowUp, setEditingFollowUp] = useState('')
   const [activeFollowUp, setActiveFollowUp] = useState('')
@@ -1626,9 +1635,79 @@ export function MailWorkspace({
       switchFolder(inboxFolder?.id ?? '')
     }
     if (panel === 'projects') clearSearch()
+    setContactShown('')
     navigation.openPanel(panel)
     if (panel === 'drafts') setDraftRevision((value) => value + 1)
   }
+  const inNotes = useRef(false)
+  useLayoutEffect(() => {
+    inNotes.current = showNotes && !calendarOpen && !settingsOpen
+  })
+  const linkable = (message: NativeMessage): FoundEmail[] => {
+    const thread = splitId(message.threadId)
+    const id = provider === 'gmail' ? threadKeyOf(thread.id) : message.id
+    if (!id) return []
+    const from = message.from?.[0]
+    return [
+      {
+        item: { kind: 'email', provider, account: thread.accountId ?? accountId, id },
+        subject: message.subject?.trim() || '(No subject)',
+        from: from?.name || from?.email || '',
+        date: message.receivedAt ?? null,
+      },
+    ]
+  }
+  /** What notes link to, and how those links open. */
+  const notesOutside: NotesOutside = {
+    show: openPanel,
+    showContact: (id) => {
+      openPanel('contacts')
+      setContactShown(id)
+    },
+    savedEmails: (text) => {
+      const words = text.toLowerCase().split(/\s+/).filter(Boolean)
+      const found = new Map<string, NativeMessage>()
+      for (const { queryKey, state } of mailCache.client
+        .getQueryCache()
+        .findAll({ queryKey: nativeMailScope(provider, accountId) })) {
+        if (queryKey[3] !== 'list') continue
+        for (const message of (state.data as NativeList | undefined)?.emails ?? []) {
+          const about = [message.subject, message.from?.[0]?.name, message.from?.[0]?.email]
+            .join(' ')
+            .toLowerCase()
+          if (words.every((word) => about.includes(word))) found.set(message.threadId, message)
+        }
+      }
+      return [...found.values()]
+        .sort((a, b) => (b.receivedAt ?? '').localeCompare(a.receivedAt ?? ''))
+        .slice(0, 12)
+        .flatMap(linkable)
+    },
+    findEmails: async (text) => {
+      const place = provider === 'gmail' ? gmailScope.id : (inboxFolder?.id ?? folderId)
+      if (!place) return []
+      return (await client.query(accountId, place, 0, 12, text)).emails.flatMap(linkable)
+    },
+    showEmail: async (item) => {
+      const owner = session.accounts.find(({ id }) => id === item.account)
+      if (!owner) throw new Error('This email’s account isn’t connected on this computer.')
+      const mailbox = mailboxes.accounts.some(({ id }) => id === owner.id)
+        ? owner.id
+        : combinedAccountId
+      const id =
+        item.provider === 'gmail'
+          ? await gmail.findConversation(owner.id, item.id)
+          : (await jmapMessage(owner.id, item.id)).id
+      // Whoever went somewhere else meanwhile stays there.
+      if (!inNotes.current) return
+      if (mailbox !== accountId) switchAccount(mailbox)
+      else clearSearch()
+      navigation.closePanel()
+      chooseMessage(id)
+    },
+  }
+  const jmapMessage = (owner: string, id: string) =>
+    (clientForProvider?.('jmap') ?? defaultClient).message(owner, id)
   function startCompose(seed?: ComposeSeed) {
     if (!canCompose) return
     onNavigateMail?.()
@@ -2350,7 +2429,10 @@ export function MailWorkspace({
                 close={() => navigation.closePanel()}
               />
             ) : showNotes ? (
-              <NotesWorkspace active={!settingsOpen && !calendarOpen && !sidebar.open} />
+              <NotesWorkspace
+                active={!settingsOpen && !calendarOpen && !sidebar.open}
+                outside={notesOutside}
+              />
             ) : showJira ? (
               <JiraWorkspace active={!settingsOpen && !calendarOpen && !sidebar.open} />
             ) : showZephyr ? (
@@ -2360,6 +2442,7 @@ export function MailWorkspace({
               />
             ) : showContacts ? (
               <ContactsDirectory
+                show={contactShown}
                 gmailAccountId={provider === 'gmail' ? managed.id : undefined}
                 accountName={managed.name || 'this account'}
                 accountPicker={accountPicker}

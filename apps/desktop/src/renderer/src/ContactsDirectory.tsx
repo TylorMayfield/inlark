@@ -455,16 +455,18 @@ function ContactsBook({
   close,
   compose,
   views,
+  show = '',
 }: {
   close: () => void
   compose?: (email: string) => void
   /** The directory's view switch, placed under the header so the title stays in the card's corner. */
   views?: ReactNode
+  show?: string
 }) {
   const [book, setBook] = useState<ContactBook | null>(null)
   const [loadError, setLoadError] = useState('')
   const [reload, setReload] = useState(0)
-  const [selected, setSelected] = useState('')
+  const [selected, setSelected] = useState(show)
   const [draft, setDraft] = useState<Contact | null>(null)
   const [query, setQuery] = useState('')
   const [limit, setLimit] = useState(150)
@@ -940,6 +942,7 @@ export function ContactsDirectory({
   accountName,
   accountPicker,
   cleanup,
+  show,
 }: {
   close: () => void
   compose?: (email: string) => void
@@ -948,6 +951,8 @@ export function ContactsDirectory({
   /** Chooses the account whose subscriptions show, when there are several. */
   accountPicker?: ReactNode
   cleanup?: ReturnType<typeof useSenderCleanup>
+  /** The contact to open with. */
+  show?: string
 }) {
   const [subscriptions, selectSubscriptions] = useState(false)
   const tab = 'border-b-2 px-2 py-2 text-xs font-medium focus-visible:outline-2 hover:text-strong'
@@ -978,7 +983,12 @@ export function ContactsDirectory({
   return (
     <div className="flex min-h-0 min-w-0 flex-col">
       <div className={subscriptions ? 'hidden' : 'flex min-h-0 min-w-0 flex-1 flex-col'}>
-        <ContactsBook close={close} compose={compose} views={subscriptions ? undefined : views} />
+        <ContactsBook
+          close={close}
+          compose={compose}
+          views={subscriptions ? undefined : views}
+          show={show}
+        />
       </div>
       {subscriptions && (
         <ActiveSubscriptions

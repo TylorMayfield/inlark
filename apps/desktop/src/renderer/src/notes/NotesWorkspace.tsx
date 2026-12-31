@@ -8,13 +8,14 @@ import { notesError, titleOf } from './model'
 import { MoveDialog } from './MoveDialog'
 import { NotePageScreen } from './NotePage'
 import { pageMenu } from './page-menu'
+import { NotesOutsideProvider, type NotesOutside } from './outside'
 import { PageIcon } from './PageIcon'
 import { useNotes } from './runtime'
 import './notes.css'
 
 const byNewest = (a: NotePage, b: NotePage) => b.updated.localeCompare(a.updated)
 
-export function NotesWorkspace({ active }: { active: boolean }) {
+export function NotesWorkspace({ active, outside }: { active: boolean; outside: NotesOutside }) {
   const notes = useNotes()
   const { place, failure, pages, reload } = notes
   const field = useRef<HTMLInputElement>(null)
@@ -40,7 +41,9 @@ export function NotesWorkspace({ active }: { active: boolean }) {
           {failure.message}
         </Notice>
       ) : place.kind === 'page' ? (
-        <NotePageScreen id={place.id} />
+        <NotesOutsideProvider value={outside}>
+          <NotePageScreen id={place.id} />
+        </NotesOutsideProvider>
       ) : place.kind === 'trash' ? (
         <TrashScreen />
       ) : (

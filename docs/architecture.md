@@ -208,6 +208,14 @@ between pages are ordinary Markdown links to the other page's file, so the folde
 other apps. `markdown.ts` turns Markdown into the editor's document and back. What the editor can't
 show, such as a table, is kept as it was written.
 
+Links to contacts, Jira tickets, Zephyr tests and cycles, and emails are Markdown links too;
+`links.ts` owns their addresses. A ticket keeps its address in Jira, and the others start with
+`inlark:`. The addresses have to work on every computer the notes sync to: a contact also carries
+its email address, because contacts have other ids elsewhere, and a Gmail link names the
+conversation, because a message's id changes when it moves. `LinkMenu` is what `[[` offers. The
+mail workspace passes `NotesOutside` to the notes, which finds emails and opens other tabs, so the
+notes don't depend on mail.
+
 A save names the version it was based on. When the page changed on disk meanwhile, the text goes to
 a copy instead of replacing it. `NoteSaver` keeps text that couldn't be saved and tries again.
 
