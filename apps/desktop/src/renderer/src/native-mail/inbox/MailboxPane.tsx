@@ -33,6 +33,7 @@ export function MailboxPane({
   refreshingMail,
   search,
   results,
+  elsewhere,
   own,
   inbox,
   answers,
@@ -78,6 +79,8 @@ export function MailboxPane({
     end?: ReactNode
     empty?: ReactNode
   }
+  /** What other tabs have for the same search, above the emails. */
+  elsewhere?: ReactNode
   /** The address of the account an email is in. */
   own: (id: string) => string | undefined
   inbox: {
@@ -302,6 +305,7 @@ export function MailboxPane({
                 />
               ))}
               {results?.start}
+              {elsewhere}
               {(results?.groups ?? inboxGroups).map(([heading, items]) => (
                 <section key={heading} aria-label={heading}>
                   <h3

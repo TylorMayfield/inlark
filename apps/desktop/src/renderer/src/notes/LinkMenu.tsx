@@ -1,10 +1,11 @@
 import { Plus } from '@inlark/ui/icons'
 import type { Editor } from '@tiptap/react'
 import { useEffect, useRef, useState, type Ref } from 'react'
-import { contactName, contactSearch, type Contact } from '../contacts'
+import { contactName, contactSearch } from '../contacts'
 import { jiraError } from '../jira/model'
 import { useSettled, useTickets } from '../jira/queries'
 import { shortDate } from '../mail-date'
+import { useContacts } from '../use-contacts'
 import { filterCases } from '../zephyr/library'
 import { matches } from '../zephyr/model'
 import { useCycles, useLibrary, useZephyrKey } from '../zephyr/runtime'
@@ -232,22 +233,6 @@ export function LinkMenu({
       dismiss={dismiss}
     />
   )
-}
-
-/** Read each time, so people added a moment ago are there. */
-function useContacts(load: () => Promise<Contact[]>) {
-  const [state, setState] = useState<{ found?: Contact[]; failed?: boolean }>({})
-  useEffect(() => {
-    let active = true
-    load().then(
-      (found) => active && setState({ found }),
-      () => active && setState({ failed: true }),
-    )
-    return () => {
-      active = false
-    }
-  }, [load])
-  return state
 }
 
 /** What is on this computer at once, then what the mail server finds. */

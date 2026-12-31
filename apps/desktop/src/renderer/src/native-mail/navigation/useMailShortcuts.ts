@@ -149,6 +149,8 @@ export function useMailShortcuts(options: {
             ? focusedRow.querySelector<HTMLElement>('[data-mail-row]')?.dataset.mailRow
             : undefined
         event.preventDefault()
+        // A note or ticket among the results is no email, and the open one wasn't meant.
+        if (document.activeElement?.closest('[data-found-row]')) return
         act(focusedId)
         return
       }
@@ -160,7 +162,7 @@ export function useMailShortcuts(options: {
       }
       const rows = Array.from(
         state.list.current?.querySelectorAll<HTMLButtonElement>(
-          '[data-mail-row], [data-mail-bundle]',
+          '[data-mail-row], [data-mail-bundle], [data-found-row]',
         ) ?? [],
       )
       if (!rows.length) return

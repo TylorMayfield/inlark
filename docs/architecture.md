@@ -121,6 +121,18 @@ cannot select or clear rows in a different account, folder or page. The inbox ac
 controller owns optimistic overlays and persistent activity reporting. Workspace navigation
 is supplied as commands rather than access to the entire workspace state.
 
+## Searching the other tabs
+
+A search across all mail also looks in the notes, contacts, Zephyr and Jira. `renderer/src/elsewhere`
+does that, and the workspace places its rows above the emails: the best match per tab, with the rest
+on request. Searches of one folder, and those with Gmail's operators or filters, stay with mail.
+
+Notes, contacts and the Zephyr library are searched on this device. Jira is asked over the network,
+so the words of a mail search are sent there once typing pauses, from the third letter. A row is kept
+free for an answer that comes later and stays free if there is none, so emails never move while
+someone is about to click one. `find.ts` matches the beginnings of words, and ignores Zephyr keys
+unless a whole one is typed, because a project's name would otherwise find all of its tests.
+
 ## Legacy client boundaries
 
 The older client remains a separate composition path. Its extracted modules do not import

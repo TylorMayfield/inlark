@@ -1,0 +1,67 @@
+.elsewhere {
+  padding: 8px 8px 0;
+}
+
+.elsewhere-row {
+  display: flex;
+  align-items: center;
+  height: 34px;
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.elsewhere-row:has(.elsewhere-open:hover:enabled) {
+  background: var(--hover);
+}
+
+.elsewhere-empty {
+  padding-inline: 37px 12px;
+}
+
+.elsewhere-open {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  height: 100%;
+  padding-left: 12px;
+  border-radius: inherit;
+  text-align: left;
+}
+
+.elsewhere-open > svg {
+  flex: none;
+}
+
+.elsewhere-label {
+  overflow: hidden;
+  color: var(--text-strong);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The detail gives way first, so a name stays readable in a narrow list. */
+.elsewhere-detail {
+  flex: 1 100 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.elsewhere-place,
+.elsewhere-more {
+  flex: none;
+  padding: 4px 8px 4px 12px;
+}
+
+.elsewhere-more {
+  border-radius: 6px;
+}
+
+.elsewhere-more:hover {
+  color: var(--text-strong);
+}

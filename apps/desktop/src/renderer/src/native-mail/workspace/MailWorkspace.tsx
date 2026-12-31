@@ -74,6 +74,8 @@ import {
   type NativeMessage,
   type NativeSession,
 } from '../contracts'
+import { ElsewhereResults } from '../../elsewhere/ElsewhereResults'
+import { wordsElsewhere } from '../../elsewhere/find'
 import { JiraAlerts } from '../../jira/JiraAlerts'
 import type { FoundEmail, NotesOutside } from '../../notes/outside'
 import { CatchUp, catchUpPreference } from '../catch-up/CatchUp'
@@ -125,6 +127,7 @@ import { useScheduledMail } from '../scheduled/useScheduledMail'
 import { useMailSearch } from '../search/useMailSearch'
 import { MailSearchForm } from '../search/MailSearchForm'
 import { savedQuery } from '../search/saved-search'
+import { Marked } from '../search/MatchLine'
 import { PeopleLine, SavedReach } from '../search/SearchLines'
 import { savedMailReach, useSavedMailStatus } from '../search/useSavedMail'
 
@@ -2252,13 +2255,24 @@ export function MailWorkspace({
             : []),
         ]
       : []
+  /** Searching one folder, or by sender, date or attachment, is about mail alone. */
+  const searchesAll =
+    provider === 'gmail' ? gmailScope.all : !!inboxFolder && folderId === inboxFolder.id
+  const { filters: mailFilters } = mailSearch.applied
+  const elsewhere =
+    search &&
+    searchesAll &&
+    !person &&
+    !fromFilter.trim() &&
+    !mailFilters.age &&
+    !mailFilters.attachment
+      ? wordsElsewhere(searchText)
+      : ''
   const searchBar = (
     <MailSearchForm
       search={mailSearch}
       provider={provider}
-      placeholder={
-        provider === 'gmail' && gmailScope.all ? 'Search all mail' : 'Search this folder'
-      }
+      placeholder={searchesAll ? 'Search mail, notes and more' : 'Search this folder'}
       disabled={!folderId}
       wide={split}
       people={people}
@@ -2679,6 +2693,17 @@ export function MailWorkspace({
                   covered={catchUpOpen || (readerOpen && !split)}
                   bar={split ? listBar : undefined}
                   results={results}
+                  elsewhere={
+                    elsewhere.length > 1 && (
+                      <ElsewhereResults
+                        query={elsewhere}
+                        mark={(text) => <Marked text={text} words={resultWords} />}
+                        disabled={compose || disconnecting}
+                        show={openPanel}
+                        showContact={notesOutside.showContact}
+                      />
+                    )
+                  }
                   own={(id) => memberFor(id)?.name}
                   list={list}
                   loading={mailListPending}

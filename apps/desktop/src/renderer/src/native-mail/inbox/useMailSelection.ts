@@ -103,7 +103,7 @@ export function useMailSelection({
     const target = event.target instanceof Element ? event.target : null
     const row =
       target?.closest('.native-mail-row')?.querySelector<HTMLElement>('[data-mail-row]') ??
-      target?.closest<HTMLElement>('[data-mail-bundle]')
+      target?.closest<HTMLElement>('[data-mail-bundle], [data-found-row]')
     if (!row) return
     if (row.dataset.mailRow && (key === 'x' || (key === ' ' && event.target === row))) {
       event.preventDefault()
@@ -111,7 +111,9 @@ export function useMailSelection({
       toggle(row.dataset.mailRow, event.shiftKey)
     } else if (key === 'arrowdown' || key === 'arrowup') {
       const rows = Array.from(
-        list.current?.querySelectorAll<HTMLElement>('[data-mail-row], [data-mail-bundle]') ?? [],
+        list.current?.querySelectorAll<HTMLElement>(
+          '[data-mail-row], [data-mail-bundle], [data-found-row]',
+        ) ?? [],
       )
       const index = rows.indexOf(row)
       const next =

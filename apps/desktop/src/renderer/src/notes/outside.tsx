@@ -58,11 +58,32 @@ export function linkedContact(
   )
 }
 
+/** Opens a ticket, test or cycle in its own tab. */
+export function useShowWork(show: (tab: 'jira' | 'zephyr') => void) {
+  const jira = useJira()
+  const zephyr = useZephyr()
+  return (item: NoteItem & { kind: 'ticket' | 'test' | 'cycle' }) => {
+    if (item.kind === 'ticket') {
+      jira.setSearch('')
+      jira.select(item.key)
+      show('jira')
+    } else if (item.kind === 'cycle') {
+      zephyr.setView('cycles')
+      zephyr.openCycle(item.key)
+      show('zephyr')
+    } else {
+      zephyr.setView('library')
+      zephyr.select(item.key)
+      show('zephyr')
+    }
+  }
+}
+
 /** Opens what a link in a page leads to, in the tab it belongs to. */
 export function useOpenItem() {
   const outside = useOutside()
   const jira = useJira()
-  const zephyr = useZephyr()
+  const showWork = useShowWork(outside.show)
   const { services, setMessage } = useNotes()
   const latest = useRef(0)
   return async (item: NoteItem, label: string) => {
@@ -84,18 +105,9 @@ export function useOpenItem() {
         // A ticket this Jira doesn't have can still be read in the browser.
         if (account === null || (account && account.site.toLowerCase() !== ticketSite(item.url)))
           return await services.openLink(item.url)
-        jira.setSearch('')
-        jira.select(item.key)
-        outside.show('jira')
-      } else if (item.kind === 'cycle') {
-        zephyr.setView('cycles')
-        zephyr.openCycle(item.key)
-        outside.show('zephyr')
-      } else if (item.kind === 'test') {
-        zephyr.setView('library')
-        zephyr.select(item.key)
-        outside.show('zephyr')
-      } else {
+        showWork(item)
+      } else if (item.kind === 'cycle' || item.kind === 'test') showWork(item)
+      else {
         const waiting = setTimeout(() => setMessage({ text: 'Finding this email…' }), 400)
         try {
           await outside.showEmail(item)
