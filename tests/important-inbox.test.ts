@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import type { Answer } from '../apps/desktop/src/renderer/src/native-mail/answers/answers'
 import type { NativeMessage } from '../apps/desktop/src/renderer/src/native-mail/contracts'
 import {
   importantInbox,
@@ -26,6 +27,7 @@ const context = (props: Partial<ImportanceContext> = {}): ImportanceContext => (
   now,
   ...props,
 })
+const ids = (messages: NativeMessage[]) => messages.map(({ id }) => id)
 const why = (message: NativeMessage, props?: Partial<ImportanceContext>) => {
   const place = placeMessage(message, context(props))
   return 'reason' in place ? place.reason : place.category
@@ -135,5 +137,65 @@ describe('the important-first inbox', () => {
     const ids = (open: string[]) => visibleMessages(inbox, new Set(open)).map(({ id }) => id)
     expect(ids([])).toEqual(['unread', 'read', 'hello'])
     expect(ids(['updates:github.com'])).toEqual(['unread', 'read', 'hello', 'pr2', 'pr1'])
+  })
+})
+
+describe('answers in the inbox', () => {
+  const service = { smartCategory: 'notifications' as const }
+  const parcel = (status: 'ordered' | 'shipped' | 'out', order = '10442') =>
+    ({ kind: 'parcel', status, order, tracking: `T${order}` }) as const
+  const bill = (due: string) =>
+    ({ kind: 'bill', amount: '$84.20', value: 84.2, due, state: 'due' }) as const
+
+  it('raises a code its subject does not mention, and a bill until it is due', () => {
+    const answers = new Map<string, Answer>([
+      ['code', { kind: 'code', code: '482913' }],
+      ['bill', bill('2027-01-05')],
+      ['old', bill('2026-12-20')],
+    ])
+    expect(why(mail('code', 'a@bank.test', service), { answers })).toBe('Sign-in code')
+    expect(why(mail('bill', 'a@power.test', service), { answers })).toBe('Bill due')
+    expect(why(mail('old', 'a@power.test', service), { answers })).toBe('notifications')
+  })
+
+  it('gives a parcel one row, in Important on the day it comes and in Updates before', () => {
+    const messages = [
+      mail('out', 'track@carrier.test', { ...service, receivedAt: ago(1) }),
+      mail('sent', 'orders@shop.test', { ...service, receivedAt: ago(30) }),
+      mail('later', 'orders@shop.test', { ...service, receivedAt: ago(20) }),
+      mail('news', 'orders@shop.test', { ...service, receivedAt: ago(3) }),
+    ]
+    const answers = new Map<string, Answer>([
+      ['out', parcel('out')],
+      ['sent', parcel('shipped')],
+      ['later', parcel('shipped', '20001')],
+    ])
+    const inbox = importantInbox(messages, context({ answers }))
+    expect(inbox.important.map(({ reason, parcel }) => [reason, ids(parcel!.messages)])).toEqual([
+      ['Parcel', ['out', 'sent']],
+    ])
+    expect(inbox.updates.map(({ messages: group }) => ids(group))).toEqual([['news'], ['later']])
+    // Folded emails stay out of reach of “select all” until the row is opened.
+    expect(ids(visibleMessages(inbox, new Set()))).toEqual(['news', 'later'])
+    const open = new Set([`updates:${inbox.important[0].parcel!.key}`])
+    expect(ids(visibleMessages(inbox, open))).toEqual(['out', 'sent', 'news', 'later'])
+  })
+
+  it('leaves the user’s own choices about mail in charge', () => {
+    const answers = new Map<string, Answer>([
+      ['star', parcel('out')],
+      ['never', parcel('out', '20001')],
+    ])
+    const inbox = importantInbox(
+      [
+        mail('star', 'orders@shop.test', { ...service, keywords: { $flagged: true } }),
+        mail('never', 'orders@quiet.test', service),
+      ],
+      context({ answers, rules: new Map([['orders@quiet.test', { priority: false }]]) }),
+    )
+    expect(inbox.important.map(({ message, reason }) => [message.id, reason])).toEqual([
+      ['star', 'Starred'],
+    ])
+    expect(inbox.updates.map(({ messages: group }) => ids(group))).toEqual([['never']])
   })
 })

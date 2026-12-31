@@ -1,4 +1,12 @@
 import type { NativeAddress, NativeMessage, SmartCategory } from '../contracts'
+import {
+  billNeedsYou,
+  parcelNeedsYou,
+  parcels,
+  type Answers,
+  type Parcel,
+} from '../answers/answers'
+import type { ParcelStatus } from '../answers/parcels'
 import { markedImportant, smartSender, type SenderRule } from '../../smart-inbox'
 
 /** Who the user writes to, from their recent sent mail. */
@@ -13,6 +21,8 @@ export type ImportanceContext = {
   rules: ReadonlyMap<string, SenderRule>
   addresses: ReadonlySet<string>
   threads: ReadonlyMap<string, string | null>
+  /** What emails say about codes, parcels and bills. */
+  answers?: Answers
   now: number
 }
 /** Why a message is shown first. Each has an icon, with these words as its name. */
@@ -23,11 +33,26 @@ export type ImportanceReason =
   | 'You replied'
   | 'Sign-in code'
   | 'Needs action'
+  | 'Parcel'
+  | 'Parcel problem'
+  | 'Bill due'
   | 'You’ve emailed before'
   | 'Important in Gmail'
-export type ImportantMessage = { message: NativeMessage; reason: ImportanceReason }
+/** `parcel` holds the other emails about the same parcel, which share the row. */
+export type ImportantMessage = {
+  message: NativeMessage
+  reason: ImportanceReason
+  parcel?: SenderBundle
+}
 /** Mail from one service or newsletter, newest first. */
-export type SenderBundle = { key: string; name: string; messages: NativeMessage[]; unread: number }
+export type SenderBundle = {
+  key: string
+  name: string
+  messages: NativeMessage[]
+  unread: number
+  /** For the emails about one parcel. */
+  parcel?: Pick<Parcel, 'news' | 'at'>
+}
 export type ImportantInbox = {
   important: ImportantMessage[]
   other: NativeMessage[]
@@ -87,6 +112,9 @@ function messageCategory(message: NativeMessage, rule?: SenderRule): SmartCatego
   return message.smartCategory ?? 'people'
 }
 
+const parcelReason = (status: ParcelStatus): ImportanceReason =>
+  status === 'delayed' || status === 'problem' ? 'Parcel problem' : 'Parcel'
+
 /** Why a message comes first, or which group it belongs to. */
 export function placeMessage(
   message: NativeMessage,
@@ -104,8 +132,14 @@ export function placeMessage(
       reason:
         (Date.parse(wroteAt ?? '') || 0) < received(message) ? 'Replied to you' : 'You replied',
     }
+  const answer = context.answers?.get(message.id)
+  // The email holds a code even where its subject doesn't say so.
+  if (answer?.kind === 'code') return { reason: 'Sign-in code' }
   const action = actionReason(message, category, context.now)
   if (action) return { reason: action }
+  if (answer?.kind === 'bill' && billNeedsYou(answer, context.now)) return { reason: 'Bill due' }
+  if (answer?.kind === 'parcel' && parcelNeedsYou(answer.status, received(message), context.now))
+    return { reason: parcelReason(answer.status) }
   if (category === 'people' && context.addresses.has(sender))
     return { reason: 'You’ve emailed before' }
   if (markedImportant(message)) return { reason: 'Important in Gmail' }
@@ -157,30 +191,77 @@ function bundles(
     .sort((a, b) => newestFirst(a.messages[0], b.messages[0]))
 }
 
+/** Reasons about the person's own choices and conversations. Such mail keeps a row of its own. */
+const personal: ReadonlySet<ImportanceReason> = new Set([
+  'Always important',
+  'Starred',
+  'Replied to you',
+  'You replied',
+  'You’ve emailed before',
+])
+const carrier =
+  /(?:^|\.)(?:ups|fedex|usps|dhl|royalmail|parcelforce|dpd|evri|hermes|gls|canadapost|auspost|ontrac|lasership|postnl|postnord|laposte|colissimo|inpost|yodel|purolator|narvar|aftership)\b/i
+
+/** One row for each parcel, named after the shop rather than whoever carries it. */
+function parcelBundle({ key, messages, news, at }: Parcel): SenderBundle {
+  const shop = messages.filter((message) => !carrier.test(smartSender(message).split('@')[1] ?? ''))
+  const named = shop.length ? shop.slice(-1) : messages
+  return {
+    key: `parcel-${key}`,
+    name: bundleName(named, serviceDomain(smartSender(named[0]))),
+    messages,
+    unread: messages.filter(isUnread).length,
+    parcel: { news, at },
+  }
+}
+
 /** Every message lands in exactly one place. `held` mail keeps its place among the unread. */
 export function importantInbox(
   messages: readonly NativeMessage[],
   context: ImportanceContext,
   held?: ReadonlySet<string>,
 ): ImportantInbox {
-  const first = (message: NativeMessage) => Number(isUnread(message) || !!held?.has(message.id))
+  const first = ({ message, parcel }: ImportantMessage) =>
+    Number((parcel?.messages ?? [message]).some((item) => isUnread(item) || !!held?.has(item.id)))
   const important: ImportantMessage[] = []
   const groups: Record<SmartCategory, NativeMessage[]> = {
     people: [],
     notifications: [],
     newsletters: [],
   }
-  for (const message of messages) {
-    const place = placeMessage(message, context)
+  const places = new Map(messages.map((message) => [message, placeMessage(message, context)]))
+  const followed = context.answers
+    ? parcels(
+        messages.filter((message) => {
+          const place = places.get(message)!
+          return !('reason' in place && personal.has(place.reason))
+        }),
+        context.answers,
+      )
+    : []
+  const shared: SenderBundle[] = []
+  for (const parcel of followed) {
+    const bundle = parcelBundle(parcel)
+    const message = parcel.messages[0]
+    for (const item of parcel.messages) places.delete(item)
+    const quiet = parcel.messages.some(
+      (item) => context.rules.get(smartSender(item))?.priority === false,
+    )
+    if (!quiet && parcelNeedsYou(parcel.news.status, parcel.at, context.now))
+      important.push({ message, reason: parcelReason(parcel.news.status), parcel: bundle })
+    else shared.push(bundle)
+  }
+  for (const [message, place] of places) {
     if ('reason' in place) important.push({ message, reason: place.reason })
     else groups[place.category].push(message)
   }
   return {
-    important: important.sort(
-      (a, b) => first(b.message) - first(a.message) || newestFirst(a.message, b.message),
-    ),
+    important: important.sort((a, b) => first(b) - first(a) || newestFirst(a.message, b.message)),
     other: groups.people.sort(newestFirst),
-    updates: bundles(groups.notifications, (message) => serviceDomain(smartSender(message))),
+    updates: [
+      ...bundles(groups.notifications, (message) => serviceDomain(smartSender(message))),
+      ...shared,
+    ].sort((a, b) => newestFirst(a.messages[0], b.messages[0])),
     // Different newsletters share a sending service, so these keep their full address.
     newsletters: bundles(groups.newsletters, smartSender),
   }
@@ -197,17 +278,15 @@ export const bundlePart = (section: string, key: string) => `${section}:${key}`
 /** The messages with a row on screen, so selecting everything never reaches hidden mail.
  * Newsletters have a page of their own. */
 export function visibleMessages(inbox: ImportantInbox, open: OpenParts): NativeMessage[] {
+  const shown = (bundle: SenderBundle) =>
+    bundle.messages.length === 1 || open.has(bundlePart('updates', bundle.key))
+      ? bundle.messages
+      : []
   return [
     ...inbox.important
       .slice(0, open.has('all:important') ? undefined : importantLimit)
-      .map(({ message }) => message),
+      .flatMap(({ message, parcel }) => (parcel ? shown(parcel) : [message])),
     ...inbox.other,
-    ...inbox.updates
-      .slice(0, open.has('all:updates') ? undefined : bundleLimit)
-      .flatMap((bundle) =>
-        bundle.messages.length === 1 || open.has(bundlePart('updates', bundle.key))
-          ? bundle.messages
-          : [],
-      ),
+    ...inbox.updates.slice(0, open.has('all:updates') ? undefined : bundleLimit).flatMap(shown),
   ]
 }

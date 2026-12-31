@@ -4,6 +4,7 @@ import type { ReactNode } from 'react'
 import { CatchUpEntry } from '../catch-up/CatchUpEntry'
 import type { NativeMessage } from '../contracts'
 import { messageSnippet } from '../formatting'
+import { AnswerText } from './AnswerLine'
 import { ReasonIcon } from './ReasonIcon'
 import { useSavedBody } from './useSavedBody'
 import {
@@ -34,17 +35,24 @@ export function ImportanceLine({
   accountId,
   message,
   reason,
+  answered,
+  children,
 }: {
   accountId: string
   message: NativeMessage
   reason: ImportanceReason
+  /** The code sits beside the icon, so the opening words would only repeat it. */
+  answered?: boolean
+  /** What the message says, which takes the place of its opening words. */
+  children?: ReactNode
 }) {
   const data = useSavedBody(accountId, message.id)
   const preview = message.preview || (data ? messageSnippet(data) : '')
   return (
     <>
       <ReasonIcon reason={reason} />
-      {preview && <span className="min-w-0 truncate text-muted">{preview}</span>}
+      {children ||
+        (!answered && preview && <span className="min-w-0 truncate text-muted">{preview}</span>)}
     </>
   )
 }
@@ -171,7 +179,11 @@ function BundleRow({
             </span>
           </span>
           <span className="truncate text-muted">
-            {!open && subjects.join(', ') + (more > 0 ? `, and ${more} more` : '')}
+            {bundle.parcel ? (
+              <AnswerText answer={bundle.parcel.news} at={bundle.parcel.at} />
+            ) : (
+              !open && subjects.join(', ') + (more > 0 ? `, and ${more} more` : '')
+            )}
           </span>
           <span className="mail-bundle-date">{shortDate(bundle.messages[0].receivedAt)}</span>
           <Chevron size={13} className="text-muted" aria-hidden />
@@ -179,6 +191,85 @@ function BundleRow({
         {archive && (
           <IconButton
             label={`Archive all ${bundle.messages.length} from ${bundle.name}`}
+            className="mail-bundle-archive"
+            onClick={archive}
+          >
+            <Archive size={14} aria-hidden />
+          </IconButton>
+        )}
+      </div>
+      {open && <ul className="mail-bundle-messages">{children}</ul>}
+    </li>
+  )
+}
+
+/** A parcel that needs the person: its latest email and news, over the emails behind it. */
+function ParcelRow({
+  bundle,
+  reason,
+  open,
+  toggle,
+  archive,
+  children,
+}: {
+  bundle: SenderBundle
+  reason: ImportanceReason
+  open: boolean
+  toggle: () => void
+  archive?: () => void
+  children: ReactNode
+}) {
+  const Chevron = open ? ChevronDown : ChevronRight
+  const latest = bundle.messages[0]
+  return (
+    <li>
+      <div className="mail-bundle" data-mail-motion={`bundle-${bundle.key}`}>
+        <button
+          type="button"
+          data-mail-bundle={bundle.key}
+          aria-expanded={open}
+          className="mail-topic-open"
+          onClick={toggle}
+        >
+          <span className="grid place-items-center">
+            {bundle.unread > 0 && (
+              <span
+                className="size-1.5 rounded-full bg-primary"
+                role="img"
+                aria-label={`${bundle.unread} unread`}
+              />
+            )}
+          </span>
+          <span className="grid min-w-0 gap-0.5">
+            <span className="flex min-w-0 items-baseline gap-2.5">
+              <span
+                className={`max-w-[45%] shrink-0 truncate ${bundle.unread ? 'font-semibold text-strong' : 'text-foreground'}`}
+              >
+                {bundle.name}
+              </span>
+              <span
+                className={`min-w-0 truncate ${bundle.unread ? 'text-strong' : 'text-foreground'}`}
+              >
+                {latest.subject || '(No subject)'}
+              </span>
+              <span
+                className="shrink-0 rounded bg-raised px-1.5 text-[10px] tabular-nums text-muted"
+                aria-label={count(bundle.messages.length, 'conversation')}
+              >
+                {bundle.messages.length}
+              </span>
+            </span>
+            <span className="mail-topic-latest flex min-w-0 gap-2.5">
+              <ReasonIcon reason={reason} />
+              {bundle.parcel && <AnswerText answer={bundle.parcel.news} at={bundle.parcel.at} />}
+            </span>
+          </span>
+          <span className="mail-bundle-date">{shortDate(latest.receivedAt)}</span>
+          <Chevron size={13} className="text-muted" aria-hidden />
+        </button>
+        {archive && (
+          <IconButton
+            label={`Archive all ${bundle.messages.length} about this parcel`}
             className="mail-bundle-archive"
             onClick={archive}
           >
@@ -223,6 +314,12 @@ export function ImportantInbox({
   const importantHidden = inbox.important.length - importantShown.length
   const updates = conversations(inbox.updates)
   const updatesShown = open.has('all:updates') ? inbox.updates : inbox.updates.slice(0, bundleLimit)
+  const parcelCount = inbox.updates.filter(({ parcel }) => parcel).length
+  const serviceCount = inbox.updates.length - parcelCount
+  const updatesFrom = [
+    serviceCount > 0 && count(serviceCount, 'service'),
+    parcelCount > 0 && count(parcelCount, 'parcel'),
+  ].filter(Boolean)
   const updatesHidden = inbox.updates.length - updatesShown.length
   return (
     <div className="important-inbox">
@@ -231,7 +328,22 @@ export function ImportantInbox({
         {tracking && <SectionHeading title="Important" />}
         {importantShown.length ? (
           <ul className={tracking ? undefined : 'pt-2'}>
-            {importantShown.map((entry) => row(entry.message, entry.reason))}
+            {importantShown.map(({ message, reason, parcel }) => {
+              if (!parcel || parcel.messages.length === 1) return row(message, reason)
+              const part = bundlePart('updates', parcel.key)
+              return (
+                <ParcelRow
+                  key={parcel.key}
+                  bundle={parcel}
+                  reason={reason}
+                  open={open.has(part)}
+                  toggle={() => toggle(part)}
+                  archive={archive && (() => archive(parcel.messages))}
+                >
+                  {parcel.messages.map((item) => row(item))}
+                </ParcelRow>
+              )
+            })}
           </ul>
         ) : (
           <p className={`px-5 pb-2 text-[13px] text-muted ${tracking ? 'pt-1' : 'pt-6'}`}>
@@ -254,7 +366,7 @@ export function ImportantInbox({
         <section aria-label="Updates">
           <SectionHeading
             title="Updates"
-            detail={`${updates.length.toLocaleString()} from ${count(inbox.updates.length, 'service')}`}
+            detail={`${updates.length.toLocaleString()} from ${updatesFrom.join(' and ')}`}
             action={
               archive && (
                 <button
@@ -287,7 +399,9 @@ export function ImportantInbox({
           </ul>
           {updatesHidden > 0 && (
             <ShowMore part="updates" onClick={() => toggle('all:updates')}>
-              Show {count(updatesHidden, 'more service')}
+              {parcelCount
+                ? `Show ${updatesHidden} more`
+                : `Show ${count(updatesHidden, 'more service')}`}
             </ShowMore>
           )}
         </section>

@@ -105,6 +105,8 @@ export function NativeMessageRow({
   selection,
   unsubscribe,
   detail,
+  note,
+  answer,
   menu,
   own,
   mark,
@@ -118,6 +120,10 @@ export function NativeMessageRow({
   unsubscribe?: ReactNode
   /** A second line in place of the preview, such as why the message is important. */
   detail?: ReactNode
+  /** What the email says, in place of its preview in a row of one line. */
+  note?: ReactNode
+  /** A control beside the icon on the second line, such as a code to copy. */
+  answer?: ReactNode
   /** The whole menu, for a row whose usual actions don't apply. */
   menu?: () => ContextMenuEntry[]
   /** The account's own address. Mail from it shows who it went to instead. */
@@ -258,7 +264,9 @@ export function NativeMessageRow({
                 {subject}
               </span>
               {threadCount}
-              {item.preview && <span className="min-w-0 truncate text-muted">{item.preview}</span>}
+              {(note || item.preview) && (
+                <span className="min-w-0 truncate text-muted">{note || item.preview}</span>
+              )}
             </span>
           </>
         )}
@@ -273,6 +281,7 @@ export function NativeMessageRow({
           </span>
         </span>
       </button>
+      {answer}
       {actions && (
         <div
           className="native-mail-actions absolute right-3 top-1/2 flex -translate-y-1/2 items-center gap-0.5 rounded-md border border-border-strong bg-raised p-0.5 shadow-sm"

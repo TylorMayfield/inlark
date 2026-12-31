@@ -32,6 +32,11 @@ export const nativeMailKeys = {
   /** Outside the account's scope: changing a message says nothing about who the user writes to. */
   correspondents: (accountId: string) =>
     ['native-mail-correspondents', 'gmail', accountId] as const,
+  /**
+   * Outside the account's scope: what an email said doesn't change with its folder or marks. The
+   * number changes when emails should be read again, because the app learned to read more.
+   */
+  answers: (accountId: string) => ['native-mail-answers', 'gmail', accountId, 1] as const,
   /** Outside the account's scope: an email's invites never change, whatever happens to the email. */
   invites: (accountId: string, emailId?: string) =>
     ['native-mail-invites', 'gmail', accountId, ...(emailId ? [emailId] : [])] as const,
@@ -98,6 +103,7 @@ function browserStorage(): NativeMailStorage {
 function persistable(key: readonly unknown[], accountId: string): boolean {
   if (key[1] !== 'gmail' || key[2] !== accountId) return false
   if (key[0] === 'native-mail-correspondents') return true
+  if (key[0] === 'native-mail-answers') return key[3] === nativeMailKeys.answers(accountId)[3]
   return (
     key[0] === 'native-mail' &&
     ['folders', 'list', 'message', 'conversation', 'identities'].includes(String(key[3]))
@@ -225,7 +231,7 @@ export class NativeMailCache {
       // Folder metadata unlocks every cached view; the first Inbox page unlocks startup.
       if (key[3] === 'folders') return 0
       // Without this, the important-first inbox would rearrange itself after opening.
-      if (key[0] === 'native-mail-correspondents') return 1
+      if (key[0] === 'native-mail-correspondents' || key[0] === 'native-mail-answers') return 1
       if (key[3] === 'list') {
         if (key[4] === inboxId && key[5] === 0 && key[7] === '') return 1
         return 3
@@ -282,6 +288,7 @@ export class NativeMailCache {
       if (provider === 'gmail')
         for (const queryKey of [
           nativeMailKeys.correspondents(accountId),
+          nativeMailKeys.answers(accountId),
           nativeMailKeys.senderHistory(accountId),
           nativeMailKeys.invites(accountId),
           nativeMailKeys.attachment(accountId),

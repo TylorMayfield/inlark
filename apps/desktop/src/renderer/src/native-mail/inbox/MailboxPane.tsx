@@ -7,6 +7,7 @@ import { NativeSelectionBar } from '../../NativeSelectionBar'
 import type { SmartGroup, SmartMode } from '../../smart-inbox'
 import type { NativeFolder, NativeList, NativeMailProvider, NativeMessage } from '../contracts'
 import { muted } from '../controls'
+import type { Answers } from '../answers/answers'
 import type { CachedRemoteResult } from '../queries'
 import { MailboxHeading, type MailboxView } from './MailboxHeading'
 import { MailRow, type MailRowCommands } from './MailRow'
@@ -34,6 +35,7 @@ export function MailboxPane({
   results,
   own,
   inbox,
+  answers,
   selection,
   actions: listRowActions,
   selected,
@@ -100,6 +102,8 @@ export function MailboxPane({
       disabled: boolean
     }
   }
+  /** What the emails say about codes, parcels and bills. */
+  answers?: Answers
   selection: MailSelection
   actions?: MessageRowActions
   selected: string
@@ -181,6 +185,7 @@ export function MailboxPane({
   const day = new Date().toDateString()
   const row = (item: NativeMessage, reason?: ImportanceReason) => {
     const { checked, active, busy } = rowSelection(item)
+    const answer = results ? undefined : answers?.get(item.id)
     return (
       <MailRow
         key={item.id}
@@ -194,7 +199,9 @@ export function MailboxPane({
         canArchive={!!listRowActions?.canArchive}
         canTrash={!!listRowActions?.canTrash}
         commands={commands}
-        reason={reason}
+        // A code is worth a second line in any view, because it can be copied there.
+        reason={reason ?? (answer?.kind === 'code' ? 'Sign-in code' : undefined)}
+        answer={answer}
         words={words}
         own={own(item.id)}
         accountId={accountId}

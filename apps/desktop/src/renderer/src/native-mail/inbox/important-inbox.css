@@ -392,3 +392,58 @@
   background: color-mix(in srgb, var(--accent) 26%, transparent);
   color: var(--text-strong);
 }
+
+/* The code stands on the second line, right after the icon. The row keeps its height. */
+.mail-code {
+  position: absolute;
+  z-index: 1;
+  bottom: 7px;
+  left: 54px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 26px;
+  min-height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--raised);
+  color: var(--strong);
+  font-size: 13.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.06em;
+}
+
+.mail-code svg:not(.text-success, .text-danger) {
+  color: var(--muted);
+}
+
+.mail-code:hover {
+  background: var(--hover);
+}
+
+.mail-code:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+@container (max-width: 560px) {
+  /* Room between the subject and the code's border. */
+  .calm-mail .native-mail-row:has(.mail-code) .native-mail-reason {
+    margin-block: 4px 2px;
+  }
+
+  /* With space for only one of them, the answer says more than the subject. */
+  .calm-mail .mail-one-line .native-mail-subject:has([data-answer]) > :first-child {
+    display: none;
+  }
+
+  .mail-code {
+    bottom: 7px;
+    left: 46px;
+    height: 22px;
+    min-height: 22px;
+    font-size: 12.5px;
+  }
+}

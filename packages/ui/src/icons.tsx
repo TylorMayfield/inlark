@@ -64,6 +64,7 @@ import {
   KanbanIcon as KanbanGlyph,
   Layers01Icon as LayersGlyph,
   PackageIcon as PackageGlyph,
+  Invoice03Icon as ReceiptGlyph,
   Mail as MailGlyph,
   MailMinus01Icon as MailMinusGlyph,
   MailOpen as MailOpenGlyph,
@@ -236,6 +237,7 @@ export const Star = icon(StarGlyph)
 export const Kanban = icon(KanbanGlyph)
 export const Layers = icon(LayersGlyph)
 export const Package = icon(PackageGlyph)
+export const Receipt = icon(ReceiptGlyph)
 export const Users = icon(UsersGlyph)
 export const Sun = icon(SunGlyph)
 export const Terminal = icon(TerminalGlyph)

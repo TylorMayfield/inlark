@@ -75,6 +75,7 @@ which account an email is in.
 | `native-mail/compose`      | Compose state, recipient review, attachments, draft autosave and recovery, submission and schedule handoff      |
 | `native-mail/reader`       | Reader presentation, thread expansion controls, lazy message bodies, attachment downloads and unsubscribe state |
 | `native-mail/inbox`        | Inbox presentation, scoped selection transactions, mutation/activity lifecycles and row focus restoration       |
+| `native-mail/answers`      | Reading sign-in codes, parcels and bills out of saved mail, and grouping the emails about one parcel            |
 | `native-mail/navigation`   | The navigation reducer, sidebar preferences, account/folder/panel transitions and global mail shortcuts         |
 | `native-mail/search`       | Search fields, filters, validation, submission and restoring focus/scroll after reading a result                |
 | `native-mail/scheduled`    | Queue presentation, polling, mutation serialization, Sent reconciliation and draft handoff                      |

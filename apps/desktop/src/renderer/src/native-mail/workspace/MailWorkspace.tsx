@@ -142,6 +142,7 @@ import { button, muted } from '../controls'
 import { addresses, messageText, when } from '../formatting'
 import { RowUnsubscribeButton } from '../inbox/RowUnsubscribeButton'
 import { SortingLine } from '../inbox/ImportantInbox'
+import { useAnswers } from '../answers/useAnswers'
 import { actionReason, importantWindow, placeMessage } from '../inbox/importance'
 import {
   senderRulesPreference,
@@ -201,6 +202,8 @@ const pageSize = nativeMailPageSize
 const noMessages: NativeMessage[] = []
 /** Results whose text is fetched ahead, for the matching words in each row and to open at once. */
 const searchPreload = 10
+/** Emails read ahead for the answer in their row, past those read ahead to open quickly. */
+const answerPreload = 50
 /** What a composer was opened with. A message on its way out keeps it wherever the user goes. */
 type ComposerSource = Pick<
   ComponentProps<typeof Composer>,
@@ -885,6 +888,13 @@ export function MailWorkspace({
       }),
     [contacts, correspondents, fetchedPage],
   )
+  const inboxNow = Math.max(followUpNow, list.updatedAt)
+  const { answers, unread: unansweredMail } = useAnswers(
+    accountId,
+    entries,
+    canUseSmart && !disconnecting,
+    inboxNow,
+  )
   const important = useImportantInbox({
     enabled: importantFirst,
     client,
@@ -896,7 +906,8 @@ export function MailWorkspace({
       : regularEntries,
     rules,
     held: heldUnread,
-    now: Math.max(followUpNow, list.updatedAt),
+    answers,
+    now: inboxNow,
   })
   useEffect(() => {
     if (disconnecting || !inboxList.value || preloadCount === 0) return
@@ -914,7 +925,18 @@ export function MailWorkspace({
       signal: controller.signal,
       limit: preloadCount,
       gmail,
-    })
+    }).then(() =>
+      // Then mail further down whose text would fill in its row. Only the text is needed.
+      precacheNativeMessages({
+        cache: mailCache,
+        client,
+        provider,
+        accountId,
+        messages: unansweredMail,
+        signal: controller.signal,
+        limit: answerPreload,
+      }),
+    )
     return () => controller.abort()
   }, [
     mailCache,
@@ -925,6 +947,7 @@ export function MailWorkspace({
     inboxList.value,
     inboxList.updatedAt,
     important.inbox,
+    unansweredMail,
     disconnecting,
     preloadCount,
   ])
@@ -2526,6 +2549,7 @@ export function MailWorkspace({
                       beyond: Math.max(0, (fetchedPage?.total ?? 0) - entries.length),
                     },
                   }}
+                  answers={answers}
                   selection={selection}
                   actions={listRowActions}
                   selected={listedOpen ?? selected}

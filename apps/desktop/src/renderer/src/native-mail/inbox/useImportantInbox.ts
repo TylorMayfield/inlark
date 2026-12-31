@@ -6,6 +6,7 @@ import { smartCategories, type SenderRule } from '../../smart-inbox'
 import type { NativeMailClient, NativeMessage } from '../contracts'
 import { queryRecentNativeMessages } from '../precache'
 import { rankCorrespondents } from '../compose/recipients'
+import type { Answers } from '../answers/answers'
 import { useNativeMailCache } from '../runtime'
 import { importantInbox, visibleMessages, type Correspondents } from './importance'
 
@@ -110,6 +111,7 @@ export function useImportantInbox({
   messages,
   rules,
   held,
+  answers,
   now,
 }: {
   enabled: boolean
@@ -121,6 +123,8 @@ export function useImportantInbox({
   rules: ReadonlyMap<string, SenderRule>
   /** Mail that keeps its place although it has been read. */
   held?: ReadonlySet<string>
+  /** What the emails say about codes, parcels and bills. */
+  answers?: Answers
   now: number
 }) {
   const people = useCorrespondents(client, accountId, sentFolderId, enabled)
@@ -128,8 +132,8 @@ export function useImportantInbox({
     const addresses = new Set(people?.addresses)
     // Notes to self are not mail from someone else.
     for (const own of ownAddresses) addresses.delete(own.trim().toLowerCase())
-    return { rules, addresses, threads: new Map(people?.threads), now }
-  }, [people, ownAddresses, rules, now])
+    return { rules, addresses, threads: new Map(people?.threads), answers, now }
+  }, [people, ownAddresses, rules, answers, now])
   const inbox = useMemo(
     () => (enabled ? importantInbox(messages, context, held) : undefined),
     [enabled, messages, context, held],
