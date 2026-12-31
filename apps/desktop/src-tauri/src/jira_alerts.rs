@@ -1,7 +1,7 @@
 //! Shows news about watched Jira tickets: in the app, and as a system notification while the
 //! person is somewhere else.
+use crate::notifications;
 use inlark_tauri_preview::jira::{Error, JiraState, News, Result};
-use notify_rust::Notification;
 use std::sync::{Arc, Mutex};
 use tauri::{ipc::Channel, AppHandle, Manager, State};
 
@@ -28,7 +28,7 @@ pub fn start(app: AppHandle, jira: Arc<JiraState>) {
                 .unwrap_or(false);
             app.state::<Listener>().tell(news.clone());
             if away {
-                for (title, text) in notifications(&news) {
+                for (title, text) in summaries(&news) {
                     // The app itself shows the same news, so nothing is lost without permission.
                     let _ = notify(&app, &title, &text);
                 }
@@ -37,7 +37,7 @@ pub fn start(app: AppHandle, jira: Arc<JiraState>) {
     });
 }
 
-fn notifications(news: &[News]) -> Vec<(String, String)> {
+fn summaries(news: &[News]) -> Vec<(String, String)> {
     if news.len() > SEPARATELY {
         let keys: Vec<_> = news.iter().take(5).map(|item| item.key.as_str()).collect();
         let more = if news.len() > keys.len() {
@@ -59,29 +59,7 @@ fn notifications(news: &[News]) -> Vec<(String, String)> {
 }
 
 fn notify(app: &AppHandle, title: &str, text: &str) -> notify_rust::error::Result<()> {
-    let id = &app.config().identifier;
-    let mut notification = Notification::new();
-    notification.summary(title).body(text);
-    #[cfg(target_os = "macos")]
-    {
-        // Only an installed app has a name of its own to macOS.
-        let sender = if tauri::is_dev() {
-            "com.apple.Terminal"
-        } else {
-            id
-        };
-        let _ = notify_rust::set_application(sender);
-    }
-    #[cfg(windows)]
-    if !tauri::is_dev() {
-        notification.app_id(id);
-    }
-    #[cfg(target_os = "linux")]
-    {
-        let _ = id;
-        notification.appname("inlark");
-    }
-    notification.show().map(|_| ())
+    notifications::new(app, title, text).show().map(|_| ())
 }
 
 /// Where the app wants to hear about news. A reloaded window replaces the one before.
@@ -127,10 +105,10 @@ mod tests {
                 })
                 .collect()
         };
-        assert_eq!(notifications(&news(3)).len(), 3);
-        assert_eq!(notifications(&news(1))[0].0, "SHOP-1 Checkout");
+        assert_eq!(summaries(&news(3)).len(), 3);
+        assert_eq!(summaries(&news(1))[0].0, "SHOP-1 Checkout");
         assert_eq!(
-            notifications(&news(7)),
+            summaries(&news(7)),
             [(
                 "7 watched tickets changed".to_owned(),
                 "SHOP-1, SHOP-2, SHOP-3, SHOP-4, SHOP-5 and more".to_owned()

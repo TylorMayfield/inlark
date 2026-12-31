@@ -28,8 +28,10 @@ mod google_commands;
 mod jira_alerts;
 mod jira_commands;
 mod jmap_commands;
+mod mail_alerts;
 mod mail_link;
 mod notes_commands;
+mod notifications;
 mod profile;
 mod project_commands;
 mod projects;
@@ -236,6 +238,8 @@ fn main() {
             jira_alerts::jira_alerts_listen,
             jira_alerts::jira_alerts_set,
             jira_alerts::jira_alerts_test,
+            mail_alerts::mail_alert_show,
+            mail_alerts::mail_alerts_listen,
             jmap_commands::jmap_connect,
             jmap_commands::jmap_disconnect,
             jmap_commands::jmap_mailboxes,
@@ -301,6 +305,7 @@ fn main() {
             app.manage(std::sync::Arc::new(
                 inlark_tauri_preview::zephyr::ZephyrState::new(&profile, jira.clone()),
             ));
+            app.manage(mail_alerts::Opener::default());
             app.manage(jira_alerts::Listener::default());
             jira_alerts::start(app.handle().clone(), jira.clone());
             app.manage(jira);

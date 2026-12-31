@@ -1,6 +1,7 @@
 import { openDB } from 'idb'
 import { QueryClient, dehydrate, hydrate, type DehydratedState } from '@tanstack/react-query'
 import { MailActivity } from './mail-activity'
+import { AlertMemory } from './native-mail/alerts/alerts'
 import {
   NativeMailChanges,
   projectNativeChange,
@@ -113,6 +114,7 @@ function persistable(key: readonly unknown[], accountId: string): boolean {
 export class NativeMailCache {
   readonly changes = new NativeMailChanges()
   readonly activity = new MailActivity()
+  readonly alerted = new AlertMemory()
   readonly client = new QueryClient({
     defaultOptions: {
       queries: {

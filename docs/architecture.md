@@ -82,6 +82,7 @@ which account an email is in.
 | `native-mail/search`       | Search fields, filters, validation, submission and restoring focus/scroll after reading a result                |
 | `native-mail/senders`      | Who fills the inbox, clearing a sender out in one go, and keeping their new mail out                            |
 | `native-mail/scheduled`    | Queue presentation, polling, mutation serialization, Sent reconciliation and draft handoff                      |
+| `native-mail/alerts`       | Which new mail may alert, telling each email once, and opening it from its alert                                |
 | `native-mail/follow-ups`   | Reminder polling, reply checks and reminder mutation state                                                      |
 | `native-mail/queries.ts`   | Cache-backed queries and optimistic projection; uncached resources use the shared resource hook                 |
 | `native-mail/mutations.ts` | Provider writes and confirmed cache reconciliation shared by single and bulk actions                            |
@@ -91,6 +92,20 @@ The reader exposes a header slot so the workspace can compose sender rules and r
 without making the reader own those workflows. Scheduled mail and follow-ups expose
 controllers; they report outcomes through callbacks and leave navigation to the workspace.
 Shared services and query helpers must not import a feature or the workspace.
+
+## Alerts for new mail
+
+`native-mail/alerts` decides from the inbox list which new mail may interrupt someone: replies in
+conversations they wrote in, sign-in codes and failed payments. Newsletters and senders marked as not
+important never do. Only mail received since the app started counts, and each email is told once.
+
+While alerts are on, the inbox keeps refreshing with the window hidden. macOS would suspend a hidden
+web view after a few minutes, so `tauri.conf.json` turns background throttling off. Nothing is checked
+once inlark quits, and closing its window quits it.
+
+`src/mail_alerts.rs` shows the alert through `src/notifications.rs`, which Jira alerts share, and waits
+on a thread of its own for a click. With inlark in front, the status line names the email instead,
+unless mail is already on screen.
 
 ## Navigation and selection lifecycles
 

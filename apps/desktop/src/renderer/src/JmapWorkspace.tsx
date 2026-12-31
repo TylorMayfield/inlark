@@ -1,4 +1,4 @@
-import { invoke, isTauri } from '@tauri-apps/api/core'
+import { Channel, invoke, isTauri } from '@tauri-apps/api/core'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AccountOnboarding } from './AccountOnboarding'
 import { useCalendarSubscriptions } from './CalendarSubscriptions'
@@ -29,7 +29,7 @@ const ContactsDirectory = lazyScreen(() =>
   import('./ContactsDirectory').then((m) => m.ContactsDirectory),
 )
 
-const nativeServices = createNativeMailServices(invoke)
+const nativeServices = createNativeMailServices(invoke, (receive) => new Channel<string>(receive))
 export function JmapWorkspace({
   back,
   client,

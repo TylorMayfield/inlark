@@ -111,6 +111,8 @@ fn main() {
             "jira_alerts_listen",
             "jira_alerts_set",
             "jira_alerts_test",
+            "mail_alert_show",
+            "mail_alerts_listen",
             "jmap_connect",
             "jmap_disconnect",
             "jmap_mailboxes",

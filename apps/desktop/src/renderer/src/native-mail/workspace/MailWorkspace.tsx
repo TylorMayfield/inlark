@@ -76,6 +76,8 @@ import {
 import { JiraAlerts } from '../../jira/JiraAlerts'
 import type { FoundEmail, NotesOutside } from '../../notes/outside'
 import { CatchUp, catchUpPreference } from '../catch-up/CatchUp'
+import { useMailAlertsOn } from '../alerts/alert-setting'
+import { useMailAlerts } from '../alerts/useMailAlerts'
 import { AccountLine } from '../accounts/AccountBadge'
 import { AddAccountForm } from '../accounts/AddAccountForm'
 import {
@@ -426,6 +428,7 @@ export function MailWorkspace({
       .sort((a, b) => b.state.dataUpdatedAt - a.state.dataUpdatedAt)[0]
     return saved?.state.data as NativeList | undefined
   }
+  const alertsOn = useMailAlertsOn()
   const fetchedInbox = useCachedRemote<NativeList>(
     nativeMailKeys.list(provider, accountId, inboxFolder?.id ?? '', 0, inboxWindow, ''),
     () =>
@@ -433,6 +436,7 @@ export function MailWorkspace({
     !!inboxFolder && !disconnecting,
     true,
     savedListPage(inboxFolder?.id ?? '', 0, inboxWindow, ''),
+    alertsOn && provider === 'gmail',
   )
   const inboxPage = fetchedInbox.value
   const visibleInbox = useMemo(
@@ -1398,6 +1402,26 @@ export function MailWorkspace({
       setSettingsSection(null)
       navigation.closePanel()
       chooseMessage(id)
+    },
+  })
+  useMailAlerts({
+    enabled: provider === 'gmail' && !disconnecting,
+    on: alertsOn,
+    accountId,
+    members,
+    rules,
+    inbox: inboxPage?.emails,
+    gmail,
+    open: (id) => {
+      onNavigateMail?.()
+      setSettingsSection(null)
+      afterReply(() => {
+        if (panel || folderId !== inboxFolder?.id) navigation.openFolder(inboxFolder?.id ?? '')
+        if (id) showMessage(id)
+      })
+    },
+    mention: (text) => {
+      if (panel || settingsOpen || calendarOpen) showNotice(text)
     },
   })
   const readerIdentity = useRef({ accountId, selected, canCompose })

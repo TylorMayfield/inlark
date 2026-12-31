@@ -286,6 +286,12 @@ export interface NativeProjectStore {
   open(accountId: string, projectId: string, threadKey: string): Promise<string>
 }
 
+/** The system's own notifications, and what a click on one opens. */
+export interface NativeMailAlerts {
+  show(alert: { id: string; title: string; account: string; text: string }): Promise<void>
+  listen(open: (id: string) => void): Promise<void>
+}
+
 export interface NativeMailServices {
   jmap: NativeMailClient
   gmail: NativeGmailClient
@@ -293,6 +299,7 @@ export interface NativeMailServices {
   schedule: NativeScheduleStore
   followUp: NativeFollowUpStore
   people?: NativePeople
+  alerts?: NativeMailAlerts
   senders?: NativeSenderStore
   /** These two fall back to the desktop's own commands. */
   projects?: NativeProjectStore

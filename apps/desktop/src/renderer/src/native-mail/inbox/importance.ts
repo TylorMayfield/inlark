@@ -78,6 +78,11 @@ const expiry =
 const request =
   /\baction (?:required|needed)\b|\bfinal notice\b|\bverify your (?:email|account|identity)\b|\bconfirm your (?:email|account)\b|\breset your password\b|\bpassword reset\b|\bnew (?:sign[- ]?in|login)\b|\b(?:unusual|suspicious) (?:activity|sign[- ]?in|login)\b|\baccount (?:has been |is )?suspended\b/i
 
+const replyOrTag = /^\s*(?:\[|(?:re|fwd?):)/i
+/** Whether automated mail says that a payment failed. */
+export const isPaymentProblem = ({ subject }: NativeMessage) =>
+  !replyOrTag.test(subject ?? '') && paymentProblem.test(subject ?? '')
+
 /**
  * Matches the usual wording of automated mail that needs a response. It reads subjects only, so it
  * can miss some or include others; the sender choice always overrides it.
@@ -89,7 +94,7 @@ export function actionReason(
 ): ImportanceReason | undefined {
   const subject = message.subject ?? ''
   // "[owner/repo] Fix payment failed page" is about the words, not a payment.
-  if (/^\s*(?:\[|(?:re|fwd?):)/i.test(subject)) return undefined
+  if (replyOrTag.test(subject)) return undefined
   const age = now - (received(message) || now)
   if (signInCode.test(subject)) return age <= codeAge ? 'Sign-in code' : undefined
   if (age > actionAge) return undefined
@@ -105,7 +110,7 @@ export function actionReason(
 /** Services often send alerts through mailing lists, which would otherwise read as newsletters. */
 const alertSender = /^(?:notifications?|alerts?)(?:[+@.-]|$)/i
 
-function messageCategory(message: NativeMessage, rule?: SenderRule): SmartCategory {
+export function messageCategory(message: NativeMessage, rule?: SenderRule): SmartCategory {
   if (rule?.category) return rule.category
   if (message.smartCategory === 'newsletters' && alertSender.test(smartSender(message)))
     return 'notifications'

@@ -135,6 +135,8 @@
     "allow-jira-alerts-listen",
     "allow-jira-alerts-set",
     "allow-jira-alerts-test",
+    "allow-mail-alert-show",
+    "allow-mail-alerts-listen",
     "allow-jmap-connect",
     "allow-jmap-disconnect",
     "allow-jmap-mailboxes",

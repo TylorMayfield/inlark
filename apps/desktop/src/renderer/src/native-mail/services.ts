@@ -10,13 +10,23 @@ import { contactName, type ContactBook } from '../contacts'
 import type { Invoke, NativeMailServices } from './contracts'
 
 /** The composition root supplies the transport; features consume only the service contracts. */
-export function createNativeMailServices(invoke: Invoke): NativeMailServices {
+export function createNativeMailServices(
+  invoke: Invoke,
+  /** Something the native side can call back through. */
+  channel?: (receive: (id: string) => void) => unknown,
+): NativeMailServices {
   return {
     jmap: nativeJmap(invoke),
     gmail: nativeGmail(invoke),
     drafts: nativeGmailDrafts(invoke),
     schedule: nativeGmailSchedule(invoke),
     followUp: nativeGmailFollowUp(invoke),
+    ...(channel && {
+      alerts: {
+        show: (alert) => invoke<void>('mail_alert_show', { alert }),
+        listen: (open) => invoke<void>('mail_alerts_listen', { opened: channel(open) }),
+      },
+    }),
     senders: nativeGmailSenders(invoke),
     people: {
       list: async () => {

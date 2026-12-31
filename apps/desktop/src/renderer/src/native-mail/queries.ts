@@ -39,6 +39,8 @@ export function useCachedRemote<T>(
   poll = false,
   /** Saved data from a related query to show, and refresh, when this one has none yet. */
   fallback?: () => T | undefined,
+  /** Keeps polling while the window is hidden, for mail that may need an alert. */
+  inBackground = false,
 ): CachedRemoteResult<T> {
   const cache = useNativeMailCache()
   const pending = useSyncExternalStore(cache.changes.subscribe, cache.changes.getSnapshot)
@@ -47,7 +49,7 @@ export function useCachedRemote<T>(
     queryFn: run,
     enabled,
     refetchInterval: poll ? nativeMailRefreshInterval : false,
-    refetchIntervalInBackground: false,
+    refetchIntervalInBackground: inBackground,
     initialData: fallback,
     // Saved data stays visible, but is always stale so the requested query loads at once.
     initialDataUpdatedAt: fallback && 0,
