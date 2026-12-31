@@ -2506,7 +2506,11 @@ export function MailWorkspace({
         className={`relative grid min-h-0 flex-1 ${sidebar.pinned ? 'grid-cols-[clamp(230px,19vw,270px)_minmax(0,1fr)] gap-1 py-1.5 pr-1.5' : 'grid-cols-[minmax(0,1fr)] bg-background'}`}
       >
         {sidebar.open && (
-          <div aria-hidden className="fixed inset-0 z-40 bg-black/40" onClick={sidebar.dismiss} />
+          <div
+            aria-hidden
+            className="fixed inset-x-0 top-(--window-top) bottom-0 z-40 bg-black/40"
+            onClick={sidebar.dismiss}
+          />
         )}
         <div
           ref={sidebar.drawer}
@@ -2522,7 +2526,7 @@ export function MailWorkspace({
             sidebar.pinned
               ? 'grid min-h-0 min-w-0'
               : sidebar.open
-                ? 'fixed inset-y-0 left-0 z-40 grid w-[270px] max-w-[85vw] border-r border-border-strong bg-sidebar py-1.5 shadow-popup'
+                ? 'fixed top-(--window-top) bottom-0 left-0 z-40 grid w-[270px] max-w-[85vw] border-r border-border-strong bg-sidebar py-1.5 shadow-popup'
                 : 'hidden'
           }
         >

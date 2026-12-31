@@ -4,6 +4,8 @@
   "description": "Allow the main app window to use the isolated profile and explicit Gmail and JMAP mail operations.",
   "windows": ["main"],
   "permissions": [
+    "core:window:allow-start-dragging",
+    "core:window:allow-internal-toggle-maximize",
     "allow-preview-runtime-info",
     "allow-preview-set-theme",
     "allow-open-mail-link",

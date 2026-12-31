@@ -17,6 +17,8 @@
         "create": false,
         "dragDropEnabled": false,
         "title": "inlark",
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
         "width": 1320,
         "height": 880,
         "minWidth": 760,

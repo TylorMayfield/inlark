@@ -26,7 +26,6 @@ import { CodexSidebarControl } from '../../CodexControls'
 import { JiraNavigation } from '../../jira/JiraNavigation'
 import { NotesNavigation } from '../../notes/NotesNavigation'
 import { ZephyrNavigation } from '../../zephyr/ZephyrNavigation'
-import { SpotifyPlayer } from '../../spotify/SpotifyPlayer'
 import { LoadingState } from '../../LoadingStates'
 import { AccountBadge } from '../accounts/AccountBadge'
 import type { NativeAccount, NativeFolder, NativeMailProvider, NativeSession } from '../contracts'
@@ -468,7 +467,6 @@ export function MailSidebar({
             {account?.isReadOnly && <p className="text-[10px] text-muted">Read-only</p>}
           </div>
         </div>
-        <SpotifyPlayer />
         <SidebarFooter>
           <CodexSidebarControl disabled={disabled} />
           <SidebarItem

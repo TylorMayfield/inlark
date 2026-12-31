@@ -23,8 +23,14 @@ describe('desktop command permissions', () => {
 
   it('allows the main window to invoke every declared app command', () => {
     expect(capability.windows).toContain('main')
-    expect([...capability.permissions].sort()).toEqual(
-      handlers.map((command) => `allow-${command.replaceAll('_', '-')}`).sort(),
-    )
+    // Beyond the app's own commands, the page may only move its window by the title bar it draws.
+    const titleBar = [
+      'core:window:allow-start-dragging',
+      'core:window:allow-internal-toggle-maximize',
+    ]
+    expect(capability.permissions).toEqual(expect.arrayContaining(titleBar))
+    expect(
+      capability.permissions.filter((name: string) => !titleBar.includes(name)).sort(),
+    ).toEqual(handlers.map((command) => `allow-${command.replaceAll('_', '-')}`).sort())
   })
 })

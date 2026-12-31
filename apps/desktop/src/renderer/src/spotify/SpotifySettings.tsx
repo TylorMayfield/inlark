@@ -31,8 +31,8 @@ function Section() {
           </h3>
           <p className="mt-1 text-xs leading-relaxed text-muted">
             {missing
-              ? 'Install the Spotify app on this Mac to control it from the sidebar.'
-              : 'See what’s playing and control it from the bottom of the sidebar. The sound comes from the Spotify app.'}
+              ? 'Install the Spotify app on this Mac to control it from inlark.'
+              : 'See what’s playing in a notch at the top of the window, and point at it for the controls. The sound comes from the Spotify app.'}
           </p>
         </div>
         <Switch

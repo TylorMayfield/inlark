@@ -1,6 +1,8 @@
 :root {
   /* The strip the native window controls sit on. It is 0 in a browser and in macOS fullscreen. */
   --titlebar-height: env(titlebar-area-height, 0px);
+  /* How far down the page starts where it draws the title bar itself, as on a Mac. */
+  --window-top: 0px;
 }
 #root {
   height: 100vh;

@@ -8,6 +8,7 @@ import { createLocalToolServices } from './local-tools/services'
 import { LocalToolsProvider } from './local-tools/runtime'
 import { createSpotifyServices } from './spotify/services'
 import { SpotifyProvider } from './spotify/runtime'
+import { WindowTop } from './WindowTop'
 import { createStorageServices } from './storage/services'
 import { StorageProvider } from './storage/runtime'
 import { createDockerServices } from './docker/services'
@@ -66,13 +67,15 @@ const notesServices = createNotesServices(invoke, (receive) => new Channel(recei
 const zephyrServices = createZephyrServices(invoke)
 const dockerServices = createDockerServices(invoke, isTauri())
 
+const onMac = /Mac/.test(navigator.platform)
+
 function DesktopRoot() {
   const native = isTauriPreview && isTauri()
   const [live, setLive] = React.useState(
     native || (isTauriPreview && new URLSearchParams(location.search).has('onboarding')),
   )
-  if (live)
-    return (
+  if (live) {
+    const workspace = (
       <ErrorBoundary liveRust>
         <React.Suspense fallback={<WorkspaceLoading />}>
           <DockerProvider services={dockerServices}>
@@ -81,9 +84,7 @@ function DesktopRoot() {
                 <JiraProvider services={jiraServices}>
                   <ZephyrProvider services={zephyrServices}>
                     <NotesProvider services={notesServices}>
-                      <SpotifyProvider services={spotifyServices}>
-                        <JmapWorkspace back={() => setLive(false)} />
-                      </SpotifyProvider>
+                      <JmapWorkspace back={() => setLive(false)} />
                     </NotesProvider>
                   </ZephyrProvider>
                 </JiraProvider>
@@ -93,8 +94,16 @@ function DesktopRoot() {
         </React.Suspense>
       </ErrorBoundary>
     )
+    return native && onMac ? (
+      <SpotifyProvider services={spotifyServices}>
+        <WindowTop>{workspace}</WindowTop>
+      </SpotifyProvider>
+    ) : (
+      workspace
+    )
+  }
 
-  return (
+  const sample = (
     <>
       {/* Drags the window like a native title bar, on every screen including the error page. */}
       <div
@@ -123,6 +132,13 @@ function DesktopRoot() {
         </ErrorBoundary>
       </div>
     </>
+  )
+  return native && onMac ? (
+    <WindowTop>
+      <div className="flex h-full flex-col">{sample}</div>
+    </WindowTop>
+  ) : (
+    sample
   )
 }
 
