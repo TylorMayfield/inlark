@@ -27,6 +27,7 @@ export function NativeReader({
   selectedItem,
   provider,
   message,
+  savedText,
   conversation,
   conversationEnabled,
   thread,
@@ -52,6 +53,8 @@ export function NativeReader({
   selectedItem?: NativeMessage
   provider: NativeMailProvider
   message: CachedRemoteResult<NativeBody>
+  /** The words saved on this device, for when the email itself can't be loaded. */
+  savedText?: string | null
   conversation: CachedRemoteResult<NativeConversation>
   conversationEnabled: boolean
   thread: ReturnType<typeof visibleConversation>
@@ -230,6 +233,31 @@ export function NativeReader({
                 />
               )}
             </div>
+          </>
+        ) : message.error && savedText && selectedItem ? (
+          <>
+            <h2 className="reader-subject">{selectedItem.subject || '(No subject)'}</h2>
+            <div className="thread-earlier" />
+            <ThreadMessage message={selectedItem}>
+              <div className="mt-2">
+                {!!selectedItem.to?.length && (
+                  <p className={muted + ' mb-3 break-words'}>To: {addresses(selectedItem.to)}</p>
+                )}
+                <Notice
+                  className="mb-4"
+                  action={
+                    message.retry && {
+                      label: 'Try again',
+                      run: message.retry,
+                      disabled: message.fetching,
+                    }
+                  }
+                >
+                  Gmail can’t be reached, so this is only the text saved on this device.
+                </Notice>
+                <p className="break-words whitespace-pre-wrap">{savedText}</p>
+              </div>
+            </ThreadMessage>
           </>
         ) : message.error ? (
           <Notice

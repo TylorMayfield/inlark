@@ -97,7 +97,7 @@ export function combineMailAccounts(
   accounts: readonly NativeAccount[],
   cache: NativeMailCache,
 ): NativeMailServices {
-  const { gmail, drafts, schedule, followUp, projects, cleanup, senders } = services
+  const { gmail, drafts, schedule, followUp, projects, cleanup, saved, senders } = services
   const members = accounts.map(({ id }) => id)
   const { client: queries } = cache
 
@@ -423,6 +423,27 @@ export function combineMailAccounts(
     ...services,
     accounts,
     gmail: client,
+    saved: saved && {
+      ...saved,
+      async search(_, query, position, limit) {
+        const end = position + limit
+        const lists = await Promise.all(
+          members.map(async (accountId) => {
+            const list = await saved.search(accountId, query, 0, end)
+            return { ...list, emails: list.emails.map((message) => tagged(accountId, message)) }
+          }),
+        )
+        return {
+          position,
+          total: lists.reduce((sum, { total }) => sum + (total ?? 0), 0),
+          emails: mergeNewest(lists.map(({ emails }) => emails)).slice(position, end),
+        }
+      },
+      async text(accountId, emailId) {
+        const to = route(accountId, emailId)
+        return saved.text(to.accountId, to.id)
+      },
+    },
     // These name a real account. Lists asked for before mail left must not come back after it.
     senders: senders && {
       ...senders,

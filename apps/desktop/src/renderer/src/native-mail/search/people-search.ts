@@ -35,6 +35,12 @@ export function fromPerson(
   return (message.smartCategory ?? 'people') === 'people' && !roleAddress.test(sender)
 }
 
+/** Senders the user marked as people, whose mail counts even when it looks automated. */
+export const chosenPeople = (rules: ImportanceContext['rules']): string[] =>
+  [...rules]
+    .flatMap(([sender, { category }]) => (category === 'people' ? [sender] : []))
+    .slice(0, 500)
+
 /** People whose name or address starts a word with what was typed, best known first. */
 export function matchingPeople<T extends NativeAddress>(
   people: readonly T[],

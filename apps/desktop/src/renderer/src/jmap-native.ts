@@ -17,10 +17,12 @@ import type {
   NativeIdentity,
   NativeList,
   NativeMailClient,
+  NativeSavedMail,
   NativeScheduleStore,
   NativeSenderStore,
   NativeSend,
   NativeSession,
+  SavedMailStatus,
   ScheduledEntry,
   ScheduledMessage,
   StoredDraft,
@@ -139,6 +141,16 @@ export function nativeGmail(invoke: Invoke): NativeGmailClient {
       invoke<void>('gmail_undo_move', { accountId, receipt }),
     unsubscribe: (accountId: string, emailId: string, expectedHost: string) =>
       invoke<void>('gmail_unsubscribe', { accountId, emailId, expectedHost }),
+  }
+}
+
+export function nativeSavedMail(invoke: Invoke): NativeSavedMail {
+  return {
+    status: () => invoke<SavedMailStatus>('gmail_saved_status'),
+    setEnabled: (enabled) => invoke<void>('gmail_saved_enable', { enabled }),
+    search: (accountId, search, position, limit) =>
+      invoke<NativeList>('gmail_saved_search', { accountId, search, position, limit }),
+    text: (accountId, emailId) => invoke<string | null>('gmail_saved_text', { accountId, emailId }),
   }
 }
 

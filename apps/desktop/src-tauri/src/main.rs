@@ -255,6 +255,10 @@ fn main() {
             gmail_commands::gmail_email_get,
             gmail_commands::gmail_conversation_get,
             gmail_commands::gmail_conversation_find,
+            gmail_commands::gmail_saved_search,
+            gmail_commands::gmail_saved_text,
+            gmail_commands::gmail_saved_status,
+            gmail_commands::gmail_saved_enable,
             gmail_commands::gmail_unsubscribe,
             gmail_commands::gmail_attachment_get,
             gmail_commands::gmail_identities,
@@ -289,9 +293,11 @@ fn main() {
                 app.path().home_dir()?,
                 profile.clone(),
             )));
-            app.manage(inlark_tauri_preview::gmail::GmailState::persistent(
-                &profile,
-            ));
+            let gmail = inlark_tauri_preview::gmail::GmailState::persistent(&profile);
+            let saved = inlark_tauri_preview::gmail::SavedMail::new(&profile, gmail.clone());
+            saved.start();
+            app.manage(saved);
+            app.manage(gmail);
             app.manage(std::sync::Arc::new(codex_hook::CodexHook::new(
                 profile.clone(),
             )));

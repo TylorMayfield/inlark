@@ -41,6 +41,8 @@ export function useCachedRemote<T>(
   fallback?: () => T | undefined,
   /** Keeps polling while the window is hidden, for mail that may need an alert. */
   inBackground = false,
+  /** Whether another query's answer can stay on screen until this one arrives. */
+  holds?: (queryKey: readonly unknown[]) => boolean,
 ): CachedRemoteResult<T> {
   const cache = useNativeMailCache()
   const pending = useSyncExternalStore(cache.changes.subscribe, cache.changes.getSnapshot)
@@ -53,6 +55,11 @@ export function useCachedRemote<T>(
     initialData: fallback,
     // Saved data stays visible, but is always stale so the requested query loads at once.
     initialDataUpdatedAt: fallback && 0,
+    placeholderData: holds
+      ? // The library can't tell that a plain T is never itself a function.
+        (((previous: T | undefined, from?: { queryKey: readonly unknown[] }) =>
+          from && holds(from.queryKey) ? previous : undefined) as never)
+      : undefined,
   })
   const error: unknown = query.error
   // Applying pending changes copies the data, so keep one copy until the data or the changes move.

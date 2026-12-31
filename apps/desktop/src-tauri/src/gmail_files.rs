@@ -272,6 +272,10 @@ pub(super) fn message_parts<T: Read + Write>(
         .find(|value| value.uid == Some(uid))
         .and_then(|value| value.bodystructure())
         .ok_or("Gmail did not return the attachment and body structure.")?;
+    parts(structure)
+}
+
+pub(super) fn parts(structure: &BodyStructure<'_>) -> Result<MessageParts> {
     let mut walker = Walk::default();
     walker.visit(structure, &mut Vec::new())?;
     // Keep both alternatives: the reader displays HTML by default and uses the
@@ -281,6 +285,67 @@ pub(super) fn message_parts<T: Read + Write>(
         plain: walker.plain,
         html: walker.html,
     })
+}
+
+/// Plain text shorter than this is often only "view this email in your browser".
+const MIN_PLAIN: u32 = 200;
+
+/// The part of a message that holds its words, for the search copy.
+pub(super) struct BodyChoice {
+    part: Part,
+    pub(super) html: bool,
+}
+
+impl MessageParts {
+    /// Names of attached files, and whether any is more than a picture shown in the text.
+    pub(super) fn file_names(&self) -> (Vec<String>, bool) {
+        let attached = |part: &&Part| {
+            part.info.content_id.is_none() || !part.info.content_type.starts_with("image/")
+        };
+        let names = self
+            .attachments
+            .iter()
+            .filter(attached)
+            .map(|part| part.info.filename.clone())
+            .collect::<Vec<_>>();
+        let any = !names.is_empty();
+        (names, any)
+    }
+
+    pub(super) fn body_choice(self) -> Option<BodyChoice> {
+        let choice = |part, html| BodyChoice { part, html };
+        match (self.plain, self.html) {
+            (Some(plain), Some(html)) if plain.info.size < MIN_PLAIN => Some(choice(html, true)),
+            (Some(plain), _) => Some(choice(plain, false)),
+            (None, html) => html.map(|html| choice(html, true)),
+        }
+    }
+}
+
+impl BodyChoice {
+    pub(super) fn section(&self) -> String {
+        self.part.info.id.clone()
+    }
+
+    pub(super) fn path(&self) -> Vec<u32> {
+        self.part.path.clone()
+    }
+
+    /// The text, from the whole part or only its beginning.
+    pub(super) fn decode(&self, payload: &[u8]) -> Option<String> {
+        let mime = if self.part.encoding.0 == "base64" {
+            let mut packed: Vec<u8> = payload
+                .iter()
+                .copied()
+                .filter(|byte| !byte.is_ascii_whitespace())
+                .collect();
+            packed.truncate(packed.len() / 4 * 4);
+            synthetic(&self.part, &packed).ok()?
+        } else {
+            synthetic(&self.part, payload).ok()?
+        };
+        mailparse::parse_mail(&mime).ok()?.get_body().ok()
+    }
 }
 
 fn part_bytes<T: Read + Write>(

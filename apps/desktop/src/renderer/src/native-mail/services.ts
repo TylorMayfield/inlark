@@ -5,6 +5,7 @@ import {
   nativeGmailSchedule,
   nativeGmailSenders,
   nativeJmap,
+  nativeSavedMail,
 } from '../jmap-native'
 import { contactName, type ContactBook } from '../contacts'
 import type { Invoke, NativeMailServices } from './contracts'
@@ -21,6 +22,7 @@ export function createNativeMailServices(
     drafts: nativeGmailDrafts(invoke),
     schedule: nativeGmailSchedule(invoke),
     followUp: nativeGmailFollowUp(invoke),
+    saved: nativeSavedMail(invoke),
     ...(channel && {
       alerts: {
         show: (alert) => invoke<void>('mail_alert_show', { alert }),

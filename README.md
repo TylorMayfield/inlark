@@ -166,7 +166,8 @@ separate dates, up to a year ahead and 100 dates.
 
 Install Rust, Node 24, the pinned pnpm version, and the
 [Tauri v2 prerequisites](https://v2.tauri.app/start/prerequisites/) for your OS.
-On Linux, you need the WebKitGTK 4.1 development libraries. On NixOS, the
+On Linux, you need the WebKitGTK 4.1 and OpenSSL development libraries. On Windows,
+you also need Perl, which builds OpenSSL for the encrypted search copy. On NixOS, the
 development shell is available via `nix develop`.
 
 ```sh

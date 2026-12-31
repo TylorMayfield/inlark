@@ -61,6 +61,9 @@ mod mailbox;
 use mailbox::*;
 pub use mailbox::{email_get, email_query, identities, mailboxes};
 
+mod saved;
+pub use saved::{Change, SavedMail, SavedPage, Search, Status as SavedStatus};
+
 mod submission;
 use submission::*;
 pub use submission::{

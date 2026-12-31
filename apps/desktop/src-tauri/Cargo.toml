@@ -34,13 +34,16 @@ lettre = { version = "0.11", default-features = false, features = ["builder", "s
 libc = "0.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+rusqlite = { version = "0.44", default-features = false, features = ["cache", "bundled-sqlcipher"] }
 keyring = { version = "=3.6.3", features = ["apple-native"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
+rusqlite = { version = "0.44", default-features = false, features = ["cache", "bundled-sqlcipher-vendored-openssl"] }
 keyring = { version = "=3.6.3", features = ["windows-native"] }
 windows-sys = { version = "=0.61.2", features = ["Win32_Storage_FileSystem", "Win32_Foundation"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+rusqlite = { version = "0.44", default-features = false, features = ["cache", "bundled-sqlcipher"] }
 keyring = { version = "=3.6.3", features = ["sync-secret-service", "crypto-rust", "vendored"] }
 
 [features]

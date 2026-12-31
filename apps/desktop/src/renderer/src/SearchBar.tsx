@@ -15,7 +15,7 @@ export function focusSearchField(field: RefObject<HTMLInputElement | null>): boo
 /**
  * The quiet search field in a list's title row. It widens while in use, and where the title row is
  * narrow it rests as an icon and covers the row instead. The row must be positioned. What is typed stays in here until it is submitted, so
- * typing never re-renders the list. Give it a new `key` when the applied search changes.
+ * typing never re-renders the list unless `onType` asks for that. Give it a new `key` when the applied search changes.
  */
 export function SearchBar({
   field,
@@ -29,6 +29,7 @@ export function SearchBar({
   chip,
   suggest,
   onSubmit,
+  onType,
   onClear,
   onLeave,
   actions,
@@ -52,6 +53,8 @@ export function SearchBar({
   suggest?: (text: string) => SearchSuggestion[]
   /** Returns a message when the search can't be run. */
   onSubmit: (text: string) => string | void
+  /** Follows the text while it is typed, for results that need no Enter. */
+  onType?: (text: string) => void
   onClear: () => void
   /** Escape returns to the list without changing the search. */
   onLeave?: () => void
@@ -84,6 +87,11 @@ export function SearchBar({
       setChoice(
         ((((choice + 1 + (event.key === 'ArrowDown' ? 1 : -1)) % count) + count) % count) - 1,
       )
+    } else if (event.key === 'ArrowDown' && onType && text) {
+      // The results are already there, so Down goes to them.
+      event.preventDefault()
+      setTyping(false)
+      setError(onSubmit(text) || '')
     } else if (event.key === 'Enter' && chosen) {
       event.preventDefault()
       pick(chosen)
@@ -180,6 +188,7 @@ export function SearchBar({
             setError('')
             setTyping(true)
             setChoice(-1)
+            onType?.(event.target.value)
           }}
           className="py-1! [&::-webkit-search-cancel-button]:hidden"
         />
@@ -194,6 +203,7 @@ export function SearchBar({
               setText('')
               setError('')
               if (active) onClear()
+              else onType?.('')
               // Clearing can replace this field, so focus whichever one is there afterwards.
               requestAnimationFrame(() => field.current?.focus())
             }}

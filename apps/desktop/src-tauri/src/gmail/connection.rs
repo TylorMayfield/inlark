@@ -340,6 +340,20 @@ pub(super) fn session(state: &GmailState, account: &str) -> Result<Arc<Credentia
         .ok_or("This Gmail account is not connected.")
 }
 
+/// Signed-in accounts that stay signed in after the app closes.
+pub(super) fn remembered(state: &GmailState) -> Vec<String> {
+    state.0.lock().map_or_else(
+        |_| vec![],
+        |slot| {
+            slot.credentials
+                .keys()
+                .filter(|account| slot.remembered.contains_key(*account))
+                .cloned()
+                .collect()
+        },
+    )
+}
+
 pub fn require_account(state: &GmailState, account: &str) -> Result<()> {
     session(state, account).map(|_| ())
 }

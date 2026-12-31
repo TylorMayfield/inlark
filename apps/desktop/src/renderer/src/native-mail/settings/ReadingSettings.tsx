@@ -6,6 +6,8 @@ import { setRemoteImagesAllowed, useRemoteImagesAllowed } from './remote-images'
 import { setInboxStyle, useInboxStyle, type InboxStyle } from './inbox-style'
 import { mailPreloadCounts, setMailPreloadCount, useMailPreloadCount } from '../preload-count'
 
+import { SavedMailSetting } from './SavedMailSetting'
+
 const inboxStyleOptions = [
   { value: 'standard', label: 'Standard' },
   { value: 'notched', label: 'Notched' },
@@ -115,6 +117,7 @@ export function ReadingSettings() {
             onValueChange={(value) => setPreloadSaveError(!setMailPreloadCount(Number(value)))}
           />
         </div>
+        <SavedMailSetting />
       </div>
       {alertSaveError && <Notice>{'Couldn’t save the alert setting. Try again.'}</Notice>}
       {styleSaveError && <Notice>{'Couldn’t save the screen style. Try again.'}</Notice>}

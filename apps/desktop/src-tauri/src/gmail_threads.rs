@@ -95,17 +95,20 @@ pub(super) fn forget_scans(account: Option<&str>) {
 }
 
 #[derive(Clone, Copy, Default)]
-struct Meta {
+pub(super) struct Meta {
     seq: u32,
-    uid: u32,
-    thread: u64,
+    pub(super) uid: u32,
+    pub(super) thread: u64,
     message: u64,
     unread: bool,
     starred: bool,
     draft: bool,
 }
 
-fn metadata<T: Read + Write>(imap: &mut imap::Session<T>, command: &str) -> Result<Vec<Meta>> {
+pub(super) fn metadata<T: Read + Write>(
+    imap: &mut imap::Session<T>,
+    command: &str,
+) -> Result<Vec<Meta>> {
     let response = imap
         .run_command_and_read_response(command)
         .map_err(|_| "Gmail could not read conversation identifiers.")?;
@@ -143,7 +146,7 @@ fn metadata<T: Read + Write>(imap: &mut imap::Session<T>, command: &str) -> Resu
     Ok(entries.into_values().collect())
 }
 
-fn thread_key(thread: u64) -> String {
+pub(super) fn thread_key(thread: u64) -> String {
     format!("gmail-thread:{thread}")
 }
 
@@ -418,7 +421,7 @@ fn grouped_page<T: Read + Write>(
     })
 }
 
-fn has_extension<T: Read + Write>(imap: &mut imap::Session<T>) -> bool {
+pub(super) fn has_extension<T: Read + Write>(imap: &mut imap::Session<T>) -> bool {
     imap.capabilities()
         .is_ok_and(|cap| cap.has_str("X-GM-EXT-1"))
 }

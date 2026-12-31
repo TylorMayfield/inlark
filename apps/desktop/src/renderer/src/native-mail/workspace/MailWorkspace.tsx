@@ -53,6 +53,7 @@ import {
   nativeMailKeys,
   nativeMailRefreshInterval,
   nativeMailPageReserve,
+  savedSearchPrefix,
   nativeMailPageSize,
   nativeMailScope,
 } from '../../native-mail-cache'
@@ -94,6 +95,8 @@ import { useHeldUnread } from '../inbox/useHeldUnread'
 import { ReaderPlaceholder } from '../reader/ReaderPlaceholder'
 import {
   fromPerson,
+  chosenPeople,
+  matchingPeople,
   peopleSearchQuery,
   searchGroups,
   searchWords,
@@ -121,6 +124,9 @@ import { useSenders } from '../senders/useSenders'
 import { useScheduledMail } from '../scheduled/useScheduledMail'
 import { useMailSearch } from '../search/useMailSearch'
 import { MailSearchForm } from '../search/MailSearchForm'
+import { savedQuery } from '../search/saved-search'
+import { PeopleLine, SavedReach } from '../search/SearchLines'
+import { savedMailReach, useSavedMailStatus } from '../search/useSavedMail'
 
 import {
   smartModes,
@@ -297,6 +303,8 @@ export function MailWorkspace({
   const [chosenScope, setSearchScope] = useState<SearchScope>('people')
   /** How many matches People looks through. */
   const [searchDepth, setSearchDepth] = useState(importantWindow)
+  /** Leaves out the copy on this device, once it didn't have what was looked for. */
+  const [askGmail, setAskGmail] = useState(false)
   const [compose, setCompose] = useState(false)
   const [composeSeed, setComposeSeed] = useState<ComposeSeed>()
   const [composeAccount, setComposeAccount] = useState('')
@@ -314,11 +322,13 @@ export function MailWorkspace({
     provider,
     list: messageList,
     readerOpen: compose || !!selected,
-    onApply: () => {
+    onApply: (typing) => {
       if (panel) navigation.openFolder(folderId)
       setPage(0)
-      setSearchScope('people')
+      // The next letter keeps to where this search is looking.
+      if (!typing || !search) setSearchScope('people')
       setSearchDepth(importantWindow)
+      setAskGmail(false)
       // Beside the list, the open email stays while looking for another one.
       if (!split) closeMessage()
     },
@@ -454,8 +464,29 @@ export function MailWorkspace({
   // Naming someone already says whose mail to look for.
   const scoped = gmailSearching && !person && !fromFilter.trim()
   const peopleSearch = scoped && chosenScope === 'people'
-  /** The search as Gmail runs it. */
-  const listSearch = peopleSearch ? peopleSearchQuery(search) : search
+  const savedMail = useSavedMailStatus(provider === 'gmail' && !disconnecting)
+  const savedReach =
+    provider === 'gmail' && services.saved && gmailScope.all
+      ? savedMailReach(
+          savedMail,
+          members.map(({ id }) => id),
+        )
+      : 'none'
+  /** Whether the copy on this device can answer this search at all. */
+  const savedAnswers = useMemo(
+    () => savedReach !== 'none' && gmailSearching && !!savedQuery(search),
+    [savedReach, gmailSearching, search],
+  )
+  // Until everything is saved, a search that was asked for goes to Gmail, which has all of it.
+  const searchSaved =
+    savedAnswers && !askGmail && (mailSearch.applied.live || savedReach === 'whole')
+  const savedKeySearch = `${savedSearchPrefix}${peopleSearch ? 'people:' : ''}${search}`
+  /** The search as Gmail runs it, or as the copy on this device does. */
+  const listSearch = searchSaved
+    ? savedKeySearch
+    : peopleSearch
+      ? peopleSearchQuery(search)
+      : search
   const queryFolder = gmailSearching ? gmailScope.id : folderId
   // The first Inbox page is the shared Inbox window, so it is requested once.
   const listWindow = (listPage: number) =>
@@ -473,27 +504,56 @@ export function MailWorkspace({
       listWindow(listPage),
       listSearch,
     )
+  const loadSaved = (listPage: number) =>
+    requested(() =>
+      services.saved!.search(
+        accountId,
+        {
+          ...savedQuery(search)!,
+          ...(peopleSearch ? { people: chosenPeople(rules) } : {}),
+        },
+        peopleSearch ? 0 : listPage * pageSize,
+        listWindow(listPage),
+      ),
+    )
   const loadListPage = (listPage: number) =>
     requested(() =>
-      peopleSearch
-        ? queryRecentNativeMessages(client, accountId, queryFolder, searchDepth, listSearch)
-        : listPage === 0 && !search && queryFolder === inboxFolder?.id
-          ? queryRecentNativeMessages(client, accountId, queryFolder, inboxWindow)
-          : client.query(
-              accountId,
-              queryFolder,
-              listPage * pageSize,
-              listWindow(listPage),
-              search || undefined,
-            ),
+      searchSaved
+        ? loadSaved(listPage)
+        : peopleSearch
+          ? queryRecentNativeMessages(client, accountId, queryFolder, searchDepth, listSearch)
+          : listPage === 0 && !search && queryFolder === inboxFolder?.id
+            ? queryRecentNativeMessages(client, accountId, queryFolder, inboxWindow)
+            : client.query(
+                accountId,
+                queryFolder,
+                listPage * pageSize,
+                listWindow(listPage),
+                search || undefined,
+              ),
     )
-  const fetchedList = useCachedRemote<NativeList>(
+  const requestedList = useCachedRemote<NativeList>(
     listKey(page),
     () => loadListPage(page),
     !!queryFolder && !disconnecting,
     true,
     savedListPage(queryFolder, page, listWindow(page), listSearch),
+    false,
+    // The last results stay until the next letter's are here, so the list never blinks.
+    searchSaved
+      ? (key) => key[3] === 'list' && String(key[7]).startsWith(savedSearchPrefix)
+      : undefined,
   )
+  // Something to look at while Gmail searches, or when it can't be reached.
+  const meanwhile = useCachedRemote<NativeList>(
+    nativeMailKeys.list(provider, accountId, queryFolder, page, listWindow(page), savedKeySearch),
+    () => loadSaved(page),
+    savedAnswers && !searchSaved && !!queryFolder && !disconnecting,
+  )
+  const fetchedList =
+    savedAnswers && !searchSaved && !requestedList.value && meanwhile.value
+      ? { ...requestedList, value: meanwhile.value, fetchedCount: meanwhile.fetchedCount }
+      : requestedList
   const fetchedPage = fetchedList.value
   // Earlier pages' saved windows shape this one, so follow them as they load or change.
   const [savedListsRevision, savedListsChanged] = useReducer((count: number) => count + 1, 0)
@@ -619,11 +679,22 @@ export function MailWorkspace({
     JSON.stringify([provider, accountId, queryFolder, page, listSearch]),
   )
   const mailListPending =
-    !list.value && !list.error && !folderResult.error && (!folderResult.value || !!queryFolder)
+    !searchSaved &&
+    !list.value &&
+    !list.error &&
+    !folderResult.error &&
+    (!folderResult.value || !!queryFolder)
   const message = useCachedRemote<NativeBody>(
     nativeMailKeys.message(provider, accountId, selected),
     () => client.message(accountId, selected),
     !!selected && !disconnecting,
+  )
+  // An email found on this device can be read from there when Gmail can't be reached.
+  const savedText = useRemote<string | null>(
+    message.error && !message.value && selected && savedReach !== 'none'
+      ? JSON.stringify([accountId, selected, 'saved-text'])
+      : '',
+    () => services.saved!.text(accountId, selected),
   )
   const unsubscribeTarget =
     provider === 'gmail' && message.value?.unsubscribe?.host
@@ -868,20 +939,29 @@ export function MailWorkspace({
   const searchText = mailSearch.applied.text
   const resultWords = useMemo(() => searchWords(searchText), [searchText])
   const preloadResults = peopleSearch || (gmailSearching && !!person)
+  const typing = mailSearch.applied.live
   useEffect(() => {
     if (!preloadResults || disconnecting || preloadCount === 0 || !entries.length) return
     const controller = new AbortController()
-    void precacheNativeMessages({
-      cache: mailCache,
-      client,
-      provider,
-      accountId,
-      gmail,
-      messages: entries,
-      signal: controller.signal,
-      limit: Math.min(searchPreload, preloadCount),
-    })
-    return () => controller.abort()
+    // Results that change with every letter are only worth fetching once the typing stops.
+    const pause = setTimeout(
+      () =>
+        void precacheNativeMessages({
+          cache: mailCache,
+          client,
+          provider,
+          accountId,
+          gmail,
+          messages: entries,
+          signal: controller.signal,
+          limit: Math.min(searchPreload, preloadCount),
+        }),
+      typing ? 700 : 0,
+    )
+    return () => {
+      clearTimeout(pause)
+      controller.abort()
+    }
   }, [
     mailCache,
     client,
@@ -890,6 +970,7 @@ export function MailWorkspace({
     accountId,
     entries,
     preloadResults,
+    typing,
     disconnecting,
     preloadCount,
   ])
@@ -2181,6 +2262,7 @@ export function MailWorkspace({
       disabled={!folderId}
       wide={split}
       people={people}
+      answers={savedReach === 'none' ? undefined : (query) => !!savedQuery(query)}
     />
   )
   /** Choosing something in the sidebar puts it away again. */
@@ -2249,8 +2331,22 @@ export function MailWorkspace({
       Search everything
     </button>
   )
+  const savedLine = searchSaved && (
+    <SavedReach whole={savedReach === 'whole'} askGmail={() => setAskGmail(true)} />
+  )
   const results = gmailSearching
     ? {
+        start: savedReach !== 'none' && scoped && !searchText.includes(':') && (
+          <PeopleLine
+            people={matchingPeople(people, searchText, 3)}
+            choose={({ name, email }) =>
+              mailSearch.submit('', {
+                ...mailSearch.applied.filters,
+                person: { name: name ?? '', email },
+              })
+            }
+          />
+        ),
         views: scoped
           ? [
               {
@@ -2289,12 +2385,21 @@ export function MailWorkspace({
             )}
             {deeper ? <span className="lowercase">{seeEverything}</span> : seeEverything}
             {', with newsletters and automated mail.'}
+            {savedLine && <span className="mt-1.5 block">{savedLine}</span>}
           </p>
+        ) : savedLine && !nextPageExists ? (
+          <p className="px-4 py-4 text-xs text-muted">{savedLine}</p>
         ) : undefined,
         empty: peopleSearch ? (
           <>
             <p>No emails from people match.</p>
             <p className="mt-2 text-xs">{seeEverything}, with newsletters and automated mail.</p>
+            {savedLine && <p className="mt-1.5 text-xs">{savedLine}</p>}
+          </>
+        ) : savedLine ? (
+          <>
+            <p>No matching messages.</p>
+            <p className="mt-2 text-xs">{savedLine}</p>
           </>
         ) : undefined,
       }
@@ -2721,6 +2826,7 @@ export function MailWorkspace({
                     selectedItem={selectedItem}
                     provider={provider}
                     message={message}
+                    savedText={savedText.value}
                     conversation={conversation}
                     conversationEnabled={conversationEnabled}
                     thread={thread}

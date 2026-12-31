@@ -49,6 +49,9 @@ export const nativeMailKeys = {
     ['native-mail-sender-history', 'gmail', accountId, ...(sender ? [sender] : [])] as const,
 }
 
+/** Starts the search in a list's key when the copy on this device answers it. */
+export const savedSearchPrefix = 'saved:'
+
 /** Conversations one mailbox page shows. */
 export const nativeMailPageSize = 30
 /**
@@ -103,6 +106,8 @@ function browserStorage(): NativeMailStorage {
 
 function persistable(key: readonly unknown[], accountId: string): boolean {
   if (key[1] !== 'gmail' || key[2] !== accountId) return false
+  // These come from a copy that is already on this device.
+  if (key[3] === 'list' && String(key[7]).startsWith(savedSearchPrefix)) return false
   if (key[0] === 'native-mail-correspondents') return true
   if (key[0] === 'native-mail-answers') return key[3] === nativeMailKeys.answers(accountId)[3]
   return (

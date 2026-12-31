@@ -72,6 +72,8 @@ export function MailboxPane({
     active: string
     groups: [string, NativeMessage[]][]
     words: string[]
+    /** Comes before the first result, such as people with that name. */
+    start?: ReactNode
     /** Follows the last result, such as a way to look further back. */
     end?: ReactNode
     empty?: ReactNode
@@ -299,6 +301,7 @@ export function MailboxPane({
                   row={(item) => row(item)}
                 />
               ))}
+              {results?.start}
               {(results?.groups ?? inboxGroups).map(([heading, items]) => (
                 <section key={heading} aria-label={heading}>
                   <h3

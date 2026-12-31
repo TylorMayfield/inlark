@@ -4,8 +4,8 @@ use crate::gmail_schedule::{
     Entry as ScheduledEntry, Input as ScheduleInput, Store as ScheduleStore,
 };
 use inlark_tauri_preview::gmail::{
-    self as mail, Address, Connected, Conversation, Email, Folders, GmailState, Identity, Page,
-    Recipients, SendOutcome,
+    self as mail, Address, Change, Connected, Conversation, Email, Folders, GmailState, Identity,
+    Page, Recipients, SavedMail, SendOutcome,
 };
 use tauri::State;
 type Result<T> = std::result::Result<T, &'static str>;
@@ -35,12 +35,18 @@ pub async fn gmail_restore(state: State<'_, GmailState>) -> Result<Option<Connec
 #[tauri::command]
 pub async fn gmail_disconnect(
     state: State<'_, GmailState>,
+    saved: State<'_, SavedMail>,
     account_id: Option<String>,
 ) -> Result<()> {
     let state = state.inner().clone();
-    blocking(move || match account_id {
-        Some(account) => mail::disconnect_account(&state, &account),
-        None => mail::disconnect(&state),
+    let saved = saved.inner().clone();
+    blocking(move || {
+        match &account_id {
+            Some(account) => mail::disconnect_account(&state, account)?,
+            None => mail::disconnect(&state)?,
+        }
+        // Signed out first, so nothing can start saving the account's mail again.
+        saved.forget(account_id.as_deref())
     })
     .await
 }
@@ -89,6 +95,37 @@ pub async fn gmail_conversation_get(
     let state = state.inner().clone();
     blocking(move || mail::conversation(&state, &account_id, &email_id)).await
 }
+/// Searches the copy of an account's mail on this device. Never uses the network.
+#[tauri::command]
+pub async fn gmail_saved_search(
+    saved: State<'_, SavedMail>,
+    account_id: String,
+    search: mail::Search,
+    position: u64,
+    limit: usize,
+) -> Result<mail::SavedPage> {
+    let saved = saved.inner().clone();
+    blocking(move || saved.search(&account_id, &search, position, limit.min(5_000))).await
+}
+#[tauri::command]
+pub async fn gmail_saved_text(
+    saved: State<'_, SavedMail>,
+    account_id: String,
+    email_id: String,
+) -> Result<Option<String>> {
+    let saved = saved.inner().clone();
+    blocking(move || saved.text(&account_id, &email_id)).await
+}
+#[tauri::command]
+pub async fn gmail_saved_status(saved: State<'_, SavedMail>) -> Result<mail::SavedStatus> {
+    let saved = saved.inner().clone();
+    blocking(move || saved.status()).await
+}
+#[tauri::command]
+pub async fn gmail_saved_enable(saved: State<'_, SavedMail>, enabled: bool) -> Result<()> {
+    let saved = saved.inner().clone();
+    blocking(move || saved.set_enabled(enabled)).await
+}
 /// The newest email of a conversation, from the number Gmail gave it.
 #[tauri::command]
 pub async fn gmail_conversation_find(
@@ -114,20 +151,19 @@ pub async fn gmail_identities(
 #[tauri::command]
 pub async fn gmail_set_read(
     state: State<'_, GmailState>,
+    saved: State<'_, SavedMail>,
     account_id: String,
     email_id: String,
     read: bool,
     conversation: Option<bool>,
 ) -> Result<()> {
     let state = state.inner().clone();
+    let saved = saved.inner().clone();
     blocking(move || {
-        mail::set_read(
-            &state,
-            &account_id,
-            &email_id,
-            read,
-            conversation.unwrap_or(false),
-        )
+        let conversation = conversation.unwrap_or(false);
+        mail::set_read(&state, &account_id, &email_id, read, conversation)?;
+        saved.changed(&account_id, &email_id, conversation, Change::Read(read));
+        Ok(())
     })
     .await
 }
@@ -135,20 +171,24 @@ pub async fn gmail_set_read(
 #[tauri::command]
 pub async fn gmail_set_starred(
     state: State<'_, GmailState>,
+    saved: State<'_, SavedMail>,
     account_id: String,
     email_id: String,
     starred: bool,
     conversation: Option<bool>,
 ) -> Result<()> {
     let state = state.inner().clone();
+    let saved = saved.inner().clone();
     blocking(move || {
-        mail::set_starred(
-            &state,
+        let conversation = conversation.unwrap_or(false);
+        mail::set_starred(&state, &account_id, &email_id, starred, conversation)?;
+        saved.changed(
             &account_id,
             &email_id,
-            starred,
-            conversation.unwrap_or(false),
-        )
+            conversation,
+            Change::Starred(starred),
+        );
+        Ok(())
     })
     .await
 }
@@ -156,18 +196,22 @@ pub async fn gmail_set_starred(
 #[tauri::command]
 pub async fn gmail_archive(
     state: State<'_, GmailState>,
+    saved: State<'_, SavedMail>,
     account_id: String,
     email_id: String,
     conversation: Option<bool>,
 ) -> Result<Option<mail::UndoReceipt>> {
     let state = state.inner().clone();
+    let saved = saved.inner().clone();
     blocking(move || {
-        mail::archive(
+        let receipt = mail::archive(
             &state,
             &account_id,
             &email_id,
             conversation.unwrap_or(false),
-        )
+        )?;
+        saved.nudge();
+        Ok(receipt)
     })
     .await
 }
@@ -175,18 +219,18 @@ pub async fn gmail_archive(
 #[tauri::command]
 pub async fn gmail_trash(
     state: State<'_, GmailState>,
+    saved: State<'_, SavedMail>,
     account_id: String,
     email_id: String,
     conversation: Option<bool>,
 ) -> Result<Option<mail::UndoReceipt>> {
     let state = state.inner().clone();
+    let saved = saved.inner().clone();
     blocking(move || {
-        mail::trash(
-            &state,
-            &account_id,
-            &email_id,
-            conversation.unwrap_or(false),
-        )
+        let conversation = conversation.unwrap_or(false);
+        let receipt = mail::trash(&state, &account_id, &email_id, conversation)?;
+        saved.changed(&account_id, &email_id, conversation, Change::Removed);
+        Ok(receipt)
     })
     .await
 }
@@ -194,11 +238,18 @@ pub async fn gmail_trash(
 #[tauri::command]
 pub async fn gmail_undo_move(
     state: State<'_, GmailState>,
+    saved: State<'_, SavedMail>,
     account_id: String,
     receipt: mail::UndoReceipt,
 ) -> Result<()> {
     let state = state.inner().clone();
-    blocking(move || mail::undo_move(&state, &account_id, &receipt)).await
+    let saved = saved.inner().clone();
+    blocking(move || {
+        mail::undo_move(&state, &account_id, &receipt)?;
+        saved.nudge();
+        Ok(())
+    })
+    .await
 }
 
 #[tauri::command]

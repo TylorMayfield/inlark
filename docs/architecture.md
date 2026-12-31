@@ -201,6 +201,15 @@ Nothing is uploaded, and scanning begins only when the user chooses a location.
 - The native cache keys include provider and account identity. Gmail persistence remains
   separate from the sample cache; JMAP stays session-only because its account IDs are
   scoped to a server. A new provider must define its cache and credential scope explicitly.
+- Instant search reads a copy of each remembered Gmail account kept by `src-tauri/src/gmail/saved`:
+  one SQLite file per account under `mail-search` in the app data folder, encrypted with
+  SQLCipher, with its key in the system credential store. It holds senders, recipients,
+  subjects, message text and attachment names, never the attachments themselves. A background
+  thread keeps it in step with All Mail, newest first, resting between batches; it stops for
+  the day after 600 MB of downloads and whenever less than 3 GB of disk is free. The copy is a
+  convenience, never a source of truth: Gmail still answers searches the copy cannot, and until
+  the copy is complete. Signing out or turning off Instant search in Settings deletes it.
+  Lists that come from it are not written to the native cache a second time.
 - An optimistic overlay is not confirmed server data. Single and bulk UI actions own
   their overlays and call `commitNativeMailChange` for provider writes and reconciliation.
   A rejected or unconfirmed write leaves the last confirmed cache intact.

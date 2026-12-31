@@ -236,6 +236,45 @@ export interface NativeFollowUpStore {
   check(accountId: string, id: string): Promise<FollowUp[]>
 }
 
+export type SavedField = 'any' | 'from' | 'to' | 'subject' | 'body' | 'file'
+/** Words in a row. The last one can be the beginning of a word, unless it is exact. */
+export type SavedTerm = { field: SavedField; text: string; exact?: boolean }
+/** One of these must be in the email, or with `not`, none of them. */
+export type SavedClause = { any: SavedTerm[]; not?: boolean }
+export type SavedQuery = {
+  all: SavedClause[]
+  /** Seconds since 1970. */
+  after?: number
+  before?: number
+  attachment?: boolean
+  read?: boolean
+  starred?: boolean
+  important?: boolean
+  /** Leaves out automated mail, except from the user's own conversations and these senders. */
+  people?: string[]
+}
+export type SavedMailAccount = {
+  accountId: string
+  phase: 'working' | 'ready' | 'limited' | 'waiting' | 'disk_full' | 'unavailable'
+  /** Emails that can be found by who and what, and how many still need fetching. */
+  saved: number
+  remaining: number
+  /** Everything has been saved once. New mail follows within a minute. */
+  whole: boolean
+  bytes: number
+}
+export type SavedMailStatus = { enabled: boolean; accounts: SavedMailAccount[] }
+
+/** The copy of each account's mail on this device. Searching it never uses the network. */
+export interface NativeSavedMail {
+  status(): Promise<SavedMailStatus>
+  /** Turning it off deletes every copy. */
+  setEnabled(enabled: boolean): Promise<void>
+  search(accountId: string, query: SavedQuery, position: number, limit: number): Promise<NativeList>
+  /** The words of an email found by searching, when it is saved. */
+  text(accountId: string, emailId: string): Promise<string | null>
+}
+
 /** One sender's mail in an account's inbox. Starred mail isn't counted, because it always stays. */
 export type SenderMail = {
   address: string
@@ -299,6 +338,8 @@ export interface NativeMailServices {
   schedule: NativeScheduleStore
   followUp: NativeFollowUpStore
   people?: NativePeople
+  /** Missing where mail isn't copied to this device, such as JMAP. */
+  saved?: NativeSavedMail
   alerts?: NativeMailAlerts
   senders?: NativeSenderStore
   /** These two fall back to the desktop's own commands. */

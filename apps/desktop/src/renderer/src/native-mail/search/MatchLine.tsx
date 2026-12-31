@@ -28,8 +28,10 @@ export function MatchLine({
 }) {
   const body = useSavedBody(accountId, message.id)
   if (!body && !message.preview) return null
-  const text =
-    (body && (matchExcerpt(messageText(body), words) || messageSnippet(body))) || message.preview
+  // A preview already shows the match, and must not change once the text arrives.
+  const text = message.preview
+    ? matchExcerpt(message.preview, words) || message.preview
+    : body && (matchExcerpt(messageText(body), words) || messageSnippet(body))
   return (
     <span className="min-w-0 truncate text-muted">
       <Marked text={text ?? ''} words={words} />

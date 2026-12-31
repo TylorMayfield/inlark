@@ -17,6 +17,7 @@ export function MailSearchForm({
   disabled,
   wide,
   people,
+  answers,
 }: {
   search: MailSearch
   provider: NativeMailProvider
@@ -26,6 +27,8 @@ export function MailSearchForm({
   wide?: boolean
   /** People to offer while typing, best known first. */
   people?: readonly NativeAddress[]
+  /** Whether a search can be answered while typing. Without it, searches wait for Enter. */
+  answers?: (query: string) => boolean
 }) {
   // A new search, folder or account starts the bar over from what is applied.
   return (
@@ -37,6 +40,7 @@ export function MailSearchForm({
       disabled={disabled}
       wide={wide}
       people={people}
+      answers={answers}
     />
   )
 }
@@ -48,6 +52,7 @@ function MailSearchFields({
   disabled,
   wide,
   people,
+  answers,
 }: Parameters<typeof MailSearchForm>[0]) {
   const { applied } = search
   const [filters, setFilters] = useState(applied.filters)
@@ -93,11 +98,13 @@ function MailSearchFields({
           },
         }
       }
+      onType={answers && ((text) => search.type(text, filters, answers))}
       suggest={
         provider === 'gmail' && people && !person
           ? (text) =>
               // An address or operator is already precise, and applied text needs no offers.
-              text.includes(':') || (text && text === applied.text)
+              // Results that follow the typing show matching people themselves.
+              text.includes(':') || (text && (answers || text === applied.text))
                 ? []
                 : matchingPeople(people, text).map(({ name, email }) => ({
                     id: email,
