@@ -58,6 +58,7 @@ export function createNotesServices(
     openFolder: () => invoke('notes_folder_open'),
     contacts: async () => (await invoke<ContactBook>('contacts_list')).contacts,
     openLink: (url) => invoke('open_mail_link', { url }),
+    copy: (html, text) => invoke('copy_formatted', { html, text }),
     bucket: () => invoke('notes_bucket'),
     connect: (form) => invoke('notes_bucket_connect', { form }),
     disconnect: () => invoke('notes_bucket_disconnect'),

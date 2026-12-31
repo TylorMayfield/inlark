@@ -85,6 +85,8 @@ export type NotesServices = {
   openFile: (file: string) => Promise<void>
   openFolder: () => Promise<void>
   openLink: (url: string) => Promise<void>
+  /** Puts both on the clipboard. The app that is pasted into picks one. */
+  copy: (html: string, text: string) => Promise<void>
   bucket: () => Promise<NotesBucket | null>
   connect: (form: NotesBucketForm) => Promise<NotesBucket>
   disconnect: () => Promise<void>

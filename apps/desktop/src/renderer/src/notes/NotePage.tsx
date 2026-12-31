@@ -1,10 +1,20 @@
 import { Dropdown, IconButton, MenuItem, Notice } from '@inlark/ui'
-import { ArrowLeft, FolderInput, MoreHorizontal, Plus, Star, Trash2 } from '@inlark/ui/icons'
+import {
+  ArrowLeft,
+  Check,
+  Copy,
+  FolderInput,
+  MoreHorizontal,
+  Plus,
+  Star,
+  Trash2,
+} from '@inlark/ui/icons'
 import Placeholder from '@tiptap/extension-placeholder'
 import { EditorContent, useEditor, type Editor } from '@tiptap/react'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ScreenHeader } from '../ScreenHeader'
 import type { NotePage, OpenNote } from './contracts'
+import { copyNote } from './copy'
 import { EditorSuggestions } from './EditorSuggestions'
 import { noteExtensions } from './extensions'
 import { IconPicker } from './IconPicker'
@@ -80,6 +90,7 @@ function PageEditor({ note }: { note: OpenNote }) {
   const [problem, setProblem] = useState<string | null>(null)
   const [moving, setMoving] = useState(false)
   const [linking, setLinking] = useState(false)
+  const [copied, setCopied] = useState(false)
   const now = useRef({ title, icon })
   const heading = useRef<HTMLTextAreaElement>(null)
   const suggestions = useRef<SuggestionKeys>(null)
@@ -272,6 +283,29 @@ function PageEditor({ note }: { note: OpenNote }) {
     editor.setEditable(!inTrash, false)
   }, [editor, inTrash])
 
+  const copy = async () => {
+    const { html, text, files } = copyNote(editor.state.doc, nameOf)
+    if (!text) {
+      notes.setMessage({
+        text: files ? 'Only text can be copied, and this page has none.' : 'This page is empty.',
+      })
+      return
+    }
+    try {
+      await services.copy(html, text)
+      setCopied(true)
+      if (files)
+        notes.setMessage({ text: 'Copied the text. Pictures, videos and PDFs aren’t included.' })
+    } catch {
+      notes.setMessage({ text: 'Couldn’t copy this page. Try again.' })
+    }
+  }
+  useEffect(() => {
+    if (!copied) return
+    const timer = setTimeout(() => setCopied(false), 1500)
+    return () => clearTimeout(timer)
+  }, [copied])
+
   // Leaving saves what is left, and lets files that are still on their way find the page later.
   const { openPage, closing } = notes
   useEffect(() => {
@@ -395,6 +429,12 @@ function PageEditor({ note }: { note: OpenNote }) {
                 aria-hidden
               />
             </IconButton>
+            <IconButton label={copied ? 'Copied' : 'Copy page'} onClick={() => void copy()}>
+              {copied ? <Check size={16} aria-hidden /> : <Copy size={16} aria-hidden />}
+            </IconButton>
+            <span role="status" className="sr-only">
+              {copied ? 'Page copied' : ''}
+            </span>
             <Dropdown
               trigger={
                 <IconButton label="More">

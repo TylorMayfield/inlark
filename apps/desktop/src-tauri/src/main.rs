@@ -21,6 +21,7 @@ mod storage_commands;
 mod subscription_commands;
 mod subscription_store;
 
+mod clipboard;
 mod gmail_cleanup_commands;
 mod gmail_commands;
 mod gmail_drafts;
@@ -196,6 +197,7 @@ fn main() {
             zephyr_commands::zephyr_create_cycle,
             zephyr_commands::zephyr_plan,
             zephyr_commands::zephyr_log_run,
+            clipboard::copy_formatted,
             notes_commands::notes_list,
             notes_commands::notes_read,
             notes_commands::notes_create,

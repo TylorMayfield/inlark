@@ -23,6 +23,7 @@ base64 = "0.22"
 native-tls = "0.2"
 mailparse = "0.16"
 open = "=5.4.5"
+arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
 quick-xml = { version = "0.42", features = ["serialize"] }
 notify-rust = "4.19"
 url = "2"

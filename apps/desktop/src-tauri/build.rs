@@ -66,6 +66,7 @@ fn main() {
             "gmail_senders_keep_out",
             "gmail_senders_let_in",
             "gmail_senders_tick",
+            "copy_formatted",
             "notes_list",
             "notes_read",
             "notes_create",

@@ -92,6 +92,7 @@
     "allow-zephyr-create-cycle",
     "allow-zephyr-plan",
     "allow-zephyr-log-run",
+    "allow-copy-formatted",
     "allow-notes-list",
     "allow-notes-read",
     "allow-notes-create",

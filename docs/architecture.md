@@ -256,6 +256,11 @@ conversation, because a message's id changes when it moves. `LinkMenu` is what `
 mail workspace passes `NotesOutside` to the notes, which finds emails and opens other tabs, so the
 notes don't depend on mail.
 
+`copy.ts` prepares a page for other apps such as Jira: HTML without any styles, and Markdown for apps
+that only take text. Links that only open in inlark become plain text, and files stay behind. The
+native side (`src/clipboard.rs`) puts both on the clipboard, because the web view on a Mac adds a
+colour to every paragraph when it writes HTML there itself.
+
 A save names the version it was based on. When the page changed on disk meanwhile, the text goes to
 a copy instead of replacing it. `NoteSaver` keeps text that couldn't be saved and tries again.
 

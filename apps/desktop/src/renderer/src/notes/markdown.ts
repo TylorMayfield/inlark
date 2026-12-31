@@ -17,6 +17,8 @@ const empty = '&nbsp;'
 const blank = '\u00a0'
 /** Tables are kept exactly as they were written, as text in columns. */
 const tableLanguage = 'table'
+export const isTable = (language: unknown, text: string) =>
+  language === tableLanguage && /^.*\|.*\n[\s|:-]+$/m.test(text)
 
 const reader = new MarkdownIt({ html: false, linkify: false })
 const token = (like: Token, type: string, tag: string, nesting: -1 | 0 | 1) => {
@@ -293,7 +295,7 @@ const createSerializer = ({ title }: Options) => {
       },
       codeBlock(state, node) {
         const text = node.textContent
-        const table = node.attrs.language === tableLanguage && /^.*\|.*\n[\s|:-]+$/m.test(text)
+        const table = isTable(node.attrs.language, text)
         const longest = Math.max(2, ...(text.match(/`{3,}/g) ?? []).map((ticks) => ticks.length))
         const fence = '`'.repeat(longest + 1)
         if (!table) state.write(`${fence}${node.attrs.language ?? ''}\n`)
