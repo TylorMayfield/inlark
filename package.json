@@ -19,6 +19,7 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "bundle": "pnpm --filter @inlark/desktop bundle",
+    "update:mac": "node scripts/update-mac.mjs",
     "test:rust": "cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml"
   },
   "devDependencies": {

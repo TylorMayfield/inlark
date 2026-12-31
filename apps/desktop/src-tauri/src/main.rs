@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod app_update;
 mod calendar_commands;
 mod calendar_feeds;
 mod claude_api;
@@ -112,6 +113,8 @@ fn main() {
             preview_runtime_info,
             preview_set_theme,
             open_mail_link,
+            app_update::app_update_waiting,
+            app_update::app_update_install,
             google_commands::google_status,
             google_commands::google_connect,
             google_commands::google_cancel_connect,
@@ -295,6 +298,9 @@ fn main() {
         .setup(|app| {
             app.manage(jmap_live::JmapState::default());
             let profile = app.path().app_data_dir()?;
+            let updates = std::sync::Arc::new(app_update::Updates::new(&profile));
+            app.manage(updates.clone());
+            std::thread::spawn(move || updates.clean());
             app.manage(std::sync::Arc::new(storage::Storage::new(
                 app.path().home_dir()?,
                 profile.clone(),

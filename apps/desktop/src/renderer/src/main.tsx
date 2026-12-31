@@ -6,6 +6,8 @@ import { isTauriPreview } from './tauri-build'
 import { CodexControls } from './CodexControls'
 import { createLocalToolServices } from './local-tools/services'
 import { LocalToolsProvider } from './local-tools/runtime'
+import { AppUpdateProvider } from './app-update/runtime'
+import { createAppUpdateServices } from './app-update/services'
 import { createSpotifyServices } from './spotify/services'
 import { SpotifyProvider } from './spotify/runtime'
 import { WindowTop } from './WindowTop'
@@ -61,6 +63,7 @@ const JmapWorkspace = React.lazy(() =>
 )
 const localToolServices = createLocalToolServices(invoke, isTauri())
 const storageServices = createStorageServices(invoke, isTauri())
+const appUpdateServices = createAppUpdateServices(invoke)
 const spotifyServices = createSpotifyServices(invoke)
 const jiraServices = createJiraServices(invoke, (receive) => new Channel(receive))
 const notesServices = createNotesServices(invoke, (receive) => new Channel(receive), convertFileSrc)
@@ -96,7 +99,9 @@ function DesktopRoot() {
     )
     return native && onMac ? (
       <SpotifyProvider services={spotifyServices}>
-        <WindowTop>{workspace}</WindowTop>
+        <AppUpdateProvider services={appUpdateServices}>
+          <WindowTop>{workspace}</WindowTop>
+        </AppUpdateProvider>
       </SpotifyProvider>
     ) : (
       workspace

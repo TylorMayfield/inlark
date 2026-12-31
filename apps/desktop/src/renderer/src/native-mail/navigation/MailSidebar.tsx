@@ -22,6 +22,7 @@ import {
 } from '@inlark/ui/icons'
 import { useEffect, useState, type RefObject } from 'react'
 import { copyContextText } from '../../ContextMenus'
+import { UpdateRow } from '../../app-update/UpdateRow'
 import { CodexSidebarControl } from '../../CodexControls'
 import { JiraNavigation } from '../../jira/JiraNavigation'
 import { NotesNavigation } from '../../notes/NotesNavigation'
@@ -468,6 +469,7 @@ export function MailSidebar({
           </div>
         </div>
         <SidebarFooter>
+          <UpdateRow disabled={disabled} />
           <CodexSidebarControl disabled={disabled} />
           <SidebarItem
             ref={settingsTrigger}

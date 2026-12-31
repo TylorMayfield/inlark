@@ -1,6 +1,7 @@
 import { Channel, invoke, isTauri } from '@tauri-apps/api/core'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AccountOnboarding } from './AccountOnboarding'
+import { useBeforeRestart } from './before-restart'
 import { useCalendarSubscriptions } from './CalendarSubscriptions'
 import { lazyScreen } from './lazy-screen'
 import { WorkspaceLoading } from './LoadingStates'
@@ -141,6 +142,12 @@ export function JmapWorkspace({
       flush()
     }
   }, [mailCache])
+  useBeforeRestart(async () => {
+    if (!(await mailCache.activity.settled(60_000)))
+      return 'Mail is still being sent or changed. Try again in a moment.'
+    await mailCache.flush()
+    return true
+  })
   const active = client ?? (provider === 'gmail' ? gmail : jmap)
   const openCalendar = (request?: CalendarRequest) => {
     if (request) setCalendarRequest(request)

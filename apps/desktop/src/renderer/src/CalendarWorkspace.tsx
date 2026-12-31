@@ -1,4 +1,5 @@
 import { friendlyError } from '@inlark/core'
+import { useBeforeRestart } from './before-restart'
 import { useAssistantName } from './CodexControls'
 import { useInboxStyle } from './native-mail/settings/inbox-style'
 import { CalendarSubscriptions, type useCalendarSubscriptions } from './CalendarSubscriptions'
@@ -98,6 +99,7 @@ export function CalendarWorkspace({
     }
   }, [])
   const editing = !!editor
+  useBeforeRestart(() => !editor || 'Save or close the calendar event first.')
   useEffect(() => {
     if (editingRef.current && store.raw !== editingRaw.current) {
       setConflict(true)

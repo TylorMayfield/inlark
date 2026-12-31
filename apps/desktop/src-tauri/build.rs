@@ -4,6 +4,8 @@ fn main() {
             "preview_runtime_info",
             "preview_set_theme",
             "open_mail_link",
+            "app_update_waiting",
+            "app_update_install",
             "google_status",
             "google_connect",
             "google_cancel_connect",

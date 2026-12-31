@@ -37,6 +37,7 @@ import {
   type ComponentProps,
   type ReactNode,
 } from 'react'
+import { useBeforeRestart } from '../../before-restart'
 import { lazyScreen, preloadScreens } from '../../lazy-screen'
 import { GmailDraftsPanel } from '../../GmailDraftsPanel'
 import { MailActivityStatus, MailProblem } from '../../MailActivityStatus'
@@ -1578,6 +1579,11 @@ export function MailWorkspace({
       if (closed) run()
     })
   }
+  // An open message is saved as a draft and closed, the same as when leaving it.
+  useBeforeRestart(async () => {
+    const leave = compose ? leaveComposer.current : null
+    return !leave || (await leave()) || 'Your message is still open. Send or close it first.'
+  })
   /** Closes the message and puts the user back on its row. */
   function returnToList() {
     afterReply(showList)

@@ -8,6 +8,7 @@ import {
   useState,
   type ReactNode,
 } from 'react'
+import { useBeforeRestart } from '../before-restart'
 import { useSavedPreference } from '../saved-preference'
 import type {
   NewNote,
@@ -209,6 +210,11 @@ function useNotesState(services: NotesServices) {
       document.removeEventListener('visibilitychange', hidden)
     }
   }, [flush, reload, syncNow])
+
+  useBeforeRestart(async () => {
+    await closing.current
+    return (await flush()) || 'Your note isn’t saved yet. Try again in a moment.'
+  })
 
   const placeRef = useRef(place)
   placeRef.current = place

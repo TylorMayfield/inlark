@@ -403,6 +403,24 @@ or merely moving the same large function to a new filename. A provider addition 
 behind a typed port and an explicit composition-root change, with tests for supported
 capabilities and recovery behavior.
 
+## Updates on a Mac
+
+`pnpm update:mac` builds the committed code, signs it with the Developer ID certificate, and moves
+it to `update/ready` in the app's data folder. The installed app looks there every minute and when
+its window comes to the front, and shows "Restart to update" above Settings. The first time, the
+script puts inlark in Applications instead. Nothing is downloaded or published, and the build runs
+at low priority on two cores.
+
+`src-tauri/src/app_update.rs` compares build numbers and installs only a build that meets the
+running app's own signing requirement. The old build steps aside and is deleted once the new one
+has started. That same signature is why Keychain keeps its approvals: without a certificate, macOS
+treats every build as a different app and asks again.
+
+Before restarting, `renderer/src/before-restart.ts` asks each screen that can hold unsaved work.
+An open message is saved to Drafts, a message on its way is sent first, and a note is written to
+disk. A contact or calendar event being edited stops the restart and says so. A new screen that
+keeps unsaved work should use `useBeforeRestart`.
+
 ## Local tools and containers
 
 `renderer/src/local-tools` owns tool status and installation feedback;

@@ -60,6 +60,23 @@ export class MailActivity {
     )
   }
 
+  /** Waits for changes and messages on their way. False when they take too long. */
+  settled(patience: number): Promise<boolean> {
+    const done = () => this.entries.every((entry) => entry.state !== 'pending')
+    if (done()) return Promise.resolve(true)
+    return new Promise((resolve) => {
+      const finish = (answer: boolean) => {
+        clearTimeout(timer)
+        stop()
+        resolve(answer)
+      }
+      const timer = setTimeout(() => finish(false), patience)
+      const stop = this.subscribe(() => {
+        if (done()) finish(true)
+      })
+    })
+  }
+
   /** The most recently started change that can still be reversed. */
   undoLatest(accountId?: string) {
     const latest = activitySummary(this.entries, accountId).undoable

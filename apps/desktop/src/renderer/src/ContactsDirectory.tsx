@@ -1,4 +1,5 @@
 import { friendlyError } from '@inlark/core'
+import { useBeforeRestart } from './before-restart'
 import { ActiveSubscriptions } from './ActiveSubscriptions'
 import type { useSenderCleanup } from './SenderCleanup'
 import { invoke } from '@tauri-apps/api/core'
@@ -468,6 +469,7 @@ function ContactsBook({
   const [reload, setReload] = useState(0)
   const [selected, setSelected] = useState(show)
   const [draft, setDraft] = useState<Contact | null>(null)
+  useBeforeRestart(() => !draft || 'Save or close the contact first.')
   const [query, setQuery] = useState('')
   const [limit, setLimit] = useState(150)
   const [status, setStatus] = useState('')

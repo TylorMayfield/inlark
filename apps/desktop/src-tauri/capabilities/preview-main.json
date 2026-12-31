@@ -9,6 +9,8 @@
     "allow-preview-runtime-info",
     "allow-preview-set-theme",
     "allow-open-mail-link",
+    "allow-app-update-waiting",
+    "allow-app-update-install",
     "allow-google-status",
     "allow-google-connect",
     "allow-google-cancel-connect",

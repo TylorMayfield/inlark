@@ -180,6 +180,9 @@ pnpm test
 pnpm test:rust
 ```
 
+On a Mac with a Developer ID certificate, `pnpm update:mac` installs inlark in Applications. Run it
+again after a change, and the open app offers **Restart to update**.
+
 Test installer targets are DEB (Linux), DMG (macOS), and NSIS (Windows). For
 feature gaps, app data and draft behavior, see the
 [migration notes](docs/tauri-migration.md).
