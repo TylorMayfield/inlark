@@ -65,6 +65,10 @@ directly.
   edit labels, watch, and assign tickets to yourself. Get an alert when someone else changes or
   comments on a ticket you watch, on any tab. Add your Atlassian API key there or in Settings → Integrations;
   it is kept in your system's credential store. Creating tickets isn't supported yet.
+- Keep notes and a wiki in the Notes tab: pages inside pages, links between them with `[[`, and
+  pictures, videos and PDFs in the text. Notes are plain Markdown files on your computer and work
+  offline. Connect an S3 bucket of your own in Settings → Integrations to back them up and have
+  them on your other computers.
 - Run your Zephyr tests in the Zephyr tab, beside Jira: the tests assigned to you, the test
   cycles of your projects, and all test cases by folder, with search and filters. Record results for a test or its steps, write what happened, comment,
   and open linked tickets. Write and edit test cases, create test cycles and fill them with tests, log a

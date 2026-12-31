@@ -1,7 +1,15 @@
-import { Calendar, Mail, TestTube, Ticket, UserRound, type IconComponent } from '@inlark/ui/icons'
+import {
+  Calendar,
+  Mail,
+  Notebook,
+  TestTube,
+  Ticket,
+  UserRound,
+  type IconComponent,
+} from '@inlark/ui/icons'
 import type { MailPanel } from './navigation-state'
 
-export type WorkspaceModule = 'mail' | 'calendar' | 'contacts' | 'jira' | 'zephyr'
+export type WorkspaceModule = 'mail' | 'calendar' | 'contacts' | 'notes' | 'jira' | 'zephyr'
 
 /** Module discovery lives here; each module supplies its own contextual navigation. */
 export const workspaceModules: {
@@ -12,6 +20,7 @@ export const workspaceModules: {
   { id: 'mail', label: 'Mail', icon: Mail },
   { id: 'calendar', label: 'Calendar', icon: Calendar },
   { id: 'contacts', label: 'Contacts', icon: UserRound },
+  { id: 'notes', label: 'Notes', icon: Notebook },
   { id: 'jira', label: 'Jira', icon: Ticket },
   { id: 'zephyr', label: 'Zephyr', icon: TestTube },
 ]
@@ -21,6 +30,7 @@ export function activeWorkspaceModule(
   calendarOpen: boolean,
 ): WorkspaceModule {
   if (calendarOpen) return 'calendar'
-  if (panel === 'contacts' || panel === 'jira' || panel === 'zephyr') return panel
+  if (panel === 'contacts' || panel === 'notes' || panel === 'jira' || panel === 'zephyr')
+    return panel
   return 'mail'
 }

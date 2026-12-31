@@ -113,6 +113,22 @@ import {
   WifiOff as WifiOffGlyph,
   WindowsNewIcon as WindowsGlyph,
   X as XGlyph,
+  LeftToRightBlockQuoteIcon as BlockQuoteGlyph,
+  CheckListIcon as CheckSquareGlyph,
+  CloudIcon as CloudGlyph,
+  CloudAlertIcon as CloudAlertGlyph,
+  CloudCheckIcon as CloudCheckGlyph,
+  SourceCodeIcon as CodeBracketsGlyph,
+  Pdf01Icon as FilePdfGlyph,
+  Heading01Icon as Heading1Glyph,
+  Heading02Icon as Heading2Glyph,
+  Heading03Icon as Heading3Glyph,
+  Image01Icon as ImageGlyph,
+  Notebook01Icon as NotebookGlyph,
+  LeftToRightListNumberIcon as NumberedListGlyph,
+  SmileIcon as SmilePlusGlyph,
+  TextStrikethroughIcon as StrikethroughGlyph,
+  TextIcon as TextLinesGlyph,
 } from '@hugeicons/core-free-icons'
 
 export type IconComponent = ComponentType<Omit<HugeiconsIconProps, 'icon'>>
@@ -234,3 +250,19 @@ export const Video = icon(VideoGlyph)
 export const WifiOff = icon(WifiOffGlyph)
 export const Windows = icon(WindowsGlyph)
 export const X = icon(XGlyph)
+export const BlockQuote = icon(BlockQuoteGlyph)
+export const CheckSquare = icon(CheckSquareGlyph)
+export const Cloud = icon(CloudGlyph)
+export const CloudAlert = icon(CloudAlertGlyph)
+export const CloudCheck = icon(CloudCheckGlyph)
+export const CodeBrackets = icon(CodeBracketsGlyph)
+export const FilePdf = icon(FilePdfGlyph)
+export const Heading1 = icon(Heading1Glyph)
+export const Heading2 = icon(Heading2Glyph)
+export const Heading3 = icon(Heading3Glyph)
+export const Image = icon(ImageGlyph)
+export const Notebook = icon(NotebookGlyph)
+export const NumberedList = icon(NumberedListGlyph)
+export const SmilePlus = icon(SmilePlusGlyph)
+export const Strikethrough = icon(StrikethroughGlyph)
+export const TextLines = icon(TextLinesGlyph)

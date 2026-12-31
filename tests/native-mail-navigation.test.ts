@@ -50,6 +50,7 @@ describe('native mail navigation', () => {
   it('derives one module from the active content, including calendar overlay and mail panels', () => {
     expect(activeWorkspaceModule('contacts', true)).toBe('calendar')
     expect(activeWorkspaceModule('contacts', false)).toBe('contacts')
+    expect(activeWorkspaceModule('notes', false)).toBe('notes')
     expect(activeWorkspaceModule('jira', false)).toBe('jira')
     expect(activeWorkspaceModule('zephyr', false)).toBe('zephyr')
     for (const panel of ['projects', 'drafts', 'scheduled', 'follow-ups', null] as const)

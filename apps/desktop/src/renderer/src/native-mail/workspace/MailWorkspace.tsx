@@ -165,6 +165,9 @@ import type { CalendarRequest } from '../../calendar'
 const JiraWorkspace = lazyScreen(() =>
   import('../../jira/JiraWorkspace').then((m) => m.JiraWorkspace),
 )
+const NotesWorkspace = lazyScreen(() =>
+  import('../../notes/NotesWorkspace').then((m) => m.NotesWorkspace),
+)
 const ZephyrWorkspace = lazyScreen(() =>
   import('../../zephyr/ZephyrWorkspace').then((m) => m.ZephyrWorkspace),
 )
@@ -260,6 +263,7 @@ export function MailWorkspace({
   const showFollowUps = panel === 'follow-ups'
   const showProjects = panel === 'projects'
   const showContacts = panel === 'contacts'
+  const showNotes = panel === 'notes'
   const showJira = panel === 'jira'
   const showZephyr = panel === 'zephyr'
   const showDrafts = panel === 'drafts'
@@ -375,6 +379,7 @@ export function MailWorkspace({
     sideBySide &&
     !showProjects &&
     !showContacts &&
+    !showNotes &&
     !showJira &&
     !showZephyr &&
     !showFollowUps &&
@@ -932,6 +937,7 @@ export function MailWorkspace({
     smartMode,
     showProjects,
     showContacts,
+    showNotes,
     showJira,
     showZephyr,
     showDrafts,
@@ -2033,6 +2039,7 @@ export function MailWorkspace({
     !calendarOpen &&
     !showProjects &&
     !showContacts &&
+    !showNotes &&
     !showJira &&
     !showZephyr &&
     !(showDrafts && !compose) &&
@@ -2264,7 +2271,7 @@ export function MailWorkspace({
                 clearEmailScope?.()
                 openCalendar()
               }),
-              settings: thenClose(() => openSettings()),
+              settings: thenClose((section?: 'integrations') => openSettings(section)),
               addAccount: updateSession
                 ? thenClose(() => {
                     openSettings('accounts')
@@ -2342,6 +2349,8 @@ export function MailWorkspace({
                 }}
                 close={() => navigation.closePanel()}
               />
+            ) : showNotes ? (
+              <NotesWorkspace active={!settingsOpen && !calendarOpen && !sidebar.open} />
             ) : showJira ? (
               <JiraWorkspace active={!settingsOpen && !calendarOpen && !sidebar.open} />
             ) : showZephyr ? (
@@ -2696,6 +2705,7 @@ export function MailWorkspace({
           (!readerOpen || split) &&
           !showProjects &&
           !showContacts &&
+          !showNotes &&
           !showJira &&
           !showZephyr &&
           !showDrafts &&

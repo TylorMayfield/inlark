@@ -1,4 +1,4 @@
-import { Channel, invoke, isTauri } from '@tauri-apps/api/core'
+import { Channel, convertFileSrc, invoke, isTauri } from '@tauri-apps/api/core'
 import { Notice } from '@inlark/ui'
 import React from 'react'
 import { createRoot } from 'react-dom/client'
@@ -12,6 +12,8 @@ import { createDockerServices } from './docker/services'
 import { DockerProvider } from './docker/runtime'
 import { createJiraServices } from './jira/services'
 import { JiraProvider } from './jira/runtime'
+import { createNotesServices } from './notes/services'
+import { NotesProvider } from './notes/runtime'
 import { createZephyrServices } from './zephyr/services'
 import { ZephyrProvider } from './zephyr/runtime'
 import { AppContextMenus } from './ContextMenus'
@@ -57,6 +59,7 @@ const JmapWorkspace = React.lazy(() =>
 const localToolServices = createLocalToolServices(invoke, isTauri())
 const storageServices = createStorageServices(invoke, isTauri())
 const jiraServices = createJiraServices(invoke, (receive) => new Channel(receive))
+const notesServices = createNotesServices(invoke, (receive) => new Channel(receive), convertFileSrc)
 const zephyrServices = createZephyrServices(invoke)
 const dockerServices = createDockerServices(invoke, isTauri())
 
@@ -74,7 +77,9 @@ function DesktopRoot() {
               <CodexControls>
                 <JiraProvider services={jiraServices}>
                   <ZephyrProvider services={zephyrServices}>
-                    <JmapWorkspace back={() => setLive(false)} />
+                    <NotesProvider services={notesServices}>
+                      <JmapWorkspace back={() => setLive(false)} />
+                    </NotesProvider>
                   </ZephyrProvider>
                 </JiraProvider>
               </CodexControls>

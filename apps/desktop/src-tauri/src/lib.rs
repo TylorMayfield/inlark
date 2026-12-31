@@ -11,3 +11,5 @@ pub mod google;
 pub mod jira;
 
 pub mod zephyr;
+
+pub mod notes;

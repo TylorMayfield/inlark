@@ -198,6 +198,26 @@ Nothing is uploaded, and scanning begins only when the user chooses a location.
 owns validation, limits, serialization and atomic replacement. Files written by earlier
 versions can contain a `repositories` array; it is preserved unchanged and not shown.
 
+## Notes
+
+The Notes tab is independent of mail. `src-tauri/src/notes` owns the files, the search and the sync;
+`renderer/src/notes` owns the editor. Every page is `notes/pages/<id>.md` in the app's data folder:
+a short header (title, icon, parent, order) and Markdown. Pictures, videos and PDFs are in
+`notes/files`, named by a hash of their contents, so a file is stored once and never changes. Links
+between pages are ordinary Markdown links to the other page's file, so the folder stays readable in
+other apps. `markdown.ts` turns Markdown into the editor's document and back. What the editor can't
+show, such as a table, is kept as it was written.
+
+A save names the version it was based on. When the page changed on disk meanwhile, the text goes to
+a copy instead of replacing it. `NoteSaver` keeps text that couldn't be saved and tries again.
+
+Sync (`notes/sync.rs`) compares three things: the page here, the page in the bucket, and what both
+were after the last sync. A page changed in both places is kept twice. Writes to the bucket are
+conditional, so two computers can't replace each other's change; services without conditional writes
+are asked for the current version just before. Files no page uses are removed after 30 days.
+`notes/s3.rs` signs requests itself. The secret key is kept in the system credential store and is
+never returned to the renderer.
+
 ## Jira
 
 The Jira tab is independent of mail. `src-tauri/src/jira` owns every request: it accepts only

@@ -28,6 +28,7 @@ mod jira_alerts;
 mod jira_commands;
 mod jmap_commands;
 mod mail_link;
+mod notes_commands;
 mod profile;
 mod project_commands;
 mod projects;
@@ -177,6 +178,28 @@ fn main() {
             zephyr_commands::zephyr_create_cycle,
             zephyr_commands::zephyr_plan,
             zephyr_commands::zephyr_log_run,
+            notes_commands::notes_list,
+            notes_commands::notes_read,
+            notes_commands::notes_create,
+            notes_commands::notes_save,
+            notes_commands::notes_star,
+            notes_commands::notes_arrange,
+            notes_commands::notes_trash,
+            notes_commands::notes_restore,
+            notes_commands::notes_remove,
+            notes_commands::notes_search,
+            notes_commands::notes_files_folder,
+            notes_commands::notes_file_begin,
+            notes_commands::notes_file_append,
+            notes_commands::notes_file_finish,
+            notes_commands::notes_file_cancel,
+            notes_commands::notes_file_read,
+            notes_commands::notes_file_open,
+            notes_commands::notes_folder_open,
+            notes_commands::notes_bucket,
+            notes_commands::notes_bucket_connect,
+            notes_commands::notes_bucket_disconnect,
+            notes_commands::notes_sync,
             jira_commands::jira_status,
             jira_commands::jira_connect,
             jira_commands::jira_disconnect,
@@ -272,6 +295,9 @@ fn main() {
             app.manage(jira_alerts::Listener::default());
             jira_alerts::start(app.handle().clone(), jira.clone());
             app.manage(jira);
+            app.manage(std::sync::Arc::new(
+                inlark_tauri_preview::notes::NotesState::new(&profile),
+            ));
             app.manage(contacts::Store::new(profile.clone()));
             app.manage(projects::Store::new(profile.clone()));
             app.manage(subscription_store::Store::new(profile.clone()));

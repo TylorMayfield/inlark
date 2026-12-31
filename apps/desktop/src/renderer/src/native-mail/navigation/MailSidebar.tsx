@@ -24,6 +24,7 @@ import { useEffect, useState, type RefObject } from 'react'
 import { copyContextText } from '../../ContextMenus'
 import { CodexSidebarControl } from '../../CodexControls'
 import { JiraNavigation } from '../../jira/JiraNavigation'
+import { NotesNavigation } from '../../notes/NotesNavigation'
 import { ZephyrNavigation } from '../../zephyr/ZephyrNavigation'
 import { LoadingState } from '../../LoadingStates'
 import { AccountBadge } from '../accounts/AccountBadge'
@@ -82,7 +83,7 @@ export function MailSidebar({
     panel: (panel: MailPanel) => void
     account: (id: string) => void
     calendar: () => void
-    settings: () => void
+    settings: (section?: 'integrations') => void
     refresh: () => void
     disconnect: (accountId: string) => void
     addAccount?: () => void
@@ -265,6 +266,12 @@ export function MailSidebar({
                 <UserRound size={16} aria-hidden /> All contacts
               </SidebarItem>
             </nav>
+          ) : module === 'notes' ? (
+            <NotesNavigation
+              disabled={disabled}
+              close={close}
+              openSettings={() => actions.settings('integrations')}
+            />
           ) : module === 'jira' ? (
             <JiraNavigation disabled={disabled} close={close} />
           ) : module === 'zephyr' ? (
@@ -400,7 +407,7 @@ export function MailSidebar({
           )}
           <div
             className="mt-4 grid grid-cols-1 gap-1.5 px-2 pt-1"
-            hidden={module === 'jira' || module === 'zephyr'}
+            hidden={module === 'notes' || module === 'jira' || module === 'zephyr'}
           >
             <div className="flex items-center justify-between">
               <h2 className="text-[10px] font-medium text-faint">Accounts</h2>
