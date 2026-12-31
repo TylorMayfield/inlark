@@ -64,6 +64,8 @@ which account an email is in.
 - Drafts, cleanup rules and subscriptions stay with one account, so those calls name a real one.
   A reply is written in the account that has the conversation. A new message can move its draft
   to another account by changing From.
+- Senders are counted per account too. `native-mail/senders` adds them together itself, and
+  clearing one out calls each account in turn.
 - `combined-preferences.ts` carries sender rules, tracked topics and read newsletters over when
   the accounts change.
 
@@ -78,6 +80,7 @@ which account an email is in.
 | `native-mail/answers`      | Reading sign-in codes, parcels and bills out of saved mail, and grouping the emails about one parcel            |
 | `native-mail/navigation`   | The navigation reducer, sidebar preferences, account/folder/panel transitions and global mail shortcuts         |
 | `native-mail/search`       | Search fields, filters, validation, submission and restoring focus/scroll after reading a result                |
+| `native-mail/senders`      | Who fills the inbox, clearing a sender out in one go, and keeping their new mail out                            |
 | `native-mail/scheduled`    | Queue presentation, polling, mutation serialization, Sent reconciliation and draft handoff                      |
 | `native-mail/follow-ups`   | Reminder polling, reply checks and reminder mutation state                                                      |
 | `native-mail/queries.ts`   | Cache-backed queries and optimistic projection; uncached resources use the shared resource hook                 |

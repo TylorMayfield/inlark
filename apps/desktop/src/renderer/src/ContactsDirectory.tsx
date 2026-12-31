@@ -942,6 +942,7 @@ export function ContactsDirectory({
   accountName,
   accountPicker,
   cleanup,
+  senders,
   show,
 }: {
   close: () => void
@@ -951,10 +952,15 @@ export function ContactsDirectory({
   /** Chooses the account whose subscriptions show, when there are several. */
   accountPicker?: ReactNode
   cleanup?: ReturnType<typeof useSenderCleanup>
+  /** Who fills the inbox, given the view switch to place under its header. */
+  senders?: (views: ReactNode) => ReactNode
   /** The contact to open with. */
   show?: string
 }) {
-  const [subscriptions, selectSubscriptions] = useState(false)
+  const [view, setView] = useState<'contacts' | 'senders' | 'subscriptions'>('contacts')
+  const subscriptions = view === 'subscriptions'
+  const sending = view === 'senders' && !!senders
+  const contacts = !subscriptions && !sending
   const tab = 'border-b-2 px-2 py-2 text-xs font-medium focus-visible:outline-2 hover:text-strong'
   const active = ' border-primary text-strong'
   const inactive = ' border-transparent text-muted'
@@ -962,17 +968,27 @@ export function ContactsDirectory({
     <nav aria-label="Contact views" className="flex gap-3 border-b border-border-strong px-3">
       <button
         type="button"
-        className={tab + (subscriptions ? inactive : active)}
-        aria-pressed={!subscriptions}
-        onClick={() => selectSubscriptions(false)}
+        className={tab + (contacts ? active : inactive)}
+        aria-pressed={contacts}
+        onClick={() => setView('contacts')}
       >
         Contacts
       </button>
+      {senders && (
+        <button
+          type="button"
+          className={tab + (sending ? active : inactive)}
+          aria-pressed={sending}
+          onClick={() => setView('senders')}
+        >
+          Senders
+        </button>
+      )}
       <button
         type="button"
         className={tab + (subscriptions ? active : inactive)}
         aria-pressed={subscriptions}
-        onClick={() => selectSubscriptions(true)}
+        onClick={() => setView('subscriptions')}
       >
         Active Subscriptions
       </button>
@@ -982,14 +998,15 @@ export function ContactsDirectory({
   // style can cut it into the card's corner.
   return (
     <div className="flex min-h-0 min-w-0 flex-col">
-      <div className={subscriptions ? 'hidden' : 'flex min-h-0 min-w-0 flex-1 flex-col'}>
+      <div className={!contacts ? 'hidden' : 'flex min-h-0 min-w-0 flex-1 flex-col'}>
         <ContactsBook
           close={close}
           compose={compose}
-          views={subscriptions ? undefined : views}
+          views={contacts ? views : undefined}
           show={show}
         />
       </div>
+      {sending && senders(views)}
       {subscriptions && (
         <ActiveSubscriptions
           key={gmailAccountId ?? 'offline'}

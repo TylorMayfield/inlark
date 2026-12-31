@@ -3,6 +3,7 @@ import {
   nativeGmailDrafts,
   nativeGmailFollowUp,
   nativeGmailSchedule,
+  nativeGmailSenders,
   nativeJmap,
 } from '../jmap-native'
 import { contactName, type ContactBook } from '../contacts'
@@ -16,6 +17,7 @@ export function createNativeMailServices(invoke: Invoke): NativeMailServices {
     drafts: nativeGmailDrafts(invoke),
     schedule: nativeGmailSchedule(invoke),
     followUp: nativeGmailFollowUp(invoke),
+    senders: nativeGmailSenders(invoke),
     people: {
       list: async () => {
         const { contacts } = await invoke<ContactBook>('contacts_list')

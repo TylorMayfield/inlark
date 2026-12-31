@@ -154,6 +154,130 @@ fn run<T: Read + Write>(
     Ok(prepared.and_then(UndoReceipt::from_change))
 }
 
+/// How many messages one change names. Gmail refuses command lines that grow too long.
+const BULK: usize = 200;
+
+/// What left the Inbox, and how much could not be confirmed.
+#[derive(Debug, PartialEq, serde::Serialize)]
+pub struct Cleared {
+    pub receipt: Option<UndoReceipt>,
+    pub left: usize,
+}
+
+/// Archives whatever `find` picks out of the open Inbox. `reserve` hears which messages those
+/// are before any of them changes.
+pub(in super::super) fn archive_found(
+    state: &GmailState,
+    account: &str,
+    find: impl FnMut(&mut super::super::Imap) -> Result<Vec<(u32, u64)>>,
+    reserve: impl FnOnce(&[(u32, u64)]) -> Result<()>,
+) -> Result<Cleared> {
+    let credentials = session(state, account)?;
+    archive_batches(
+        || imap_session(&credentials),
+        || current_session(state, &credentials),
+        find,
+        reserve,
+        |imap, command| store_for_session(state, &credentials, imap, command),
+        std::thread::sleep,
+    )
+}
+
+fn archive_batches<T: Read + Write>(
+    mut connect: impl FnMut() -> Result<imap::Session<T>>,
+    mut current: impl FnMut() -> Result<()>,
+    mut find: impl FnMut(&mut imap::Session<T>) -> Result<Vec<(u32, u64)>>,
+    reserve: impl FnOnce(&[(u32, u64)]) -> Result<()>,
+    mut perform_store: impl FnMut(&mut imap::Session<T>, &str) -> Result<()>,
+    mut pause: impl FnMut(Duration),
+) -> Result<Cleared> {
+    let (validity, destination, targets, imap) = quietly_retry(
+        || {
+            current()?;
+            let mut imap = connect()?;
+            let capabilities = imap
+                .capabilities()
+                .map_err(|_| "Could not verify Gmail's message action support.")?;
+            if !capabilities.has_str("X-GM-EXT-1") {
+                return Err("This IMAP connection does not support Gmail message actions.");
+            }
+            if !capabilities.has_str("MOVE") {
+                return Err("Gmail did not advertise safe archiving. No mail was moved.");
+            }
+            let destination = archive_folder(&mut imap)?;
+            let mailbox = imap.select("INBOX").map_err(|_| RECOVERY_READ)?;
+            let validity = mailbox_epoch(&mailbox)?;
+            if mailbox.is_read_only {
+                return Err("This Gmail folder is read-only. No messages were changed.");
+            }
+            let targets = find(&mut imap).map_err(|_| RECOVERY_READ)?;
+            Ok((validity, destination, targets, imap))
+        },
+        &mut pause,
+    )
+    .map_err(|error| {
+        if retryable(error) {
+            "Gmail couldn’t be reached. Nothing was archived."
+        } else {
+            error
+        }
+    })?;
+    if !targets.is_empty() {
+        reserve(&targets)?;
+    }
+    let mut open = Some(imap);
+    let mut archived = Vec::new();
+    let mut failure = None;
+    for batch in targets.chunks(BULK) {
+        let change = PreparedChange {
+            name: "INBOX".into(),
+            validity,
+            action: Action::Archive,
+            uids: batch.iter().map(|(uid, _)| *uid).collect(),
+            message_ids: batch.to_vec(),
+            destination: Some(destination.clone()),
+        };
+        let outcome = quietly_retry(
+            || {
+                current()?;
+                // A failed stream is dropped: its response parser may be out of step.
+                let mut imap = match open.take() {
+                    Some(imap) => imap,
+                    None => connect()?,
+                };
+                let uids = remaining(&mut imap, &change)?;
+                write_and_verify(&mut imap, &change, &uids, &mut perform_store)?;
+                open = Some(imap);
+                Ok(())
+            },
+            &mut pause,
+        );
+        if let Err(error) = outcome {
+            failure = Some(error);
+            break;
+        }
+        archived.extend(batch.iter().map(|(_, id)| id.to_string()));
+    }
+    if let Some(mut imap) = open {
+        let _ = imap.logout();
+    }
+    match failure {
+        Some(error) if archived.is_empty() => Err(if retryable(error) {
+            "Gmail couldn’t confirm this change after retrying in the background. Refresh mail to check its status."
+        } else {
+            error
+        }),
+        _ => Ok(Cleared {
+            left: targets.len() - archived.len(),
+            receipt: (!archived.is_empty()).then(|| UndoReceipt {
+                trashed: false,
+                folder: "INBOX".into(),
+                message_ids: archived,
+            }),
+        }),
+    }
+}
+
 /// What is needed to put archived or trashed mail back. Gmail message IDs are
 /// stable across folders, unlike UIDs. Sent as strings to survive JavaScript.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -178,6 +302,10 @@ impl UndoReceipt {
                 .map(|(_, id)| id.to_string())
                 .collect(),
         })
+    }
+
+    pub(in super::super) fn count(&self) -> usize {
+        self.message_ids.len()
     }
 
     fn parsed_ids(&self) -> Result<Vec<u64>> {
@@ -256,18 +384,20 @@ fn restore_once<T: Read + Write>(
     if found.len() != missing.len() {
         return Err("Some of this mail has since moved. Find it in All Mail or Trash.");
     }
-    let set = found
-        .iter()
-        .map(|(uid, _)| uid.to_string())
-        .collect::<Vec<_>>()
-        .join(",");
-    let command = if receipt.trashed {
-        let quoted = receipt.folder.replace('\\', "\\\\").replace('"', "\\\"");
-        format!("UID MOVE {set} \"{quoted}\"")
-    } else {
-        format!(r#"UID STORE {set} +X-GM-LABELS.SILENT ("\\Inbox")"#)
-    };
-    perform_store(imap, &command)?;
+    for batch in found.chunks(BULK) {
+        let set = batch
+            .iter()
+            .map(|(uid, _)| uid.to_string())
+            .collect::<Vec<_>>()
+            .join(",");
+        let command = if receipt.trashed {
+            let quoted = receipt.folder.replace('\\', "\\\\").replace('"', "\\\"");
+            format!("UID MOVE {set} \"{quoted}\"")
+        } else {
+            format!(r#"UID STORE {set} +X-GM-LABELS.SILENT ("\\Inbox")"#)
+        };
+        perform_store(imap, &command)?;
+    }
     imap.examine(&receipt.folder).map_err(|_| RECOVERY_READ)?;
     verify_destination(imap, &missing, false)
 }
@@ -462,6 +592,67 @@ mod tests {
                 Action::SetRead(_) | Action::SetStarred(_) => None,
             },
         }
+    }
+
+    #[test]
+    fn clears_a_sender_in_batches_and_keeps_an_undo_for_what_left() {
+        let targets: Vec<(u32, u64)> = (1..=250).map(|uid| (uid, 9000 + u64::from(uid))).collect();
+        let list = |range: std::ops::RangeInclusive<u32>| {
+            range
+                .map(|uid| uid.to_string())
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let (imap, commands) = fixture(&format!(
+            "* CAPABILITY IMAP4rev1 X-GM-EXT-1 MOVE\r\na2 OK CAPABILITY\r\n\
+             * LIST (\\All) \"/\" \"[Gmail]/All Mail\"\r\na3 OK LIST\r\n\
+             * 250 EXISTS\r\n* OK [UIDVALIDITY 42]\r\na4 OK [READ-WRITE] SELECT\r\n\
+             * 250 EXISTS\r\n* OK [UIDVALIDITY 42]\r\na5 OK [READ-WRITE] SELECT\r\n\
+             * SEARCH {}\r\na6 OK SEARCH\r\na7 OK MOVE\r\n* SEARCH\r\na8 OK SEARCH\r\n\
+             * 50 EXISTS\r\n* OK [UIDVALIDITY 42]\r\na9 OK [READ-WRITE] SELECT\r\n\
+             * SEARCH {}\r\na10 OK SEARCH\r\na11 NO MOVE\r\n",
+            list(1..=200),
+            list(201..=250),
+        ));
+        let mut sessions = vec![imap];
+        let mut reserved = 0;
+        let cleared = archive_batches(
+            || sessions.pop().ok_or("Offline"),
+            || Ok(()),
+            |_| Ok(targets.clone()),
+            |found| {
+                reserved = found.len();
+                Ok(())
+            },
+            store,
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(reserved, 250);
+        // The second batch was refused, so only the first can be undone.
+        assert_eq!(cleared.left, 50);
+        let receipt = cleared.receipt.unwrap();
+        assert_eq!(receipt.count(), 200);
+        assert!(!receipt.trashed && receipt.parsed_ids().unwrap()[0] == 9001);
+        let sent = wire(&commands);
+        assert_eq!(sent.matches("UID MOVE ").count(), 2);
+        assert!(!sent.contains("STORE") && !sent.contains("EXPUNGE"));
+    }
+
+    #[test]
+    fn clearing_changes_nothing_when_the_inbox_cannot_be_read() {
+        let cleared = archive_batches(
+            || Err::<imap::Session<std::io::Cursor<Vec<u8>>>, _>("Could not reach Gmail IMAP."),
+            || Ok(()),
+            |_| panic!("must not search"),
+            |_| panic!("must not reserve"),
+            |_, _| panic!("must not write"),
+            |_| {},
+        );
+        assert_eq!(
+            cleared,
+            Err("Gmail couldn’t be reached. Nothing was archived.")
+        );
     }
 
     #[test]

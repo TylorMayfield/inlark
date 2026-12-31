@@ -12,7 +12,8 @@ use std::{
 
 #[path = "gmail_action_retry.rs"]
 mod retry;
-pub use retry::{undo_move, UndoReceipt};
+pub(super) use retry::archive_found;
+pub use retry::{undo_move, Cleared, UndoReceipt};
 
 #[derive(Clone, Copy)]
 enum Action {

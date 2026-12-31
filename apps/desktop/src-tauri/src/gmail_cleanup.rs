@@ -15,7 +15,7 @@ use std::{
 
 pub const MAX_CLEANUP_RULES: usize = 50;
 const MAX_MOVES: usize = 25;
-const DAY: i64 = 86_400;
+pub(super) const DAY: i64 = 86_400;
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -69,7 +69,7 @@ impl CleanupRule {
     }
 }
 
-fn imap_date(timestamp: i64) -> Option<String> {
+pub(super) fn imap_date(timestamp: i64) -> Option<String> {
     Some(
         DateTime::<Utc>::from_timestamp(timestamp, 0)?
             .format("%d-%b-%Y")
@@ -77,7 +77,8 @@ fn imap_date(timestamp: i64) -> Option<String> {
     )
 }
 
-fn exact_from(bytes: &[u8]) -> Option<String> {
+/// The one address a message says it is from, and the name beside it.
+pub(super) fn exact_sender(bytes: &[u8]) -> Option<(String, Option<String>)> {
     if bytes.len() >= 8192 || !bytes.ends_with(b"\r\n\r\n") {
         return None;
     }
@@ -90,14 +91,99 @@ fn exact_from(bytes: &[u8]) -> Option<String> {
     let [MailAddr::Single(address)] = addresses.as_slice() else {
         return None;
     };
-    cleanup_sender(&address.addr)
+    Some((cleanup_sender(&address.addr)?, address.display_name.clone()))
 }
 
-fn uid_set(uids: impl IntoIterator<Item = u32>) -> String {
+fn exact_from(bytes: &[u8]) -> Option<String> {
+    exact_sender(bytes).map(|(address, _)| address)
+}
+
+pub(super) fn uid_set(uids: impl IntoIterator<Item = u32>) -> String {
     uids.into_iter()
         .map(|u| u.to_string())
         .collect::<Vec<_>>()
         .join(",")
+}
+
+/// Mail that may leave the Inbox: from exactly one address, and not starred, sent or a draft.
+pub(super) struct Candidate {
+    pub(super) uid: u32,
+    pub(super) id: u64,
+    pub(super) sender: String,
+    pub(super) received: i64,
+    pub(super) seen: bool,
+}
+
+pub(super) fn candidates<T: Read + Write>(
+    imap: &mut imap::Session<T>,
+    batch: &[u32],
+) -> Result<Vec<Candidate>> {
+    let mut found = Vec::new();
+    let set = uid_set(batch.iter().copied());
+    let response = imap.run_command_and_read_response(
+        format!("UID FETCH {set} (UID FLAGS INTERNALDATE X-GM-MSGID X-GM-LABELS BODY.PEEK[HEADER.FIELDS (FROM)]<0.8192>)"),
+    ).map_err(|_| "Gmail could not verify cleanup candidate headers.")?;
+    let mut input = response.as_slice();
+    while !input.is_empty() {
+        let (rest, row) = parse_response(input)
+            .map_err(|_| "Gmail returned unreadable cleanup candidate headers.")?;
+        input = rest;
+        let Response::Fetch(_, attrs) = row else {
+            continue;
+        };
+        let mut uid = None;
+        let mut id = None;
+        let mut date = None;
+        let mut flags = None;
+        let mut labels = None;
+        let mut header = None;
+        for attr in &attrs {
+            match attr {
+                AttributeValue::Uid(u) => uid = Some(*u),
+                AttributeValue::GmailMsgId(m) => id = Some(*m),
+                AttributeValue::GmailLabels(values) => labels = Some(values),
+                AttributeValue::Flags(values) => flags = Some(values),
+                AttributeValue::InternalDate(value) => {
+                    date =
+                        DateTime::<FixedOffset>::parse_from_str(value, "%d-%b-%Y %H:%M:%S %z").ok()
+                }
+                AttributeValue::BodySection {
+                    section: Some(_),
+                    data: Some(data),
+                    ..
+                } => header = exact_from(data),
+                _ => {}
+            }
+        }
+        let (Some(uid), Some(id), Some(date), Some(flags), Some(labels), Some(sender)) =
+            (uid, id, date, flags, labels, header)
+        else {
+            continue;
+        };
+        if id == 0 || !batch.contains(&uid) {
+            continue;
+        }
+        if flags.iter().any(|f| {
+            ["\\Flagged", "\\Draft", "\\Deleted"]
+                .iter()
+                .any(|p| f.eq_ignore_ascii_case(p))
+        }) || labels.iter().any(|l| {
+            ["\\Sent", "\\Draft", "\\Drafts", "\\Trash", "\\Spam"]
+                .iter()
+                .any(|p| l.eq_ignore_ascii_case(p))
+        }) {
+            continue;
+        }
+        let seen = flags.iter().any(|f| f.eq_ignore_ascii_case("\\Seen"));
+        found.push(Candidate {
+            uid,
+            id,
+            sender,
+            received: date.timestamp(),
+            seen,
+        });
+    }
+    Ok(found)
 }
 
 fn plan<T: Read + Write>(
@@ -106,7 +192,7 @@ fn plan<T: Read + Write>(
     reserved: &HashSet<u64>,
     now: i64,
 ) -> Result<Vec<(u32, u64)>> {
-    let mut candidates = HashSet::new();
+    let mut matches = HashSet::new();
     for rule in rules {
         // IMAP search compares day-level server dates. Add timezone slack, then
         // use exact server INTERNALDATE, never a sender-controlled Date header.
@@ -120,76 +206,20 @@ fn plan<T: Read + Write>(
         let found = imap
             .uid_search(filter)
             .map_err(|_| "Gmail could not search for cleanup candidates.")?;
-        candidates.extend(found.into_iter().filter(|&u| u > 0));
+        matches.extend(found.into_iter().filter(|&u| u > 0));
     }
-    let mut uids: Vec<_> = candidates.iter().copied().collect();
+    let mut uids: Vec<_> = matches.iter().copied().collect();
     uids.sort_unstable();
     let mut selected = BTreeMap::new();
     for batch in uids.chunks(40) {
-        let set = uid_set(batch.iter().copied());
-        let response = imap.run_command_and_read_response(
-            format!("UID FETCH {set} (UID FLAGS INTERNALDATE X-GM-MSGID X-GM-LABELS BODY.PEEK[HEADER.FIELDS (FROM)]<0.8192>)"),
-        ).map_err(|_| "Gmail could not verify cleanup candidate headers.")?;
-        let mut input = response.as_slice();
-        while !input.is_empty() {
-            let (rest, row) = parse_response(input)
-                .map_err(|_| "Gmail returned unreadable cleanup candidate headers.")?;
-            input = rest;
-            let Response::Fetch(_, attrs) = row else {
-                continue;
-            };
-            let mut uid = None;
-            let mut id = None;
-            let mut date = None;
-            let mut flags = None;
-            let mut labels = None;
-            let mut header = None;
-            for attr in &attrs {
-                match attr {
-                    AttributeValue::Uid(u) => uid = Some(*u),
-                    AttributeValue::GmailMsgId(m) => id = Some(*m),
-                    AttributeValue::GmailLabels(values) => labels = Some(values),
-                    AttributeValue::Flags(values) => flags = Some(values),
-                    AttributeValue::InternalDate(value) => {
-                        date =
-                            DateTime::<FixedOffset>::parse_from_str(value, "%d-%b-%Y %H:%M:%S %z")
-                                .ok()
-                    }
-                    AttributeValue::BodySection {
-                        section: Some(_),
-                        data: Some(data),
-                        ..
-                    } => header = exact_from(data),
-                    _ => {}
-                }
-            }
-            let (Some(uid), Some(id), Some(date), Some(flags), Some(labels), Some(sender)) =
-                (uid, id, date, flags, labels, header)
-            else {
-                continue;
-            };
-            if id == 0 || reserved.contains(&id) || !batch.contains(&uid) {
-                continue;
-            }
-            if flags.iter().any(|f| {
-                ["\\Flagged", "\\Draft", "\\Deleted"]
+        for mail in candidates(imap, batch)? {
+            if !reserved.contains(&mail.id)
+                && rules
                     .iter()
-                    .any(|p| f.eq_ignore_ascii_case(p))
-            }) || labels.iter().any(|l| {
-                ["\\Sent", "\\Draft", "\\Drafts", "\\Trash", "\\Spam"]
-                    .iter()
-                    .any(|p| l.eq_ignore_ascii_case(p))
-            }) {
-                continue;
-            }
-            let seen = flags.iter().any(|f| f.eq_ignore_ascii_case("\\Seen"));
-            if rules
-                .iter()
-                .any(|rule| rule.matches(&sender, date.timestamp(), seen, now))
+                    .any(|rule| rule.matches(&mail.sender, mail.received, mail.seen, now))
+                && selected.insert(mail.uid, mail.id).is_some()
             {
-                if selected.insert(uid, id).is_some() {
-                    return Err("Gmail returned ambiguous cleanup candidates. No mail was moved.");
-                }
+                return Err("Gmail returned ambiguous cleanup candidates. No mail was moved.");
             }
         }
         // A large existing backlog is normal. Verify in small batches and move

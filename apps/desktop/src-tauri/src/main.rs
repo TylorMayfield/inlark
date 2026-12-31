@@ -23,6 +23,7 @@ mod gmail_commands;
 mod gmail_drafts;
 mod gmail_followups;
 mod gmail_schedule;
+mod gmail_senders_commands;
 mod google_commands;
 mod jira_alerts;
 mod jira_commands;
@@ -157,6 +158,12 @@ fn main() {
             gmail_cleanup_commands::gmail_cleanup_add,
             gmail_cleanup_commands::gmail_cleanup_remove,
             gmail_cleanup_commands::gmail_cleanup_tick,
+            gmail_senders_commands::gmail_senders_scan,
+            gmail_senders_commands::gmail_senders_clear,
+            gmail_senders_commands::gmail_senders_kept_out,
+            gmail_senders_commands::gmail_senders_keep_out,
+            gmail_senders_commands::gmail_senders_let_in,
+            gmail_senders_commands::gmail_senders_tick,
             zephyr_commands::zephyr_status,
             zephyr_commands::zephyr_connect,
             zephyr_commands::zephyr_disconnect,
@@ -288,6 +295,7 @@ fn main() {
             app.manage(gmail_schedule::Store::new(profile.clone()));
             app.manage(gmail_followups::Store::new(profile.clone()));
             app.manage(gmail_cleanup_commands::Store::new(profile.clone()));
+            app.manage(gmail_senders_commands::Store::new(profile.clone()));
             app.manage(calendar_feeds::FeedStore::new(profile.clone()));
             let jira = std::sync::Arc::new(inlark_tauri_preview::jira::JiraState::new(&profile));
             app.manage(std::sync::Arc::new(

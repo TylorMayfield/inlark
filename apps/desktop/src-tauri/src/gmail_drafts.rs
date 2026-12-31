@@ -109,6 +109,10 @@ mod unix {
             Self(path.join("gmail-cleanup-v1"))
         }
 
+        pub(crate) fn senders(path: PathBuf) -> Self {
+            Self(path.join("gmail-senders-v1"))
+        }
+
         pub(crate) fn followups(path: PathBuf) -> Self {
             Self(path.join("gmail-followups-v1"))
         }

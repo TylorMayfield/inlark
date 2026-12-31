@@ -36,7 +36,7 @@ pub struct Sample {
 
 const SAMPLES: usize = 3;
 
-fn clean(text: &str, max: usize) -> String {
+pub(super) fn clean(text: &str, max: usize) -> String {
     text.chars()
         .filter(|c| !c.is_control())
         .take(max)

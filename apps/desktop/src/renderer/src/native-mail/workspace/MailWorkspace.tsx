@@ -113,6 +113,9 @@ import { useMailPreloadCount } from '../preload-count'
 import { useMailShortcuts } from '../navigation/useMailShortcuts'
 import { NativeReader } from '../reader/NativeReader'
 import type { ReaderToolbarAction } from '../reader/ReaderToolbar'
+import { ClearSenderDialog } from '../senders/ClearSenderDialog'
+import { SendersView } from '../senders/SendersView'
+import { useSenders } from '../senders/useSenders'
 import { useScheduledMail } from '../scheduled/useScheduledMail'
 import { useMailSearch } from '../search/useMailSearch'
 import { MailSearchForm } from '../search/MailSearchForm'
@@ -352,6 +355,7 @@ export function MailWorkspace({
     emailId: string
     kind: 'project' | 'cleanup'
   }>()
+  const [clearingSender, setClearingSender] = useState<{ address: string; name: string }>()
   /** Emails about to be tracked, or the topic being edited. */
   const [trackDialog, setTrackDialog] = useState<
     { accountId: string } & ({ messages: NativeMessage[] } | { topicId: string })
@@ -840,6 +844,14 @@ export function MailWorkspace({
   const tracked = new Set(
     tracking.topics.flatMap(({ rows }) => rows.map(({ message }) => message.threadId)),
   )
+  const senders = useSenders({
+    accountId,
+    members,
+    enabled: cleanupEnabled && !disconnecting,
+    idle: !compose && (!selected || split || settingsOpen),
+    inbox: canUseSmart && fetchedPage && page === 0 ? fetchedPage.emails : undefined,
+    onChanged: () => setRefresh((value) => value + 1),
+  })
   const { data: contacts } = useQuery(
     {
       queryKey: ['saved-people'],
@@ -1099,6 +1111,7 @@ export function MailWorkspace({
           ...nativeMessageMenu(item, rowActions, open),
           ...trackMenu(item),
           ...senderMenu(item),
+          ...clearMenu(item),
         ]
       const selectionMenu = nativeMessageMenu(
         {
@@ -1227,6 +1240,21 @@ export function MailWorkspace({
     } catch {
       setProblem(`Could not remove that email from ${name}. Try again.`)
     }
+  }
+  /** For mail that programs send. A person's mail isn't something to clear out. */
+  function clearMenu(message: NativeMessage): ContextMenuEntry[] {
+    const address = smartSender(message)
+    if (!senders.available || !address || !message.smartCategory) return []
+    if (message.smartCategory === 'people') return []
+    const name = message.from?.[0]?.name || address
+    return [
+      { separator: true },
+      {
+        label: 'Clear out this sender…',
+        icon: <Archive size={14} />,
+        onSelect: () => setClearingSender({ address, name }),
+      },
+    ]
   }
   function trackMenu(message: NativeMessage): ContextMenuEntry[] {
     if (provider !== 'gmail' || !threadKeyOf(message.threadId)) return []
@@ -1989,6 +2017,7 @@ export function MailWorkspace({
         ),
         ...(opened ? trackMenu(opened) : []),
         ...(selectedItem ? senderMenu(selectedItem) : []),
+        ...(selectedItem ? clearMenu(selectedItem) : []),
         ...(unsubscribeTarget
           ? [
               { separator: true as const },
@@ -2470,6 +2499,17 @@ export function MailWorkspace({
                 accountName={managed.name || 'this account'}
                 accountPicker={accountPicker}
                 cleanup={cleanupEnabled ? managedCleanup : undefined}
+                senders={
+                  senders.available
+                    ? (views) => (
+                        <SendersView
+                          senders={senders}
+                          views={views}
+                          close={() => navigation.closePanel()}
+                        />
+                      )
+                    : undefined
+                }
                 close={() => navigation.closePanel()}
                 compose={
                   canCompose
@@ -2892,6 +2932,14 @@ export function MailWorkspace({
               />
             ))
         ))}
+      {clearingSender && senders.available && (
+        <ClearSenderDialog
+          key={clearingSender.address}
+          sender={clearingSender}
+          senders={senders}
+          close={() => setClearingSender(undefined)}
+        />
+      )}
       {messageDialog?.accountId === accountId &&
         messageDialog.emailId === selected &&
         message.value &&

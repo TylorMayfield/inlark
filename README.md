@@ -50,6 +50,9 @@ directly.
 - Set local follow-up reminders that return to the top of the inbox when due.
 - Unsubscribe in one click when Gmail provides enough evidence that the sender
   supports it, without opening a web page.
+- See who fills your Gmail inbox in Contacts → Senders, and clear a sender out in
+  one go: archive everything from them, unsubscribe, and keep new mail out of the
+  inbox while inlark is open. Starred mail stays, and archiving can be undone.
 - Schedule Gmail messages on macOS or Linux. The queue stays on this device;
   overdue messages send after you reopen the app and reconnect Gmail.
 - Manage Contacts before or after signing into mail. The local address book

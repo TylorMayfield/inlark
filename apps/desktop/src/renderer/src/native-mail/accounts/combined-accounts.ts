@@ -97,7 +97,7 @@ export function combineMailAccounts(
   accounts: readonly NativeAccount[],
   cache: NativeMailCache,
 ): NativeMailServices {
-  const { gmail, drafts, schedule, followUp, projects, cleanup } = services
+  const { gmail, drafts, schedule, followUp, projects, cleanup, senders } = services
   const members = accounts.map(({ id }) => id)
   const { client: queries } = cache
 
@@ -423,6 +423,12 @@ export function combineMailAccounts(
     ...services,
     accounts,
     gmail: client,
+    // These name a real account. Lists asked for before mail left must not come back after it.
+    senders: senders && {
+      ...senders,
+      clear: (accountId, sender) => changing(accountId, () => senders.clear(accountId, sender)),
+      tick: (accountId) => changing(accountId, () => senders.tick(accountId)),
+    },
     // Each account keeps its own drafts, so these always name a real account.
     drafts: {
       ...drafts,

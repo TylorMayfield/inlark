@@ -18,6 +18,7 @@ import type {
   NativeList,
   NativeMailClient,
   NativeScheduleStore,
+  NativeSenderStore,
   NativeSend,
   NativeSession,
   ScheduledEntry,
@@ -152,6 +153,18 @@ export function nativeGmailFollowUp(invoke: Invoke): NativeFollowUpStore {
       invoke<string>('gmail_followup_resolve', { accountId, id }),
     check: (accountId: string, id: string) =>
       invoke<FollowUp[]>('gmail_followup_check', { accountId, id }),
+  }
+}
+
+export function nativeGmailSenders(invoke: Invoke): NativeSenderStore {
+  return {
+    scan: (accountId, sender) =>
+      invoke('gmail_senders_scan', { accountId, ...(sender ? { sender } : {}) }),
+    clear: (accountId, sender) => invoke('gmail_senders_clear', { accountId, sender }),
+    keptOut: (accountId) => invoke('gmail_senders_kept_out', { accountId }),
+    keepOut: (accountId, sender) => invoke('gmail_senders_keep_out', { accountId, sender }),
+    letIn: (accountId, sender) => invoke('gmail_senders_let_in', { accountId, sender }),
+    tick: (accountId) => invoke('gmail_senders_tick', { accountId }),
   }
 }
 

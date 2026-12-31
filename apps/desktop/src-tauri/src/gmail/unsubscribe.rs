@@ -11,7 +11,7 @@ const MAX_LIST_VALUE_BYTES: usize = 4096;
 
 #[derive(Serialize)]
 pub struct UnsubscribeInfo {
-    host: String,
+    pub(super) host: String,
 }
 
 pub(super) fn info(headers: &[u8]) -> Option<UnsubscribeInfo> {

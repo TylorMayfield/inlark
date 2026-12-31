@@ -13,7 +13,7 @@ pub use followup_mail::{
 mod threads;
 pub use threads::{conversation, project_resolve_thread, project_thread_key, Conversation};
 mod gmail_actions;
-pub use gmail_actions::{archive, set_read, set_starred, trash, undo_move, UndoReceipt};
+pub use gmail_actions::{archive, set_read, set_starred, trash, undo_move, Cleared, UndoReceipt};
 mod subscriptions;
 mod unsubscribe;
 pub use subscriptions::{checked_list_target, scan_subscriptions, Subscription};
@@ -25,6 +25,10 @@ pub use unsubscribe::{
 #[path = "gmail_cleanup.rs"]
 mod cleanup;
 pub use cleanup::{cleanup_sender, run_cleanup, CleanupRule, MAX_CLEANUP_RULES};
+
+#[path = "gmail_senders.rs"]
+mod senders;
+pub use senders::{archive_kept_out, clear_sender, scan_senders, KeptOut, Sender, MAX_KEPT_OUT};
 
 const USER_IDENTITY: &str = "gmail";
 const IMAP_HOST: &str = "imap.gmail.com";

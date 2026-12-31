@@ -236,6 +236,31 @@ export interface NativeFollowUpStore {
   check(accountId: string, id: string): Promise<FollowUp[]>
 }
 
+/** One sender's mail in an account's inbox. Starred mail isn't counted, because it always stays. */
+export type SenderMail = {
+  address: string
+  name?: string | null
+  total: number
+  unread: number
+  latestAt: number
+  /** The email whose verified unsubscribe action `host` answers. */
+  emailId?: string | null
+  host?: string | null
+}
+/** A sender whose mail is archived as it arrives, from this time on. */
+export type KeptOut = { sender: string; since: number }
+export interface NativeSenderStore {
+  /** The senders with the most mail in the inbox, or just the one asked about. */
+  scan(accountId: string, sender?: string): Promise<SenderMail[]>
+  /** Archives everything from one sender. `left` is what couldn't be confirmed. */
+  clear(accountId: string, sender: string): Promise<{ receipt: UndoReceipt | null; left: number }>
+  keptOut(accountId: string): Promise<KeptOut[]>
+  keepOut(accountId: string, sender: string): Promise<KeptOut[]>
+  letIn(accountId: string, sender: string): Promise<KeptOut[]>
+  /** Archives new mail from the senders kept out, and says how much there was. */
+  tick(accountId: string): Promise<number>
+}
+
 /** People saved on this device. */
 export interface NativePeople {
   list(): Promise<NativeAddress[]>
@@ -268,6 +293,7 @@ export interface NativeMailServices {
   schedule: NativeScheduleStore
   followUp: NativeFollowUpStore
   people?: NativePeople
+  senders?: NativeSenderStore
   /** These two fall back to the desktop's own commands. */
   projects?: NativeProjectStore
   cleanup?: Invoke
