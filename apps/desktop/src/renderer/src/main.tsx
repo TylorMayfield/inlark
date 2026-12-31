@@ -6,6 +6,8 @@ import { isTauriPreview } from './tauri-build'
 import { CodexControls } from './CodexControls'
 import { createLocalToolServices } from './local-tools/services'
 import { LocalToolsProvider } from './local-tools/runtime'
+import { createSpotifyServices } from './spotify/services'
+import { SpotifyProvider } from './spotify/runtime'
 import { createStorageServices } from './storage/services'
 import { StorageProvider } from './storage/runtime'
 import { createDockerServices } from './docker/services'
@@ -58,6 +60,7 @@ const JmapWorkspace = React.lazy(() =>
 )
 const localToolServices = createLocalToolServices(invoke, isTauri())
 const storageServices = createStorageServices(invoke, isTauri())
+const spotifyServices = createSpotifyServices(invoke)
 const jiraServices = createJiraServices(invoke, (receive) => new Channel(receive))
 const notesServices = createNotesServices(invoke, (receive) => new Channel(receive), convertFileSrc)
 const zephyrServices = createZephyrServices(invoke)
@@ -78,7 +81,9 @@ function DesktopRoot() {
                 <JiraProvider services={jiraServices}>
                   <ZephyrProvider services={zephyrServices}>
                     <NotesProvider services={notesServices}>
-                      <JmapWorkspace back={() => setLive(false)} />
+                      <SpotifyProvider services={spotifyServices}>
+                        <JmapWorkspace back={() => setLive(false)} />
+                      </SpotifyProvider>
                     </NotesProvider>
                   </ZephyrProvider>
                 </JiraProvider>

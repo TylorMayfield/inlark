@@ -71,6 +71,10 @@ import {
   Minus as MinusGlyph,
   Monitor as MonitorGlyph,
   Moon as MoonGlyph,
+  MusicNote03Icon as MusicNoteGlyph,
+  NextIcon as SkipForwardGlyph,
+  PauseIcon as PauseGlyph,
+  PreviousIcon as SkipBackGlyph,
   MoreHorizontal as MoreHorizontalGlyph,
   PanelLeftClose as PanelLeftCloseGlyph,
   PanelLeftOpen as PanelLeftOpenGlyph,
@@ -203,6 +207,7 @@ export const MailForward = icon(MailForwardGlyph)
 export const Minus = icon(MinusGlyph)
 export const Monitor = icon(MonitorGlyph)
 export const Moon = icon(MoonGlyph)
+export const MusicNote = icon(MusicNoteGlyph)
 export const MoreHorizontal = icon(MoreHorizontalGlyph)
 // The set draws the arrow for the panel's state; these are named for what pressing them does.
 export const PanelLeftClose = icon(PanelLeftOpenGlyph)
@@ -211,6 +216,7 @@ export const BulletList = icon(BulletListGlyph)
 export const Paperclip = icon(PaperclipGlyph)
 export const PenLine = icon(PenLineGlyph)
 export const PencilEdit = icon(PencilEditGlyph)
+export const Pause = icon(PauseGlyph)
 export const Pin = icon(PinGlyph)
 export const Play = icon(PlayGlyph)
 export const Plus = icon(PlusGlyph)
@@ -229,6 +235,8 @@ export const ShieldKey = icon(ShieldKeyGlyph)
 export const ShieldX = icon(ShieldXGlyph)
 export const Shuffle = icon(ShuffleGlyph)
 export const Signature = icon(SignatureGlyph)
+export const SkipBack = icon(SkipBackGlyph)
+export const SkipForward = icon(SkipForwardGlyph)
 export const SlidersHorizontal = icon(SlidersHorizontalGlyph)
 export const Sparkles = icon(SparklesGlyph)
 export const Square = icon(SquareGlyph)

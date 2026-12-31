@@ -13,6 +13,8 @@ mod docker_commands;
 mod local_process;
 mod local_tool_commands;
 mod local_tools;
+mod spotify;
+mod spotify_commands;
 mod storage;
 mod storage_commands;
 mod subscription_commands;
@@ -135,6 +137,10 @@ fn main() {
             docker_commands::docker_container_action,
             docker_commands::docker_container_logs,
             docker_commands::docker_open_desktop,
+            spotify_commands::spotify_installed,
+            spotify_commands::spotify_player,
+            spotify_commands::spotify_control,
+            spotify_commands::spotify_permissions,
             storage_commands::storage_locations,
             storage_commands::storage_scan_start,
             storage_commands::storage_scan_status,

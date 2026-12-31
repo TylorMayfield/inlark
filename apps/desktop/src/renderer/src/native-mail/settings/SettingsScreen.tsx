@@ -13,6 +13,7 @@ import { useCodexControls } from '../../CodexControls'
 import { JiraSettings } from '../../jira/JiraSettings'
 import { NotesSettings } from '../../notes/NotesSettings'
 import { ZephyrSettings } from '../../zephyr/ZephyrSettings'
+import { SpotifySettings } from '../../spotify/SpotifySettings'
 import { LocalToolsSettings } from '../../local-tools/LocalToolsSettings'
 import { DockerManager } from '../../docker/DockerManager'
 import { StorageSettings } from '../../storage/StorageSettings'
@@ -356,6 +357,7 @@ export function SettingsScreen({
               <NotesSettings />
               <JiraSettings />
               <ZephyrSettings />
+              <SpotifySettings />
             </div>
           )}
           {section === 'tools' && <LocalToolsSettings manageDocker={() => navigate('docker')} />}

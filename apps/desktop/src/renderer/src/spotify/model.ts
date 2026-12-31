@@ -1,0 +1,26 @@
+import type { SpotifyAction, SpotifyState, SpotifyTrack } from './contracts'
+
+/** How long until Spotify is worth asking again, in milliseconds. */
+export function nextLook(player: SpotifyState | undefined) {
+  if (!player || player.state === 'closed') return 10_000
+  // Coming back to the window looks again, which is when either of these can have changed.
+  if (player.state !== 'open') return false
+  const left = player.track ? (player.track.duration - player.position) * 1000 : 0
+  // The next song shows up as it starts, rather than up to five seconds into it.
+  return player.playing && left > 0 ? Math.min(5_000, Math.max(1_000, left + 400)) : 5_000
+}
+
+/** What the player shows while Spotify is still answering. */
+export function expected(player: SpotifyState | undefined, action: SpotifyAction) {
+  if (player?.state !== 'open') return player
+  if (action === 'play') return { ...player, playing: true }
+  if (action === 'pause') return { ...player, playing: false }
+  if (action === 'shuffle') return { ...player, shuffling: !player.shuffling }
+  return player
+}
+
+/** The web address of a song or episode, which opens for anyone it is sent to. */
+export function trackLink(track: SpotifyTrack) {
+  const [, kind, id] = /^spotify:(track|episode):([A-Za-z0-9]+)$/.exec(track.id) ?? []
+  return kind ? `https://open.spotify.com/${kind}/${id}` : undefined
+}

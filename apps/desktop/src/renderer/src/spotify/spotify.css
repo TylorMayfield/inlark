@@ -1,0 +1,25 @@
+/* Moves on its own between looks at Spotify, without redrawing the sidebar every second. */
+.spotify-progress {
+  position: absolute;
+  inset: -1px 0 auto;
+  height: 1px;
+  background: var(--muted);
+  transform: scaleX(var(--spotify-at));
+  transform-origin: left;
+  animation: spotify-progress linear both;
+}
+
+@keyframes spotify-progress {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spotify-progress {
+    animation: none;
+  }
+}
