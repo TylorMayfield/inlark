@@ -361,11 +361,8 @@ fn remaining<T: Read + Write>(
         .collect::<Vec<_>>();
     if !missing.is_empty() {
         // Disappearance alone is insufficient: another client may have moved the mail.
-        let destination = match &prepared.trash {
-            Some(trash) => trash.clone(),
-            None => archive_folder(imap)?,
-        };
-        imap.examine(&destination).map_err(|_| RECOVERY_READ)?;
+        let destination = prepared.destination.as_deref().ok_or(RECOVERY_PENDING)?;
+        imap.examine(destination).map_err(|_| RECOVERY_READ)?;
         verify_destination(imap, &missing, matches!(prepared.action, Action::Archive))?;
         if !pending.is_empty() {
             select_source(imap, prepared)?;
@@ -374,7 +371,7 @@ fn remaining<T: Read + Write>(
     Ok(pending)
 }
 
-fn archive_folder<T: Read + Write>(imap: &mut imap::Session<T>) -> Result<String> {
+pub(super) fn archive_folder<T: Read + Write>(imap: &mut imap::Session<T>) -> Result<String> {
     special_folder(imap, "archive")
 }
 
@@ -459,7 +456,11 @@ mod tests {
             } else {
                 vec![(501, 8001)]
             },
-            trash: matches!(action, Action::Trash).then(|| "[Gmail]/Trash".into()),
+            destination: match action {
+                Action::Archive => Some("[Gmail]/All Mail".into()),
+                Action::Trash => Some("[Gmail]/Trash".into()),
+                Action::SetRead(_) | Action::SetStarred(_) => None,
+            },
         }
     }
 
@@ -857,10 +858,9 @@ mod tests {
         let (mut imap, commands) = fixture(
             "* OK [UIDVALIDITY 42]\r\na2 OK [READ-WRITE] SELECT\r\n\
              * SEARCH\r\na3 OK SEARCH\r\n\
-             * LIST (\\All) \"/\" \"[Gmail]/All Mail\"\r\na4 OK LIST\r\n\
-             * OK [UIDVALIDITY 77]\r\na5 OK [READ-ONLY] EXAMINE\r\n\
-             * SEARCH 901\r\na6 OK SEARCH\r\n\
-             * 1 FETCH (UID 901 FLAGS () X-GM-THRID 900 X-GM-MSGID 8001)\r\na7 OK FETCH\r\n",
+             * OK [UIDVALIDITY 77]\r\na4 OK [READ-ONLY] EXAMINE\r\n\
+             * SEARCH 901\r\na5 OK SEARCH\r\n\
+             * 1 FETCH (UID 901 FLAGS () X-GM-THRID 900 X-GM-MSGID 8001)\r\na6 OK FETCH\r\n",
         );
         assert_eq!(
             remaining(&mut imap, &change(Action::Archive, false)),
@@ -868,7 +868,7 @@ mod tests {
         );
         let sent = wire(&commands);
         assert!(sent.contains("UID SEARCH X-GM-MSGID 8001 X-GM-RAW \"-in:inbox\""));
-        assert!(!sent.contains("UID STORE"));
+        assert!(!sent.contains("UID MOVE"));
     }
 
     #[test]

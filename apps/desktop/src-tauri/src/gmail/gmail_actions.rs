@@ -30,17 +30,20 @@ impl Action {
         Ok(())
     }
 
-    fn command(self, uids: &str, trash: Option<&str>) -> Result<String> {
+    fn command(self, uids: &str, destination: Option<&str>) -> Result<String> {
         let operation = match self {
             Self::SetRead(true) => r"+FLAGS.SILENT (\Seen)",
             Self::SetRead(false) => r"-FLAGS.SILENT (\Seen)",
             Self::SetStarred(true) => r"+FLAGS.SILENT (\Flagged)",
             Self::SetStarred(false) => r"-FLAGS.SILENT (\Flagged)",
-            // Explicitly remove only Gmail's Inbox label. IMAP deletion and
-            // expunge settings can otherwise change where a message ends up.
-            Self::Archive => r#"-X-GM-LABELS.SILENT ("\\Inbox")"#,
-            Self::Trash => {
-                let destination = trash.ok_or("Gmail Trash is not available.")?;
+            // Moving from the Inbox to All Mail is how Gmail archives over IMAP: only
+            // the Inbox label goes. Do not go back to removing the label with STORE
+            // while the Inbox is open: mail archived that way stayed in the Inbox.
+            Self::Archive | Self::Trash => {
+                let destination = destination.ok_or(match self {
+                    Self::Archive => "Gmail All Mail is not available over IMAP.",
+                    _ => "Gmail Trash is not available.",
+                })?;
                 let quoted = destination.replace('\\', "\\\\").replace('"', "\\\"");
                 return Ok(format!("UID MOVE {uids} \"{quoted}\""));
             }
@@ -110,7 +113,8 @@ struct PreparedChange {
     action: Action,
     uids: Vec<u32>,
     message_ids: Vec<(u32, u64)>,
-    trash: Option<String>,
+    /// Where archived or trashed mail goes. Flag changes have none.
+    destination: Option<String>,
 }
 
 fn store_for_session<T: Read + Write>(
@@ -172,8 +176,13 @@ fn prepare<T: Read + Write>(
         if matches!(action, Action::Trash) && !capabilities.has_str("MOVE") {
             return Err("Gmail did not advertise safe Trash moves. No mail was moved.");
         }
+        if matches!(action, Action::Archive) && !capabilities.has_str("MOVE") {
+            return Err("Gmail did not advertise safe archiving. No mail was moved.");
+        }
     }
-    let trash = if matches!(action, Action::Trash) {
+    let destination = if matches!(action, Action::Archive) {
+        Some(retry::archive_folder(imap)?)
+    } else if matches!(action, Action::Trash) {
         let folders = imap
             .list(None, Some("*"))
             .map_err(|_| "Could not locate Gmail Trash.")?;
@@ -228,7 +237,7 @@ fn prepare<T: Read + Write>(
         action,
         uids,
         message_ids,
-        trash,
+        destination,
     })
 }
 
@@ -248,7 +257,9 @@ fn write_and_verify<T: Read + Write>(
         .join(",");
     perform_store(
         imap,
-        &prepared.action.command(&set, prepared.trash.as_deref())?,
+        &prepared
+            .action
+            .command(&set, prepared.destination.as_deref())?,
     )?;
     match prepared.action {
         Action::SetRead(_) | Action::SetStarred(_) => {
@@ -529,27 +540,29 @@ mod tests {
             "* 2 FETCH (UID 502 FLAGS (\\Draft) X-GM-THRID 900 X-GM-MSGID 8002)\r\n",
         ] {
             let (mut imap, commands) = fixture(&format!(
-                "* CAPABILITY IMAP4rev1 X-GM-EXT-1\r\na2 OK CAPABILITY\r\n\
-                 * OK [UIDVALIDITY 42]\r\na3 OK [READ-WRITE] SELECT\r\n\
-                 * SEARCH 501\r\na4 OK SEARCH\r\n\
-                 * 1 FETCH (UID 501 FLAGS () X-GM-THRID 900 X-GM-MSGID 8001)\r\na5 OK FETCH\r\n\
-                 * SEARCH 501 502\r\na6 OK SEARCH\r\n\
-                 * 1 FETCH (UID 501 FLAGS () X-GM-THRID 900 X-GM-MSGID 8001)\r\n{member}a7 OK FETCH\r\n",
+                "* CAPABILITY IMAP4rev1 X-GM-EXT-1 MOVE\r\na2 OK CAPABILITY\r\n\
+                 * LIST (\\All) \"/\" \"[Gmail]/All Mail\"\r\na3 OK LIST\r\n\
+                 * OK [UIDVALIDITY 42]\r\na4 OK [READ-WRITE] SELECT\r\n\
+                 * SEARCH 501\r\na5 OK SEARCH\r\n\
+                 * 1 FETCH (UID 501 FLAGS () X-GM-THRID 900 X-GM-MSGID 8001)\r\na6 OK FETCH\r\n\
+                 * SEARCH 501 502\r\na7 OK SEARCH\r\n\
+                 * 1 FETCH (UID 501 FLAGS () X-GM-THRID 900 X-GM-MSGID 8001)\r\n{member}a8 OK FETCH\r\n",
             ));
             assert!(apply(&mut imap, "INBOX", 42, 501, Action::Archive, true, store).is_err());
-            assert!(!wire(&commands).contains("UID STORE"));
+            assert!(!wire(&commands).contains("UID MOVE"));
         }
     }
 
     #[test]
-    fn archive_removes_only_inbox_without_copy_delete_or_expunge() {
+    fn archive_moves_once_from_inbox_to_advertised_all_mail_and_checks_removal() {
         let (mut imap, commands) = fixture(
-            "* CAPABILITY IMAP4rev1 X-GM-EXT-1\r\na2 OK CAPABILITY\r\n\
-             * 1 EXISTS\r\n* OK [UIDVALIDITY 42]\r\na3 OK [READ-WRITE] SELECT\r\n\
-             * SEARCH 501\r\na4 OK SEARCH\r\n\
-             * 1 FETCH (UID 501 FLAGS () X-GM-THRID 900 X-GM-MSGID 8001)\r\na5 OK FETCH\r\n\
-             * 1 EXPUNGE\r\na6 OK STORE\r\n\
-             * SEARCH\r\na7 OK SEARCH\r\n",
+            "* CAPABILITY IMAP4rev1 X-GM-EXT-1 MOVE\r\na2 OK CAPABILITY\r\n\
+             * LIST (\\HasNoChildren \\All) \"/\" \"[Gmail]/Tous les messages\"\r\na3 OK LIST\r\n\
+             * 1 EXISTS\r\n* OK [UIDVALIDITY 42]\r\na4 OK [READ-WRITE] SELECT\r\n\
+             * SEARCH 501\r\na5 OK SEARCH\r\n\
+             * 1 FETCH (UID 501 FLAGS () X-GM-THRID 900 X-GM-MSGID 8001)\r\na6 OK FETCH\r\n\
+             * 1 EXPUNGE\r\na7 OK MOVE\r\n\
+             * SEARCH\r\na8 OK SEARCH\r\n",
         );
         assert_eq!(
             apply(&mut imap, "INBOX", 42, 501, Action::Archive, false, store),
@@ -557,9 +570,10 @@ mod tests {
         );
         let sent = wire(&commands);
         assert!(sent.contains(r#"SELECT "INBOX""#));
-        assert!(sent.contains(r#"UID STORE 501 -X-GM-LABELS.SILENT ("\\Inbox")"#));
+        assert_eq!(sent.matches("UID MOVE").count(), 1);
+        assert!(sent.contains("UID MOVE 501 \"[Gmail]/Tous les messages\""));
         assert_eq!(sent.matches("UID SEARCH UID 501").count(), 2);
-        for forbidden in ["COPY", "MOVE", "TRASH", "CLOSE", "EXPUNGE", "\\Deleted"] {
+        for forbidden in ["STORE", "COPY", "CLOSE", "EXPUNGE", "\\Deleted"] {
             assert!(!sent.contains(forbidden));
         }
     }
@@ -610,19 +624,27 @@ mod tests {
     }
 
     #[test]
-    fn archive_requires_gmail_capability_and_verifies_removal() {
-        let (mut imap, commands) = fixture("* CAPABILITY IMAP4rev1\r\na2 OK CAPABILITY\r\n");
-        assert!(apply(&mut imap, "INBOX", 42, 501, Action::Archive, false, store).is_err());
-        assert!(!wire(&commands).contains("UID STORE"));
+    fn archive_requires_gmail_moves_and_all_mail_and_verifies_removal() {
+        for answers in [
+            "* CAPABILITY IMAP4rev1 MOVE\r\na2 OK CAPABILITY\r\n",
+            "* CAPABILITY IMAP4rev1 X-GM-EXT-1\r\na2 OK CAPABILITY\r\n",
+            "* CAPABILITY IMAP4rev1 X-GM-EXT-1 MOVE\r\na2 OK CAPABILITY\r\na3 OK LIST\r\n",
+        ] {
+            let (mut imap, commands) = fixture(answers);
+            assert!(apply(&mut imap, "INBOX", 42, 501, Action::Archive, false, store).is_err());
+            assert!(!wire(&commands).contains("SELECT"));
+            assert!(!wire(&commands).contains("UID MOVE"));
+        }
         let (mut imap, commands) = fixture(
-            "* CAPABILITY IMAP4rev1 X-GM-EXT-1\r\na2 OK CAPABILITY\r\n\
-             * OK [UIDVALIDITY 42]\r\na3 OK [READ-WRITE] SELECT\r\n\
-             * SEARCH 501\r\na4 OK SEARCH\r\n\
-             * 1 FETCH (UID 501 FLAGS () X-GM-THRID 900 X-GM-MSGID 8001)\r\na5 OK FETCH\r\n\
-             a6 OK STORE\r\n* SEARCH 501\r\na7 OK SEARCH\r\n",
+            "* CAPABILITY IMAP4rev1 X-GM-EXT-1 MOVE\r\na2 OK CAPABILITY\r\n\
+             * LIST (\\All) \"/\" \"[Gmail]/All Mail\"\r\na3 OK LIST\r\n\
+             * OK [UIDVALIDITY 42]\r\na4 OK [READ-WRITE] SELECT\r\n\
+             * SEARCH 501\r\na5 OK SEARCH\r\n\
+             * 1 FETCH (UID 501 FLAGS () X-GM-THRID 900 X-GM-MSGID 8001)\r\na6 OK FETCH\r\n\
+             a7 OK MOVE\r\n* SEARCH 501\r\na8 OK SEARCH\r\n",
         );
         assert!(apply(&mut imap, "INBOX", 42, 501, Action::Archive, false, store).is_err());
-        assert_eq!(wire(&commands).matches("UID STORE").count(), 1);
+        assert_eq!(wire(&commands).matches("UID MOVE").count(), 1);
     }
 
     #[test]
