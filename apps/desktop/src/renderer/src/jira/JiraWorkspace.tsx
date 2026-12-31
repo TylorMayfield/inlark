@@ -272,6 +272,7 @@ function Tickets({
           s: 'status',
           w: 'watch',
           o: 'open',
+          u: 'copy',
           i: 'assign',
           c: 'comment',
           l: 'link',

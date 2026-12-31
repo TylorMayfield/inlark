@@ -1,15 +1,18 @@
 import { Avatar, Button, Dropdown, IconButton, MenuItem, Notice } from '@inlark/ui'
 import {
   ArrowLeft,
+  Check,
   ChevronDown,
   ExternalLink,
   Eye,
+  Link2,
   LockKeyhole,
   Package,
   UserRound,
 } from '@inlark/ui/icons'
 import { useMutation } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState, type ComponentProps } from 'react'
+import { copyContextText } from '../ContextMenus'
 import { LoadingState } from '../LoadingStates'
 import { longDate, shortDate } from '../mail-date'
 import type { JiraAccount, JiraPerson, JiraTicket, JiraTicketDetail } from './contracts'
@@ -104,6 +107,7 @@ export function TicketView({
               <Eye size={14} aria-hidden />
               {watching ? 'Watching' : 'Watch'}
             </Button>
+            <CopyLink key={ticket.key} url={ticket.url} />
             <IconButton
               label="Open in browser (O)"
               data-jira-action="open"
@@ -205,6 +209,41 @@ export function TicketView({
   function openUrlInBrowser(url: string) {
     void services.open(url).catch(() => setProblem('Could not open this in your browser.'))
   }
+}
+
+/** Copies the ticket's address in Jira, to send to someone. */
+function CopyLink({ url }: { url: string }) {
+  const [copy, setCopy] = useState<'done' | 'failed'>()
+  useEffect(() => {
+    if (!copy) return
+    const timer = setTimeout(() => setCopy(undefined), 1500)
+    return () => clearTimeout(timer)
+  }, [copy])
+  return (
+    <>
+      <IconButton
+        label={
+          copy === 'done'
+            ? 'Link copied'
+            : copy === 'failed'
+              ? 'Couldn’t copy. Try again'
+              : 'Copy link (U)'
+        }
+        data-jira-action="copy"
+        onClick={() =>
+          void copyContextText(url).then(
+            () => setCopy('done'),
+            () => setCopy('failed'),
+          )
+        }
+      >
+        {copy === 'done' ? <Check size={15} aria-hidden /> : <Link2 size={15} aria-hidden />}
+      </IconButton>
+      <span role="status" className="sr-only">
+        {copy === 'done' ? 'Link copied' : copy === 'failed' ? 'Couldn’t copy the link' : ''}
+      </span>
+    </>
+  )
 }
 
 /** Whether this long has passed since `key` was opened. */
