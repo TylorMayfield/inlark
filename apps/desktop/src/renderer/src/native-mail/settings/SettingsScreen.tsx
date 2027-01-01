@@ -6,7 +6,17 @@ import {
 } from '../navigation/WorkspaceSidebar'
 import { Button, Modal } from '@inlark/ui'
 import { Tabs } from '@base-ui/react/tabs'
-import { ArrowLeft, Box, Keyboard, Link2, Mail, Monitor, Plus, Terminal } from '@inlark/ui/icons'
+import {
+  ArrowLeft,
+  Box,
+  Keyboard,
+  Link2,
+  List,
+  Mail,
+  Monitor,
+  Plus,
+  Terminal,
+} from '@inlark/ui/icons'
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { AssistantSettings } from '../../AssistantSettings'
 import { useCodexControls } from '../../CodexControls'
@@ -17,6 +27,7 @@ import { SpotifySettings } from '../../spotify/SpotifySettings'
 import { WeatherSettings } from '../../weather/WeatherSettings'
 import { LocalToolsSettings } from '../../local-tools/LocalToolsSettings'
 import { DockerManager } from '../../docker/DockerManager'
+import { EventLog } from '../../event-log/EventLog'
 import { StorageSettings } from '../../storage/StorageSettings'
 import { ProviderMark } from '../accounts/ProviderMark'
 import type { NativeMailProvider, NativeSession } from '../contracts'
@@ -24,7 +35,15 @@ import './settings.css'
 import { ReadingSettings } from './ReadingSettings'
 
 export type SettingsSection =
-  'accounts' | 'reading' | 'cleanup' | 'shortcuts' | 'integrations' | 'tools' | 'docker' | 'storage'
+  | 'accounts'
+  | 'reading'
+  | 'cleanup'
+  | 'shortcuts'
+  | 'integrations'
+  | 'tools'
+  | 'docker'
+  | 'storage'
+  | 'activity'
 
 const sections = [
   {
@@ -61,6 +80,13 @@ const sections = [
     label: 'Docker',
     icon: Box,
     description: 'Manage containers, images, and the space they use.',
+  },
+  {
+    id: 'activity',
+    group: 'Workspace',
+    label: 'Activity log',
+    icon: List,
+    description: 'What inlark has been doing, and why something didn’t work.',
   },
   {
     id: 'shortcuts',
@@ -366,6 +392,7 @@ export function SettingsScreen({
           {section === 'docker' && (
             <DockerManager tools={() => navigate('tools')} onStatusChange={setDockerStatus} />
           )}
+          {section === 'activity' && <EventLog accounts={session.accounts} />}
           {section === 'shortcuts' && (
             <div className="native-settings-shortcuts">
               {shortcutGroups.map(({ label, items }) => (

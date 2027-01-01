@@ -7,6 +7,7 @@ mod sync;
 mod text;
 
 use super::{connection::GmailState, mailbox::email_location, pool, Result};
+use crate::event_log::{self, Event, State as Outcome};
 use keyring::Entry;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -205,8 +206,9 @@ impl SavedMail {
         }
         let mut more = false;
         for account in accounts {
-            let phase = self.turn(&account);
+            let (phase, problem) = self.turn(&account);
             more |= phase == Phase::Working;
+            self.log(&account, phase, problem);
             self.set_phase(&account, phase);
         }
         if more {
@@ -216,15 +218,50 @@ impl SavedMail {
         }
     }
 
-    fn turn(&self, account: &str) -> Phase {
-        let Ok(removals) = self.state().map(|state| state.removals) else {
-            return Phase::Unavailable;
+    /// Notes how the copy is doing, and nothing while there is nothing new to say.
+    fn log(&self, account: &str, phase: Phase, problem: Option<&'static str>) {
+        let before = self
+            .state()
+            .ok()
+            .and_then(|state| state.phases.get(account).copied());
+        let event = |state| Event::new("search_copy", state).account(account);
+        let progress = || {
+            self.store(account)
+                .and_then(|store| store.progress())
+                .unwrap_or_default()
         };
-        let Ok(store) = self.store(account) else {
-            return Phase::Unavailable;
+        event_log::add(match phase {
+            Phase::Working => {
+                let Progress {
+                    saved, remaining, ..
+                } = progress();
+                event(Outcome::Done)
+                    .routine()
+                    .detail(format!("{saved} emails saved, {remaining} unfinished"))
+            }
+            Phase::Waiting => event(Outcome::Failed).because(problem.unwrap_or(BUSY)),
+            _ if before == Some(phase) => return,
+            Phase::Ready => event(Outcome::Done)
+                .detail(format!("Up to date, {} emails saved", progress().saved)),
+            Phase::Limited => {
+                event(Outcome::Noted).detail("Reached today’s download limit. Continues tomorrow")
+            }
+            Phase::DiskFull => event(Outcome::Failed)
+                .because("Paused, because less than 3 GB of disk space is free."),
+            Phase::Unavailable => event(Outcome::Failed).because(problem.unwrap_or(BUSY)),
+        });
+    }
+
+    fn turn(&self, account: &str) -> (Phase, Option<&'static str>) {
+        let Ok(removals) = self.state().map(|state| state.removals) else {
+            return (Phase::Unavailable, None);
+        };
+        let store = match self.store(account) {
+            Ok(store) => store,
+            Err(problem) => return (Phase::Unavailable, Some(problem)),
         };
         if free_space(&self.0.directory).is_some_and(|free| free < FREE_SPACE) {
-            return Phase::DiskFull;
+            return (Phase::DiskFull, None);
         }
         let stop = || {
             self.state()
@@ -242,10 +279,10 @@ impl SavedMail {
             stop: &stop,
         };
         match sync::turn(&mailbox, &store, &pace) {
-            Ok(Turn::Done) => Phase::Ready,
-            Ok(Turn::More | Turn::Stopped) => Phase::Working,
-            Ok(Turn::Limited) => Phase::Limited,
-            Err(_) => Phase::Waiting,
+            Ok(Turn::Done) => (Phase::Ready, None),
+            Ok(Turn::More | Turn::Stopped) => (Phase::Working, None),
+            Ok(Turn::Limited) => (Phase::Limited, None),
+            Err(problem) => (Phase::Waiting, Some(problem)),
         }
     }
 

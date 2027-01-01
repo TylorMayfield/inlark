@@ -1,5 +1,5 @@
 //! Gmail MIME part metadata and explicit bounded part retrieval.
-use super::{email_location, mailbox_epoch, GmailState, Result, MAX_BODY};
+use super::{because, email_location, mailbox_epoch, GmailState, Result, MAX_BODY};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use imap_proto::types::{
     BodyContentCommon, BodyContentSinglePart, BodyParams, BodyStructure, ContentEncoding,
@@ -266,7 +266,7 @@ pub(super) fn message_parts<T: Read + Write>(
 ) -> Result<MessageParts> {
     let found = imap
         .uid_fetch(uid.to_string(), "(UID BODYSTRUCTURE)")
-        .map_err(|_| "Gmail could not list this message's MIME parts.")?;
+        .map_err(because("Gmail could not list this message's MIME parts."))?;
     let structure = found
         .iter()
         .find(|value| value.uid == Some(uid))
@@ -360,7 +360,7 @@ fn part_bytes<T: Read + Write>(
     let query = format!("(UID BODY.PEEK[{}]<0.{}>)", part.info.id, maximum + 1);
     let response = imap
         .uid_fetch(uid.to_string(), query)
-        .map_err(|_| "Gmail could not retrieve this message part.")?;
+        .map_err(because("Gmail could not retrieve this message part."))?;
     let section = SectionPath::Part(part.path.clone(), None);
     let content = response
         .iter()
@@ -461,7 +461,7 @@ pub(super) fn read_attachment<T: Read + Write>(
     let (_, name, validity, uid) = email_location(email_id)?;
     let mailbox = imap
         .examine(&name)
-        .map_err(|_| "Gmail could not open that folder.")?;
+        .map_err(because("Gmail could not open that folder."))?;
     if mailbox_epoch(&mailbox)? != validity {
         return Err("The Gmail folder changed; reload before downloading this attachment.");
     }

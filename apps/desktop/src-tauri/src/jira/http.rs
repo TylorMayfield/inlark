@@ -1,4 +1,5 @@
 use super::{Connection, Error, ErrorKind, Result};
+use crate::event_log;
 use reqwest::{blocking::Client, Method};
 use serde_json::Value;
 use std::{io::Read, time::Duration};
@@ -130,6 +131,12 @@ impl Response {
     }
 
     pub fn check(&self) -> Result<()> {
+        self.verdict().inspect_err(|error| {
+            event_log::note_cause(&error.message, format!("HTTP {}", self.status));
+        })
+    }
+
+    fn verdict(&self) -> Result<()> {
         if self.auth_failed || self.status == 401 {
             return Err(Error::new(
                 ErrorKind::SignIn,
@@ -161,7 +168,9 @@ impl Response {
     /// A server error can arrive after the change was made.
     pub fn check_write(&self) -> Result<()> {
         if self.status >= 500 {
-            return Err(unconfirmed());
+            let error = unconfirmed();
+            event_log::note_cause(&error.message, format!("HTTP {}", self.status));
+            return Err(error);
         }
         self.check()
     }
@@ -220,7 +229,11 @@ impl Transport for JiraHttp {
                 )
             }
         };
-        let response = builder.send().map_err(|error| lost(!error.is_connect()))?;
+        let response = builder.send().map_err(|error| {
+            let shown = lost(!error.is_connect());
+            event_log::note_cause(&shown.message, event_log::describe_http(&error));
+            shown
+        })?;
         let status = response.status().as_u16();
         let auth_failed = response
             .headers()

@@ -1,4 +1,5 @@
-import { Channel, invoke, isTauri } from '@tauri-apps/api/core'
+import { Channel, isTauri } from '@tauri-apps/api/core'
+import { invoke } from './event-log/invoke'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AccountOnboarding } from './AccountOnboarding'
 import { useBeforeRestart } from './before-restart'

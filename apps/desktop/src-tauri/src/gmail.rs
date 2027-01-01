@@ -40,6 +40,37 @@ const MAX_QUERY_RESULTS: usize = 200_000;
 type Result<T> = std::result::Result<T, &'static str>;
 type Imap = imap::Session<native_tls::TlsStream<std::net::TcpStream>>;
 
+/// Keeps what was behind an error for the activity log, because the message leaves it out.
+fn because<E: Cause>(message: &'static str) -> impl FnOnce(E) -> &'static str {
+    move |error| {
+        crate::event_log::note_cause(message, error.describe());
+        message
+    }
+}
+
+trait Cause {
+    fn describe(&self) -> String;
+}
+impl Cause for std::io::Error {
+    fn describe(&self) -> String {
+        crate::event_log::describe_io(self)
+    }
+}
+impl Cause for imap::error::Error {
+    fn describe(&self) -> String {
+        use imap::error::Error::*;
+        match self {
+            Io(error) => error.describe(),
+            ConnectionLost => "The connection dropped.".into(),
+            No(answer) => format!("Gmail answered: {}", answer.information),
+            Bad(answer) => format!("Gmail answered: {}", answer.information),
+            Bye(answer) => format!("Gmail hung up: {}", answer.information),
+            // These can quote the answer itself, which may be mail.
+            _ => "Gmail’s answer couldn’t be read.".into(),
+        }
+    }
+}
+
 mod model;
 use model::{Account, Folder, SmartCategory};
 pub use model::{Address, Connected, Email, Folders, Identity, Page, SendOutcome};

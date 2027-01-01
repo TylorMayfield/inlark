@@ -4,7 +4,7 @@ use super::super::files::{self, BodyChoice};
 use super::super::mailbox::{folder_id, folder_role, mailbox_epoch, summary};
 use super::super::pool::Session;
 use super::super::threads::{has_extension, metadata};
-use super::super::Result;
+use super::super::{because, Result};
 use super::store::{Flags, Header, Known, Store, Text};
 use super::text;
 use imap_proto::{
@@ -139,7 +139,7 @@ fn set(uids: &[u32]) -> String {
 fn open(session: &mut Session, archive: &str) -> Result<imap::types::Mailbox> {
     session
         .examine(archive)
-        .map_err(|_| "Gmail could not open All Mail.")
+        .map_err(because("Gmail could not open All Mail."))
 }
 
 fn find_archive(session: &mut Session) -> Result<String> {
@@ -148,7 +148,7 @@ fn find_archive(session: &mut Session) -> Result<String> {
     }
     let names = session
         .list(None, Some("*"))
-        .map_err(|_| "Gmail could not locate All Mail.")?;
+        .map_err(because("Gmail could not locate All Mail."))?;
     let mut all = names
         .iter()
         .filter(|name| folder_role(name.name(), name.attributes()) == Some("archive"));
@@ -207,7 +207,7 @@ fn read_changes(
     let mut search = |query: String| -> Result<Vec<u32>> {
         Ok(session
             .uid_search(query)
-            .map_err(|_| "Gmail could not list your mail.")?
+            .map_err(because("Gmail could not list your mail."))?
             .into_iter()
             .collect())
     };
@@ -248,7 +248,7 @@ fn read_flags(session: &mut Session, last: u32, since: u64) -> Result<Vec<Flags>
         .run_command_and_read_response(format!(
             "UID FETCH 1:{last} (UID FLAGS X-GM-LABELS) (CHANGEDSINCE {since})"
         ))
-        .map_err(|_| ERROR)?;
+        .map_err(because(ERROR))?;
     let mut input = response.as_slice();
     let mut changes = BTreeMap::new();
     while !input.is_empty() {
@@ -304,7 +304,7 @@ fn read_headers(session: &mut Session, archive: &str, uids: &[u32]) -> Result<Ba
     .collect();
     let fetched = session
         .uid_fetch(set, HEADERS)
-        .map_err(|_| "Gmail could not read those message headers.")?;
+        .map_err(because("Gmail could not read those message headers."))?;
     let mut headers = Vec::with_capacity(uids.len());
     let mut bytes = 0;
     for fetch in fetched.iter() {
@@ -338,7 +338,7 @@ fn read_texts(session: &mut Session, archive: &str, uids: &[u32]) -> Result<Batc
     {
         let fetched = session
             .uid_fetch(set(uids), "(UID BODYSTRUCTURE)")
-            .map_err(|_| ERROR)?;
+            .map_err(because(ERROR))?;
         for fetch in fetched.iter() {
             let (Some(uid), Some(structure)) = (fetch.uid, fetch.bodystructure()) else {
                 continue;
@@ -371,7 +371,7 @@ fn read_texts(session: &mut Session, archive: &str, uids: &[u32]) -> Result<Batc
         let uids: Vec<u32> = wanted.iter().map(|(uid, _)| *uid).collect();
         let fetched = session
             .uid_fetch(set(&uids), format!("(UID BODY.PEEK[{section}]<0.{limit}>)"))
-            .map_err(|_| ERROR)?;
+            .map_err(because(ERROR))?;
         for (uid, body) in wanted {
             let path = SectionPath::Part(body.path(), None);
             let Some(payload) = fetched

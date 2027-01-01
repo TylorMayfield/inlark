@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core'
+import { invoke } from '../event-log/invoke'
 import { friendlyError } from '@inlark/core'
 import { useAssistantName } from '../CodexControls'
 import { useRef, useState } from 'react'

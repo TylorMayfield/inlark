@@ -1,5 +1,6 @@
 import { Notice } from '@inlark/ui'
 import { lazy, Suspense, useState, type ComponentType } from 'react'
+import { reportCrash } from './event-log/invoke'
 
 const registered = new Set<() => Promise<unknown>>()
 
@@ -29,6 +30,7 @@ export function lazyScreen<P extends object>(load: () => Promise<ComponentType<P
       (cause: unknown) => {
         // Let the next preload or visit try again.
         pending = undefined
+        reportCrash(cause)
         throw cause
       },
     ))

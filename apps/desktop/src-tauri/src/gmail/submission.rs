@@ -1,8 +1,9 @@
 use super::{
-    files, folder_role, imap_session, require_account, session, valid_username, Address,
+    because, files, folder_role, imap_session, require_account, session, valid_username, Address,
     CredentialsOnly, GmailState, OutboundAttachment, Result, SendOutcome, SMTP_HOST, TIMEOUT,
     USER_IDENTITY,
 };
+use crate::event_log;
 use lettre::{
     message::{header, Mailbox as SmtpMailbox},
     transport::smtp::authentication::Credentials,
@@ -286,6 +287,9 @@ pub fn send_with_id(
     )
 }
 
+const REJECTED: &str = "Gmail explicitly rejected the message. Check the recipients and your account's SMTP permissions.";
+const UNCONFIRMED: &str = "Gmail did not confirm submission. Check Sent before retrying; no automatic retry was performed.";
+
 pub(super) fn send_options(
     state: &GmailState,
     account: &str,
@@ -320,7 +324,16 @@ pub(super) fn send_options(
     if !Arc::ptr_eq(&creds, &session(state, account)?) {
         return Err("The Gmail account changed before sending.");
     }
-    Ok(deliver(&smtp, &msg, |error| error.is_permanent()))
+    Ok(deliver(&smtp, &msg, |error| {
+        let cause = match error.status() {
+            Some(code) => format!("Gmail answered with code {code}."),
+            None if error.is_timeout() => "No answer in time.".into(),
+            None => "The connection dropped.".into(),
+        };
+        event_log::note_cause(REJECTED, cause.as_str());
+        event_log::note_cause(UNCONFIRMED, cause);
+        error.is_permanent()
+    }))
 }
 
 /// Verify the exact RFC Message-ID in an actual Gmail Sent mailbox without
@@ -346,7 +359,7 @@ pub(super) fn sent_contains_id<T: std::io::Read + std::io::Write>(
     }
     let folders = imap
         .list(None, Some("*"))
-        .map_err(|_| "Could not locate Gmail Sent.")?;
+        .map_err(because("Could not locate Gmail Sent."))?;
     let mut sent = folders
         .iter()
         .filter(|name| folder_role(name.name(), name.attributes()) == Some("sent"));
@@ -359,11 +372,11 @@ pub(super) fn sent_contains_id<T: std::io::Read + std::io::Write>(
     let name = name.name().to_owned();
     drop(folders);
     imap.examine(&name)
-        .map_err(|_| "Could not read Gmail Sent.")?;
+        .map_err(because("Could not read Gmail Sent."))?;
     let query = format!(r#"HEADER Message-ID "{message_id}""#);
     let matches = imap
         .uid_search(&query)
-        .map_err(|_| "Could not search Gmail Sent.")?;
+        .map_err(because("Could not search Gmail Sent."))?;
     if matches.len() > 32 {
         return Err("Gmail returned too many potential Sent matches.");
     }
@@ -380,7 +393,7 @@ pub(super) fn sent_contains_id<T: std::io::Read + std::io::Write>(
             &sequence,
             "(UID BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)]<0.4096>)",
         )
-        .map_err(|_| "Could not confirm Gmail Sent headers.")?;
+        .map_err(because("Could not confirm Gmail Sent headers."))?;
     Ok(headers.iter().any(|item| {
         item.uid.is_some_and(|uid| matches.contains(&uid))
             && item.header().is_some_and(|bytes| {
@@ -398,8 +411,13 @@ pub(super) fn deliver<T: Transport>(
     definitive_failure: impl FnOnce(&T::Error) -> bool,
 ) -> SendOutcome {
     match transport.send(message) {
-        Ok(_)=>SendOutcome::Submitted{email_id:None,sent_copy:"unknown"},
-        Err(error) if definitive_failure(&error)=>SendOutcome::Rejected{reason:"Gmail explicitly rejected the message. Check the recipients and your account's SMTP permissions."},
-        Err(_)=>SendOutcome::Uncertain{reason:"Gmail did not confirm submission. Check Sent before retrying; no automatic retry was performed."},
+        Ok(_) => SendOutcome::Submitted {
+            email_id: None,
+            sent_copy: "unknown",
+        },
+        Err(error) if definitive_failure(&error) => SendOutcome::Rejected { reason: REJECTED },
+        Err(_) => SendOutcome::Uncertain {
+            reason: UNCONFIRMED,
+        },
     }
 }

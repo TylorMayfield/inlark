@@ -1,6 +1,6 @@
 import { friendlyError } from '@inlark/core'
 import { Notice } from '@inlark/ui'
-import { invoke } from '@tauri-apps/api/core'
+import { invoke } from './event-log/invoke'
 import {
   ArrowUpRight,
   Check,

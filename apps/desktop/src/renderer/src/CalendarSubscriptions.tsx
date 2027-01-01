@@ -1,5 +1,6 @@
 import { Notice } from '@inlark/ui'
-import { invoke, isTauri } from '@tauri-apps/api/core'
+import { isTauri } from '@tauri-apps/api/core'
+import { invoke } from './event-log/invoke'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { decodeCalendar, type CalendarEvent } from './calendar'
 import type { ParsedFeed } from './calendar-feed-parser'

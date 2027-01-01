@@ -1,6 +1,7 @@
 //! Who fills the Inbox, and clearing one sender out of it.
 //! Nothing here deletes mail: archiving moves it to All Mail.
 use super::{
+    because,
     cleanup::{candidates, cleanup_sender, exact_sender, imap_date, uid_set, DAY},
     gmail_actions::archive_found,
     mailbox_epoch, pool, session,
@@ -81,7 +82,7 @@ fn scan<T: Read + Write>(
 ) -> Result<Vec<Sender>> {
     let mailbox = imap
         .examine("INBOX")
-        .map_err(|_| "Gmail could not open your inbox.")?;
+        .map_err(because("Gmail could not open your inbox."))?;
     let validity = mailbox_epoch(&mailbox)?;
     let mut tallies = HashMap::<String, Tally>::new();
     let mut count = |rows: &imap::types::Fetches| {
@@ -115,14 +116,14 @@ fn scan<T: Read + Write>(
     if let Some(sender) = only {
         let mut uids: Vec<_> = imap
             .uid_search(format!(r#"FROM "{sender}" UNFLAGGED UNDRAFT UNDELETED"#))
-            .map_err(|_| UNREADABLE)?
+            .map_err(because(UNREADABLE))?
             .into_iter()
             .collect();
         uids.sort_unstable();
         for batch in uids.chunks(500) {
             let rows = imap
                 .uid_fetch(uid_set(batch.iter().copied()), COUNT_FIELDS)
-                .map_err(|_| UNREADABLE)?;
+                .map_err(because(UNREADABLE))?;
             count(&rows);
         }
     } else {
@@ -132,7 +133,7 @@ fn scan<T: Read + Write>(
             let start = end.saturating_sub(PER_READ - 1).max(first);
             let rows = imap
                 .fetch(format!("{start}:{end}"), COUNT_FIELDS)
-                .map_err(|_| UNREADABLE)?;
+                .map_err(because(UNREADABLE))?;
             count(&rows);
             end = start - 1;
         }
@@ -160,7 +161,7 @@ fn scan<T: Read + Write>(
     for batch in sampled.chunks(40) {
         let rows = imap
             .uid_fetch(uid_set(batch.iter().copied()), HEADERS)
-            .map_err(|_| UNREADABLE)?;
+            .map_err(because(UNREADABLE))?;
         for row in rows.iter() {
             if let Some(uid) = row.uid {
                 newest.insert(uid, summary(row, &super::folder_id("INBOX"), validity)?);
@@ -217,7 +218,7 @@ fn from_sender<T: Read + Write>(
 ) -> Result<Vec<(u32, u64)>> {
     let found = imap
         .uid_search(format!(r#"FROM "{sender}" UNFLAGGED UNDRAFT UNDELETED"#))
-        .map_err(|_| "Gmail could not find this sender’s mail.")?;
+        .map_err(because("Gmail could not find this sender’s mail."))?;
     // Gmail's search also finds addresses that only contain this one.
     verified(imap, found, |mail| mail.sender == sender)
 }
@@ -281,7 +282,9 @@ fn arrived<T: Read + Write>(
         }
         found.extend(
             imap.uid_search(format!("SINCE {since} UNFLAGGED UNDRAFT UNDELETED {from}"))
-                .map_err(|_| "Gmail could not look for new mail from these senders.")?,
+                .map_err(because(
+                    "Gmail could not look for new mail from these senders.",
+                ))?,
         );
     }
     let mut targets = verified(imap, found, |mail| {

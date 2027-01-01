@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core'
+import { invoke } from './event-log/invoke'
 import type { Invoke } from './native-mail/contracts'
 import { useCallback, useEffect, useRef, useState } from 'react'
 

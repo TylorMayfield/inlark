@@ -1,5 +1,6 @@
 //! The few S3 requests that syncing needs, signed here so that keys never leave this process.
 use super::{store::hex, Error, ErrorKind, Result};
+use crate::event_log;
 use reqwest::{
     blocking::{Body, Client, Response},
     Method, StatusCode,
@@ -344,6 +345,12 @@ fn unreachable() -> Error {
     )
 }
 
+fn lost(error: reqwest::Error) -> Error {
+    let shown = unreachable();
+    event_log::note_cause(&shown.message, event_log::describe_http(&error));
+    shown
+}
+
 fn tag(response: &Response) -> String {
     response
         .headers()
@@ -417,7 +424,7 @@ impl S3 {
         if let Some(body) = body {
             request = request.body(body);
         }
-        request.send().map_err(|_| unreachable())
+        request.send().map_err(lost)
     }
 
     /// Sends it again when the service is busy or the connection dropped. Every request here can be
@@ -443,6 +450,12 @@ impl S3 {
         let mut text = String::new();
         let _ = response.take(64 * 1024).read_to_string(&mut text);
         let problem: Problem = quick_xml::de::from_str(&text).unwrap_or_default();
+        let error = self.explain(status, problem);
+        event_log::note_cause(&error.message, format!("HTTP {}", status.as_u16()));
+        error
+    }
+
+    fn explain(&self, status: StatusCode, problem: Problem) -> Error {
         let bucket = &self.bucket.bucket;
         match problem.code.as_str() {
             "InvalidAccessKeyId" => Error::new(
@@ -497,7 +510,7 @@ impl S3 {
             .head(asked.url("", &[])?)
             .timeout(Duration::from_secs(20))
             .send()
-            .map_err(|_| unreachable())?;
+            .map_err(lost)?;
         if response.status() == StatusCode::NOT_FOUND {
             return Err(Error::new(
                 ErrorKind::SignIn,

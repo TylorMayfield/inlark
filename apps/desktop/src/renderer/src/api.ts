@@ -1,4 +1,5 @@
-import { invoke, isTauri } from '@tauri-apps/api/core'
+import { isTauri } from '@tauri-apps/api/core'
+import { invoke } from './event-log/invoke'
 import type { DesktopMailAPI } from '@inlark/core'
 import { demoAPI } from './demo'
 import { isTauriPreview } from './tauri-build'

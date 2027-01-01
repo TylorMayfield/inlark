@@ -1,0 +1,94 @@
+.event-log {
+  display: grid;
+  gap: 24px;
+}
+.event-log-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.event-log-problems {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-right: auto;
+  color: var(--secondary);
+  font-size: 12px;
+}
+.event-log h3 {
+  margin: 0 0 10px;
+  color: var(--secondary);
+  font-size: 12px;
+  font-weight: 500;
+}
+.event-log-line {
+  display: grid;
+  grid-template-columns: 84px 14px minmax(0, 1fr) auto;
+  gap: 12px;
+  padding: 9px 16px;
+  font-size: 12px;
+  line-height: 1.55;
+}
+.event-log-line :is(time, .event-log-took) {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.event-log-line p {
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: var(--text);
+}
+.event-log-line p > span {
+  color: var(--muted);
+}
+.event-log-line p.event-log-reason {
+  color: var(--secondary);
+}
+.event-log-line p.event-log-cause {
+  color: var(--muted);
+}
+.event-log-state {
+  display: grid;
+  height: 1.55em;
+  place-items: center;
+  color: var(--muted);
+}
+[data-state='done'] > .event-log-state {
+  color: var(--green);
+}
+[data-state='failed'] > .event-log-state {
+  color: var(--red);
+}
+[data-state='retrying'] > .event-log-state {
+  color: var(--text-strong);
+}
+.event-log-fresh {
+  position: sticky;
+  z-index: 1;
+  top: 12px;
+  display: grid;
+  height: 0;
+  justify-items: center;
+}
+.event-log-fresh .button {
+  box-shadow: 0 4px 16px rgb(0 0 0 / 20%);
+}
+.event-log-empty {
+  margin: 0;
+  padding: 36px 24px;
+  color: var(--muted);
+  font-size: 13px;
+  text-align: center;
+}
+@media (max-width: 680px) {
+  .event-log-line {
+    grid-template-columns: 72px 14px minmax(0, 1fr);
+    gap: 8px;
+    padding: 9px 12px;
+  }
+  .event-log-took {
+    grid-column: 3;
+  }
+}

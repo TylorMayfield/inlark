@@ -1,4 +1,5 @@
 use super::{Error, Result};
+use crate::event_log;
 use reqwest::{blocking::Client, Method};
 use serde_json::Value;
 use std::{io::Read, time::Duration};
@@ -33,6 +34,12 @@ pub(super) struct Response {
 
 impl Response {
     pub fn check(&self) -> Result<()> {
+        self.verdict().inspect_err(|error| {
+            event_log::note_cause(error.message(), format!("HTTP {}", self.status));
+        })
+    }
+
+    fn verdict(&self) -> Result<()> {
         match self.status {
             200..=299 => Ok(()),
             401 => Err(Error::Reauthorize),
@@ -99,7 +106,10 @@ impl Transport for GoogleHttp {
         if let Some(etag) = request.etag {
             builder = builder.header("If-Match", etag);
         }
-        let response = builder.send().map_err(|_| Error::Network)?;
+        let response = builder.send().map_err(|error| {
+            event_log::note_cause(Error::Network.message(), event_log::describe_http(&error));
+            Error::Network
+        })?;
         let status = response.status().as_u16();
         const LIMIT: u64 = 4 * 1024 * 1024;
         if response.content_length().is_some_and(|size| size > LIMIT) {

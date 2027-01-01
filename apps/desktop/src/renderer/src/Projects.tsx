@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core'
+import { invoke } from './event-log/invoke'
 import { Folder, Link2, Mail, Plus, Trash2 } from '@inlark/ui/icons'
 import { useEffect, useRef, useState } from 'react'
 import { ContextMenuTarget, Modal, Notice } from '@inlark/ui'

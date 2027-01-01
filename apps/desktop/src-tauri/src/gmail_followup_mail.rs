@@ -1,6 +1,6 @@
 //! Header-only metadata for local reminders; never mutates the Gmail mailbox.
 use super::{
-    email_id, email_location, folder_id, folder_role, imap_session, mailbox_epoch,
+    because, email_id, email_location, folder_id, folder_role, imap_session, mailbox_epoch,
     parsed_addresses, session, valid_message_id, valid_username, Address, GmailState, Result,
 };
 use mailparse::MailHeaderMap;
@@ -51,13 +51,13 @@ fn read_original<T: Read + Write>(
     let (_, folder, validity, uid) = email_location(email)?;
     let mailbox = imap
         .examine(folder)
-        .map_err(|_| "Could not read the original Gmail message.")?;
+        .map_err(because("Could not read the original Gmail message."))?;
     if mailbox_epoch(&mailbox)? != validity {
         return Err("The Gmail folder changed; reload before setting a reminder.");
     }
-    let response = imap
-        .uid_fetch(uid.to_string(), ORIGINAL)
-        .map_err(|_| "Could not read the original Gmail message headers.")?;
+    let response = imap.uid_fetch(uid.to_string(), ORIGINAL).map_err(because(
+        "Could not read the original Gmail message headers.",
+    ))?;
     let found = response
         .iter()
         .find(|record| record.uid == Some(uid))
@@ -140,13 +140,13 @@ fn check_inbox<T: Read + Write>(
     username: &str,
 ) -> Result<bool> {
     imap.examine("INBOX")
-        .map_err(|_| "Could not check Gmail Inbox for replies.")?;
+        .map_err(because("Could not check Gmail Inbox for replies."))?;
     let hits = imap
         .uid_search(format!(
             r#"OR HEADER In-Reply-To "{}" HEADER References "{}""#,
             anchor.message_id, anchor.message_id
         ))
-        .map_err(|_| "Could not search Gmail for matching replies.")?;
+        .map_err(because("Could not search Gmail for matching replies."))?;
     if hits.is_empty() || hits.len() > LIMIT {
         return Ok(false);
     }
@@ -157,7 +157,7 @@ fn check_inbox<T: Read + Write>(
         .join(",");
     let headers = imap
         .uid_fetch(&sequence, CANDIDATE)
-        .map_err(|_| "Could not verify the matching Gmail replies.")?;
+        .map_err(because("Could not verify the matching Gmail replies."))?;
     Ok(headers.iter().any(|record| {
         record.uid.is_some_and(|uid| hits.contains(&uid))
             && record
@@ -232,7 +232,7 @@ fn resolve_all_mail<T: Read + Write>(
 ) -> Result<Option<String>> {
     let names = imap
         .list(None, Some("*"))
-        .map_err(|_| "Could not locate Gmail All Mail.")?;
+        .map_err(because("Could not locate Gmail All Mail."))?;
     let mut all = names
         .iter()
         .filter(|name| folder_role(name.name(), name.attributes()) == Some("archive"));
@@ -245,11 +245,11 @@ fn resolve_all_mail<T: Read + Write>(
     let name = name.name().to_owned();
     let mailbox = imap
         .examine(&name)
-        .map_err(|_| "Could not read Gmail All Mail.")?;
+        .map_err(because("Could not read Gmail All Mail."))?;
     let epoch = mailbox_epoch(&mailbox)?;
     let hits = imap
         .uid_search(format!(r#"HEADER Message-ID "{}""#, anchor.message_id))
-        .map_err(|_| "Could not locate the original Gmail message.")?;
+        .map_err(because("Could not locate the original Gmail message."))?;
     if hits.is_empty() || hits.len() > LIMIT {
         return Ok(None);
     }
@@ -263,7 +263,7 @@ fn resolve_all_mail<T: Read + Write>(
             &sequence,
             "(UID INTERNALDATE BODY.PEEK[HEADER.FIELDS (MESSAGE-ID FROM)]<0.4096>)",
         )
-        .map_err(|_| "Could not verify the original Gmail message.")?;
+        .map_err(because("Could not verify the original Gmail message."))?;
     let mut exact = headers.iter().filter(|record| {
         record.uid.is_some_and(|uid| hits.contains(&uid))
             && record.internal_date().map(|ts| ts.timestamp()) == anchor.original_timestamp

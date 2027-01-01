@@ -1,5 +1,5 @@
 //! Opt-in Inbox retention. The only mutation is UID MOVE to Gmail's advertised Trash.
-use super::{folder_role, imap_session, mailbox_epoch, session, GmailState, Result};
+use super::{because, folder_role, imap_session, mailbox_epoch, session, GmailState, Result};
 use chrono::{DateTime, FixedOffset, Utc};
 use imap_proto::{
     parser::parse_response,
@@ -122,7 +122,7 @@ pub(super) fn candidates<T: Read + Write>(
     let set = uid_set(batch.iter().copied());
     let response = imap.run_command_and_read_response(
         format!("UID FETCH {set} (UID FLAGS INTERNALDATE X-GM-MSGID X-GM-LABELS BODY.PEEK[HEADER.FIELDS (FROM)]<0.8192>)"),
-    ).map_err(|_| "Gmail could not verify cleanup candidate headers.")?;
+    ).map_err(because("Gmail could not verify cleanup candidate headers."))?;
     let mut input = response.as_slice();
     while !input.is_empty() {
         let (rest, row) = parse_response(input)
@@ -205,7 +205,7 @@ fn plan<T: Read + Write>(
         );
         let found = imap
             .uid_search(filter)
-            .map_err(|_| "Gmail could not search for cleanup candidates.")?;
+            .map_err(because("Gmail could not search for cleanup candidates."))?;
         matches.extend(found.into_iter().filter(|&u| u > 0));
     }
     let mut uids: Vec<_> = matches.iter().copied().collect();
@@ -245,13 +245,13 @@ fn apply<T: Read + Write>(
 ) -> Result<usize> {
     let capabilities = imap
         .capabilities()
-        .map_err(|_| "Could not verify Gmail's Trash support.")?;
+        .map_err(because("Could not verify Gmail's Trash support."))?;
     if !capabilities.has_str("MOVE") || !capabilities.has_str("X-GM-EXT-1") {
         return Err("Gmail did not advertise safe Trash moves. No mail was moved.");
     }
     let folders = imap
         .list(None, Some("*"))
-        .map_err(|_| "Could not locate Gmail Trash.")?;
+        .map_err(because("Could not locate Gmail Trash."))?;
     let mut trash = folders.iter().filter(|f| {
         !f.attributes().contains(&NameAttribute::NoSelect)
             && folder_role(f.name(), f.attributes()) == Some("trash")
@@ -268,7 +268,7 @@ fn apply<T: Read + Write>(
     }
     let mailbox = imap
         .select("INBOX")
-        .map_err(|_| "Could not open Gmail Inbox for cleanup.")?;
+        .map_err(because("Could not open Gmail Inbox for cleanup."))?;
     mailbox_epoch(&mailbox)?;
     if mailbox.is_read_only {
         return Err("Gmail Inbox is read-only. No mail was moved.");
@@ -316,7 +316,7 @@ pub fn run_cleanup(
             // with an unknown delivery result are never automatically moved again.
             reserve(targets.iter().map(|(_, id)| *id).collect())?;
             let set = uid_set(targets.iter().map(|(uid, _)| *uid));
-            imap.uid_mv(&set, destination).map_err(|_| "Gmail did not confirm the move. Check Inbox and Trash; those messages will not be retried automatically.")
+            imap.uid_mv(&set, destination).map_err(because("Gmail did not confirm the move. Check Inbox and Trash; those messages will not be retried automatically."))
         },
     );
     if result.is_ok() {

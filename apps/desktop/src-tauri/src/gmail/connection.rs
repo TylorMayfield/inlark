@@ -1,5 +1,5 @@
 use super::credentials::{CredentialStore, SavedLogin, SystemStore};
-use super::{Account, Connected, Imap, Result, IMAP_HOST, TIMEOUT};
+use super::{because, Account, Connected, Imap, Result, IMAP_HOST, TIMEOUT};
 use native_tls::TlsConnector;
 use std::{
     collections::BTreeMap,
@@ -175,15 +175,15 @@ fn tls_stream() -> Result<(native_tls::TlsStream<TcpStream>, Option<TcpStream>)>
     let tls = TlsConnector::new().map_err(|_| "Could not initialize trusted TLS certificates.")?;
     let addresses = (IMAP_HOST, 993)
         .to_socket_addrs()
-        .map_err(|_| "Could not locate Gmail IMAP.")?;
+        .map_err(because("Could not locate Gmail IMAP."))?;
     let tcp = addresses
         .take(3)
         .find_map(|addr| TcpStream::connect_timeout(&addr, Duration::from_secs(5)).ok())
         .ok_or("Could not reach Gmail IMAP.")?;
     tcp.set_read_timeout(Some(TIMEOUT))
-        .map_err(|_| "Could not initialize Gmail IMAP.")?;
+        .map_err(because("Could not initialize Gmail IMAP."))?;
     tcp.set_write_timeout(Some(TIMEOUT))
-        .map_err(|_| "Could not initialize Gmail IMAP.")?;
+        .map_err(because("Could not initialize Gmail IMAP."))?;
     let socket = tcp.try_clone().ok();
     let stream = tls
         .connect(IMAP_HOST, tcp)
@@ -198,7 +198,7 @@ fn sign_in<T: std::io::Read + std::io::Write>(
     let mut client = imap::Client::new(stream);
     client
         .read_greeting()
-        .map_err(|_| "Gmail did not return an IMAP greeting.")?;
+        .map_err(because("Gmail did not return an IMAP greeting."))?;
     finish_imap_login(client, credentials)
 }
 
@@ -305,20 +305,22 @@ pub(super) fn finish_imap_login<T: std::io::Read + std::io::Write>(
                 },
             )
             .map_err(|(error, _)| {
-                if transient_imap_error(&error) {
+                let message = if transient_imap_error(&error) {
                     "Gmail's connection was interrupted during sign-in."
                 } else {
                     "Google rejected Gmail authorization. Sign in with Google again."
-                }
+                };
+                because(message)(error)
             });
     }
     client.login(&credentials.username, &credentials.password)
         .map_err(|(error, _)| {
-            if transient_imap_error(&error) {
+            let message = if transient_imap_error(&error) {
                 "Gmail's connection was interrupted during sign-in."
             } else {
                 "Gmail rejected IMAP sign-in. Check the email, App Password and your account's IMAP policy."
-            }
+            };
+            because(message)(error)
         })
 }
 
@@ -366,9 +368,9 @@ pub fn connect(
 ) -> Result<Connected> {
     connect_checked(state, username, password, remember, |credential| {
         let mut provider = imap_session(credential)?;
-        provider
-            .examine("INBOX")
-            .map_err(|_| "Gmail authenticated, but the Inbox is unavailable.")?;
+        provider.examine("INBOX").map_err(because(
+            "Gmail authenticated, but the Inbox is unavailable.",
+        ))?;
         let _ = provider.logout();
         Ok(())
     })

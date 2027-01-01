@@ -11,6 +11,7 @@ mod contacts;
 mod contacts_commands;
 mod docker;
 mod docker_commands;
+mod event_log_commands;
 mod local_process;
 mod local_tool_commands;
 mod local_tools;
@@ -43,7 +44,10 @@ mod project_commands;
 mod projects;
 mod zephyr_commands;
 
-use inlark_tauri_preview::jmap_live;
+use inlark_tauri_preview::{
+    event_log::{self, Event},
+    jmap_live,
+};
 use profile::{PreviewProfile, Theme};
 use serde::Serialize;
 use tauri::{webview::NewWindowResponse, Manager, State, Url, WebviewWindowBuilder};
@@ -118,6 +122,9 @@ fn main() {
             open_mail_link,
             app_update::app_update_waiting,
             app_update::app_update_install,
+            event_log_commands::event_log_changes,
+            event_log_commands::event_log_record,
+            event_log_commands::event_log_clear,
             google_commands::google_status,
             google_commands::google_connect,
             google_commands::google_cancel_connect,
@@ -306,6 +313,9 @@ fn main() {
         .setup(|app| {
             app.manage(jmap_live::JmapState::default());
             let profile = app.path().app_data_dir()?;
+            let version = app_update::running_build()
+                .unwrap_or_else(|| app.package_info().version.to_string());
+            event_log::start(&profile, &version);
             let updates = std::sync::Arc::new(app_update::Updates::new(&profile));
             app.manage(updates.clone());
             std::thread::spawn(move || updates.clean());
@@ -354,8 +364,13 @@ fn main() {
                 .build()?;
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("could not start the inlark Tauri preview");
+        .build(tauri::generate_context!())
+        .expect("could not start the inlark Tauri preview")
+        .run(|_, event| {
+            if let tauri::RunEvent::Exit = event {
+                event_log::add(Event::new("app_close", event_log::State::Noted));
+            }
+        });
 }
 
 #[cfg(test)]

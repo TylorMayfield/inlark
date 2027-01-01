@@ -1,6 +1,7 @@
 //! Notices what others do on watched tickets, also while the Jira tab is closed. It runs on its
 //! own thread, because the UI's timers slow down when the window is hidden.
 use super::{http, Client, Error, ErrorKind, JiraState, Request, Result};
+use crate::event_log::{self, Event as Entry, State as Outcome};
 use chrono::DateTime;
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
@@ -205,12 +206,16 @@ impl JiraState {
             last = Some(Instant::now());
             match found {
                 Ok((news, told)) => {
+                    event_log::add(Entry::new("jira_alerts_check", Outcome::Done).routine());
                     self.alerts.failures.store(0, Ordering::Relaxed);
                     if self.alerts.finish(&asked, time, told) && !news.is_empty() {
                         tell(news);
                     }
                 }
                 Err(error) => {
+                    event_log::add(
+                        Entry::new("jira_alerts_check", Outcome::Failed).because(&error.message),
+                    );
                     let failures = self.alerts.failures.fetch_add(1, Ordering::Relaxed);
                     // Silence would look like nothing happened. Lost connections pass by themselves.
                     if failures == 0 && error.kind == ErrorKind::SignIn {

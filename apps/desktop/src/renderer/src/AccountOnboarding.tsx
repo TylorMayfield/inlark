@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, type FormEvent } from 'react'
-import { invoke } from '@tauri-apps/api/core'
+import { invoke } from './event-log/invoke'
 import {
   Check,
   ChevronLeft,

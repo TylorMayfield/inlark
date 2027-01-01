@@ -71,6 +71,11 @@ fn running_app() -> Option<PathBuf> {
     (app.extension()? == "app").then(|| app.to_owned())
 }
 
+/// The number of the build that is running, when it is an installed app.
+pub fn running_build() -> Option<String> {
+    build_number(&running_app()?)
+}
+
 fn build_number(app: &Path) -> Option<String> {
     let text = fs::read_to_string(app.join("Contents/Info.plist")).ok()?;
     let (_, rest) = text.split_once("<key>CFBundleVersion</key>")?;

@@ -1,6 +1,6 @@
 //! Header-only, bounded subscription discovery. Never returns unsubscribe tokens.
 use super::{
-    email_id, folder_id, folder_name, folder_role, imap_session, mailbox_epoch, session,
+    because, email_id, folder_id, folder_name, folder_role, imap_session, mailbox_epoch, session,
     unsubscribe, GmailState, Result,
 };
 use mailparse::MailHeaderMap;
@@ -135,7 +135,7 @@ fn scan<T: std::io::Read + std::io::Write>(
 ) -> Result<Vec<Subscription>> {
     let names = imap
         .list(None, Some("*"))
-        .map_err(|_| "Could not find Gmail All Mail.")?;
+        .map_err(because("Could not find Gmail All Mail."))?;
     let mut all = names.iter().filter(|n| {
         !n.attributes()
             .contains(&imap_proto::types::NameAttribute::NoSelect)
@@ -149,7 +149,7 @@ fn scan<T: std::io::Read + std::io::Write>(
     folder_name(&folder)?;
     let mailbox = imap
         .examine(name)
-        .map_err(|_| "Could not open the Gmail mailbox for scanning.")?;
+        .map_err(because("Could not open the Gmail mailbox for scanning."))?;
     let epoch = mailbox_epoch(&mailbox)?;
     if mailbox.exists == 0 {
         return Ok(vec![]);
@@ -157,7 +157,7 @@ fn scan<T: std::io::Read + std::io::Write>(
     let start = mailbox.exists.saturating_sub(SCAN_LIMIT - 1).max(1);
     let rows = imap
         .fetch(format!("{start}:{}", mailbox.exists), LIST_HEADERS)
-        .map_err(|_| "Could not scan recent Gmail headers.")?;
+        .map_err(because("Could not scan recent Gmail headers."))?;
     let mut found = std::collections::BTreeMap::<String, Subscription>::new();
     let mut rows: Vec<_> = rows
         .iter()

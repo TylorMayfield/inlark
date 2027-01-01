@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core'
+import { invoke } from './event-log/invoke'
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { picturePlaceholder, prepareNativeMailHtml } from './native-mail-html'
 import { useDocumentContextMenu } from './ContextMenus'

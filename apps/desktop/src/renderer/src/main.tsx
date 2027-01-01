@@ -1,4 +1,5 @@
-import { Channel, convertFileSrc, invoke, isTauri } from '@tauri-apps/api/core'
+import { Channel, convertFileSrc, isTauri } from '@tauri-apps/api/core'
+import { invoke, reportCrash, watchForMistakes } from './event-log/invoke'
 import { Notice } from '@inlark/ui'
 import React from 'react'
 import { createRoot } from 'react-dom/client'
@@ -37,6 +38,9 @@ class ErrorBoundary extends React.Component<
   state = { error: false }
   static getDerivedStateFromError() {
     return { error: true }
+  }
+  componentDidCatch(cause: unknown) {
+    reportCrash(cause)
   }
   render() {
     return this.state.error ? (
@@ -158,6 +162,7 @@ function DesktopRoot() {
 
 const root = document.getElementById('root')!
 const native = isTauriPreview && isTauri()
+if (native) watchForMistakes()
 if (isTauriPreview) root.classList.add('flex', 'flex-col')
 function render() {
   createRoot(root).render(

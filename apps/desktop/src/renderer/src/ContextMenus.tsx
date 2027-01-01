@@ -1,5 +1,6 @@
 import { useCallback, useEffect, type ReactNode } from 'react'
-import { invoke, isTauri } from '@tauri-apps/api/core'
+import { isTauri } from '@tauri-apps/api/core'
+import { invoke } from './event-log/invoke'
 import { ContextMenuProvider, useContextMenu, type ContextMenuEntry } from '@inlark/ui'
 import {
   Copy,

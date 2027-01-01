@@ -1,7 +1,7 @@
 //! Explicit IMAP mutations for the user's currently connected Gmail account.
 use super::{
-    email_location, folder_role, imap_session, mailbox_epoch, session, threads, CredentialsOnly,
-    GmailState, Result,
+    because, email_location, folder_role, imap_session, mailbox_epoch, session, threads,
+    CredentialsOnly, GmailState, Result,
 };
 use imap::types::Flag;
 use imap_proto::types::NameAttribute;
@@ -24,6 +24,16 @@ enum Action {
 }
 
 impl Action {
+    /// What the activity log calls it.
+    fn name(self) -> &'static str {
+        match self {
+            Self::SetRead(_) => "gmail_set_read",
+            Self::SetStarred(_) => "gmail_set_starred",
+            Self::Archive => "gmail_archive",
+            Self::Trash => "gmail_trash",
+        }
+    }
+
     fn valid_in(self, mailbox: &str) -> Result<()> {
         if matches!(self, Self::Archive) && !mailbox.eq_ignore_ascii_case("INBOX") {
             return Err("Archive Gmail messages from the Inbox.");
@@ -144,18 +154,21 @@ fn store<T: Read + Write>(imap: &mut imap::Session<T>, command: &str) -> Result<
     // Use SILENT to suppress untagged Gmail extension fields that imap 2.4
     // cannot parse; ordinary unsolicited EXPUNGE and flag updates are allowed.
     imap.run_command_and_check_ok(command).map_err(|error| {
-        if super::transient_imap_error(&error) {
+        let message = if super::transient_imap_error(&error) {
             "Gmail did not confirm this message change. Reload the folder to check."
         } else {
             "Gmail declined this message change. Check your account permissions or storage space."
-        }
+        };
+        because(message)(error)
     })
 }
 
 fn has_uid<T: Read + Write>(imap: &mut imap::Session<T>, uid: u32) -> Result<bool> {
     imap.uid_search(format!("UID {uid}"))
         .map(|ids| ids.contains(&uid))
-        .map_err(|_| "Gmail could not verify that this message is in the folder.")
+        .map_err(because(
+            "Gmail could not verify that this message is in the folder.",
+        ))
 }
 
 fn prepare<T: Read + Write>(
@@ -170,7 +183,7 @@ fn prepare<T: Read + Write>(
     if conversation || matches!(action, Action::Archive | Action::Trash) {
         let capabilities = imap
             .capabilities()
-            .map_err(|_| "Could not verify Gmail's message action support.")?;
+            .map_err(because("Could not verify Gmail's message action support."))?;
         if !capabilities.has_str("X-GM-EXT-1") {
             return Err("This IMAP connection does not support Gmail message actions.");
         }
@@ -186,7 +199,7 @@ fn prepare<T: Read + Write>(
     } else if matches!(action, Action::Trash) {
         let folders = imap
             .list(None, Some("*"))
-            .map_err(|_| "Could not locate Gmail Trash.")?;
+            .map_err(because("Could not locate Gmail Trash."))?;
         let mut candidates = folders.iter().filter(|folder| {
             !folder.attributes().contains(&NameAttribute::NoSelect)
                 && folder_role(folder.name(), folder.attributes()) == Some("trash")
@@ -210,7 +223,7 @@ fn prepare<T: Read + Write>(
     };
     let mailbox = imap
         .select(name)
-        .map_err(|_| "Gmail could not open that folder for changes.")?;
+        .map_err(because("Gmail could not open that folder for changes."))?;
     if mailbox_epoch(&mailbox)? != validity {
         return Err("The Gmail folder changed. Reload it before changing this message.");
     }
@@ -269,9 +282,9 @@ fn write_and_verify<T: Read + Write>(
                 Action::SetStarred(value) => (Flag::Flagged, value),
                 _ => unreachable!(),
             };
-            let result = imap.uid_fetch(&set, "(UID FLAGS)").map_err(|_| {
-                "Could not verify Gmail's message flags. Reload the folder to check."
-            })?;
+            let result = imap.uid_fetch(&set, "(UID FLAGS)").map_err(because(
+                "Could not verify Gmail's message flags. Reload the folder to check.",
+            ))?;
             let verified = uids.iter().all(|uid| {
                 result
                     .iter()
@@ -284,9 +297,9 @@ fn write_and_verify<T: Read + Write>(
             }
         }
         Action::Archive | Action::Trash => {
-            let remaining = imap
-                .uid_search(format!("UID {set}"))
-                .map_err(|_| "Could not verify the message move. Reload the folder to check.")?;
+            let remaining = imap.uid_search(format!("UID {set}")).map_err(because(
+                "Could not verify the message move. Reload the folder to check.",
+            ))?;
             if uids.iter().any(|uid| remaining.contains(uid)) {
                 return Err("Gmail still lists these messages in the folder. Reload it to check.");
             }

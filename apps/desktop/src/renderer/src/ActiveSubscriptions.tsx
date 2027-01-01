@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core'
+import { invoke } from './event-log/invoke'
 import { IconButton, Notice } from '@inlark/ui'
 import { ChevronRight, MailMinus, Plus, RefreshCw, Trash2, X } from '@inlark/ui/icons'
 import { useEffect, useRef, useState, type ReactNode } from 'react'

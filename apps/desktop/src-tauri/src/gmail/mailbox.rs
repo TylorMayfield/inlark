@@ -1,7 +1,7 @@
 use super::{
-    files, pool, reference_ids, session, threads, unsubscribe, valid_message_id, Address, Email,
-    Folder, Folders, GmailState, Identity, Page, Result, SmartCategory, HEADERS, MAX_QUERY_RESULTS,
-    USER_IDENTITY,
+    because, files, pool, reference_ids, session, threads, unsubscribe, valid_message_id, Address,
+    Email, Folder, Folders, GmailState, Identity, Page, Result, SmartCategory, HEADERS,
+    MAX_QUERY_RESULTS, USER_IDENTITY,
 };
 use mailparse::{MailAddr, MailHeaderMap};
 use serde_json::{json, Value};
@@ -88,7 +88,7 @@ pub(super) fn list_folders<T: std::io::Read + std::io::Write>(
 ) -> Result<Folders> {
     let names = imap
         .list(None, Some("*"))
-        .map_err(|_| "Gmail could not list folders.")?;
+        .map_err(because("Gmail could not list folders."))?;
     let mut candidates: Vec<_> = names
         .iter()
         .filter(|n| {
@@ -402,7 +402,7 @@ pub(super) fn read_page<T: std::io::Read + std::io::Write>(
 ) -> Result<Page> {
     let mailbox = imap
         .examine(name)
-        .map_err(|_| "Gmail could not open that folder.")?;
+        .map_err(because("Gmail could not open that folder."))?;
     let validity = mailbox_epoch(&mailbox)?;
     let total = mailbox.exists;
     let end = total.saturating_sub(position as u32);
@@ -416,7 +416,7 @@ pub(super) fn read_page<T: std::io::Read + std::io::Write>(
     let start = (end + 1).saturating_sub(limit).max(1);
     let fetches = imap
         .fetch(format!("{start}:{end}"), HEADERS)
-        .map_err(|_| "Gmail could not read those message headers.")?;
+        .map_err(because("Gmail could not read those message headers."))?;
     let mut rows: Vec<_> = fetches
         .iter()
         .filter(|f| f.uid.is_some() && (start..=end).contains(&f.message))
@@ -448,13 +448,13 @@ pub(super) fn read_email<T: std::io::Read + std::io::Write>(
     let (folder, name, validity, uid) = email_location(id)?;
     let mailbox = imap
         .examine(name)
-        .map_err(|_| "Gmail could not open that folder.")?;
+        .map_err(because("Gmail could not open that folder."))?;
     if mailbox_epoch(&mailbox)? != validity {
         return Err("The Gmail folder changed; reload it before opening this message.");
     }
     let header = imap
         .uid_fetch(uid.to_string(), HEADERS)
-        .map_err(|_| "Gmail could not open that message.")?;
+        .map_err(because("Gmail could not open that message."))?;
     let result = header
         .iter()
         .find(|r| r.uid == Some(uid))

@@ -1,7 +1,8 @@
 //! Recover everyday mail changes without exposing a dropped response to the UI.
 //! Each retry opens a fresh IMAP stream and keeps the original, fixed targets.
 use super::*;
-use std::{collections::HashSet, time::Duration};
+use crate::event_log::{self, Event};
+use std::{cell::Cell, collections::HashSet, time::Duration};
 
 // Give Gmail time to recover or publish a completed move before surfacing a failure.
 // The caller runs on a blocking worker; the UI keeps its optimistic change pending.
@@ -16,6 +17,7 @@ const BACKOFF: [Duration; 7] = [
     Duration::from_secs(60),
 ];
 const RECOVERY_READ: &str = "Gmail could not check the pending message change.";
+const UNCONFIRMED: &str = "Gmail couldn’t confirm this change after retrying in the background. Refresh mail to check its status.";
 const RECOVERY_PENDING: &str = "Gmail is still processing the message change.";
 
 // The native provider currently exposes static errors. Retry only known connection,
@@ -42,6 +44,36 @@ fn retryable(error: &str) -> bool {
         || error == RECOVERY_PENDING
 }
 
+thread_local! {
+    /// What the pause before another try is for.
+    static LAST_FAILURE: Cell<&'static str> = const { Cell::new("") };
+}
+
+/// Waits before another try, and leaves a note of it in the activity log.
+fn logged_pause(what: &'static str, account: &str) -> impl FnMut(Duration) {
+    let account = account.to_owned();
+    let mut tries = 0;
+    move |wait| {
+        tries += 1;
+        event_log::add(
+            Event::new(what, event_log::State::Retrying)
+                .account(&account)
+                .because(LAST_FAILURE.get())
+                .detail(format!("Try {tries} of {}", BACKOFF.len() + 1)),
+        );
+        std::thread::sleep(wait);
+    }
+}
+
+/// Ends the retries with words for the person, and keeps what was behind them for the log.
+fn give_up(error: &'static str, message: &'static str) -> &'static str {
+    if !retryable(error) {
+        return error;
+    }
+    event_log::carry_cause(error, message);
+    message
+}
+
 fn quietly_retry<T>(
     mut attempt: impl FnMut() -> Result<T>,
     mut pause: impl FnMut(Duration),
@@ -50,6 +82,7 @@ fn quietly_retry<T>(
         match attempt() {
             Ok(value) => return Ok(value),
             Err(error) if retryable(error) && attempt_number < BACKOFF.len() => {
+                LAST_FAILURE.set(error);
                 pause(BACKOFF[attempt_number]);
             }
             Err(error) => return Err(error),
@@ -87,15 +120,9 @@ pub(super) fn act(
         || imap_session(&credentials),
         || current_session(state, &credentials),
         |imap, command| store_for_session(state, &credentials, imap, command),
-        std::thread::sleep,
+        logged_pause(action.name(), account),
     )
-    .map_err(|error| {
-        if retryable(error) {
-            "Gmail couldn’t confirm this change after retrying in the background. Refresh mail to check its status."
-        } else {
-            error
-        }
-    })
+    .map_err(|error| give_up(error, UNCONFIRMED))
 }
 
 struct Request {
@@ -179,7 +206,7 @@ pub(in super::super) fn archive_found(
         find,
         reserve,
         |imap, command| store_for_session(state, &credentials, imap, command),
-        std::thread::sleep,
+        logged_pause(Action::Archive.name(), account),
     )
 }
 
@@ -197,7 +224,7 @@ fn archive_batches<T: Read + Write>(
             let mut imap = connect()?;
             let capabilities = imap
                 .capabilities()
-                .map_err(|_| "Could not verify Gmail's message action support.")?;
+                .map_err(because("Could not verify Gmail's message action support."))?;
             if !capabilities.has_str("X-GM-EXT-1") {
                 return Err("This IMAP connection does not support Gmail message actions.");
             }
@@ -205,23 +232,17 @@ fn archive_batches<T: Read + Write>(
                 return Err("Gmail did not advertise safe archiving. No mail was moved.");
             }
             let destination = archive_folder(&mut imap)?;
-            let mailbox = imap.select("INBOX").map_err(|_| RECOVERY_READ)?;
+            let mailbox = imap.select("INBOX").map_err(because(RECOVERY_READ))?;
             let validity = mailbox_epoch(&mailbox)?;
             if mailbox.is_read_only {
                 return Err("This Gmail folder is read-only. No messages were changed.");
             }
-            let targets = find(&mut imap).map_err(|_| RECOVERY_READ)?;
+            let targets = find(&mut imap).map_err(|error| give_up(error, RECOVERY_READ))?;
             Ok((validity, destination, targets, imap))
         },
         &mut pause,
     )
-    .map_err(|error| {
-        if retryable(error) {
-            "Gmail couldn’t be reached. Nothing was archived."
-        } else {
-            error
-        }
-    })?;
+    .map_err(|error| give_up(error, "Gmail couldn’t be reached. Nothing was archived."))?;
     if !targets.is_empty() {
         reserve(&targets)?;
     }
@@ -262,11 +283,7 @@ fn archive_batches<T: Read + Write>(
         let _ = imap.logout();
     }
     match failure {
-        Some(error) if archived.is_empty() => Err(if retryable(error) {
-            "Gmail couldn’t confirm this change after retrying in the background. Refresh mail to check its status."
-        } else {
-            error
-        }),
+        Some(error) if archived.is_empty() => Err(give_up(error, UNCONFIRMED)),
         _ => Ok(Cleared {
             left: targets.len() - archived.len(),
             receipt: (!archived.is_empty()).then(|| UndoReceipt {
@@ -338,14 +355,13 @@ pub fn undo_move(state: &GmailState, account: &str, receipt: &UndoReceipt) -> Re
             let _ = imap.logout();
             Ok(())
         },
-        std::thread::sleep,
+        logged_pause("gmail_undo_move", account),
     )
     .map_err(|error| {
-        if retryable(error) {
-            "Gmail couldn’t confirm the undo. Refresh mail to check its status."
-        } else {
-            error
-        }
+        give_up(
+            error,
+            "Gmail couldn’t confirm the undo. Refresh mail to check its status.",
+        )
     })
 }
 
@@ -358,11 +374,12 @@ fn restore_once<T: Read + Write>(
 ) -> Result<()> {
     let capabilities = imap
         .capabilities()
-        .map_err(|_| "Could not verify Gmail's message action support.")?;
+        .map_err(because("Could not verify Gmail's message action support."))?;
     if !capabilities.has_str("X-GM-EXT-1") || (receipt.trashed && !capabilities.has_str("MOVE")) {
         return Err("This IMAP connection does not support undoing this change.");
     }
-    imap.examine(&receipt.folder).map_err(|_| RECOVERY_READ)?;
+    imap.examine(&receipt.folder)
+        .map_err(because(RECOVERY_READ))?;
     let present = locate(imap, ids)?
         .into_iter()
         .map(|(_, id)| id)
@@ -376,7 +393,7 @@ fn restore_once<T: Read + Write>(
         return Ok(());
     }
     let holding = special_folder(imap, if receipt.trashed { "trash" } else { "archive" })?;
-    let mailbox = imap.select(&holding).map_err(|_| RECOVERY_READ)?;
+    let mailbox = imap.select(&holding).map_err(because(RECOVERY_READ))?;
     if mailbox.is_read_only {
         return Err("This Gmail folder is read-only. No messages were changed.");
     }
@@ -398,7 +415,8 @@ fn restore_once<T: Read + Write>(
         };
         perform_store(imap, &command)?;
     }
-    imap.examine(&receipt.folder).map_err(|_| RECOVERY_READ)?;
+    imap.examine(&receipt.folder)
+        .map_err(because(RECOVERY_READ))?;
     verify_destination(imap, &missing, false)
 }
 
@@ -408,7 +426,7 @@ fn locate<T: Read + Write>(imap: &mut imap::Session<T>, ids: &[u64]) -> Result<V
     for batch in ids.chunks(50) {
         let uids = imap
             .uid_search(message_query(batch))
-            .map_err(|_| RECOVERY_READ)?
+            .map_err(because(RECOVERY_READ))?
             .into_iter()
             .filter(|uid| *uid > 0)
             .collect::<Vec<_>>();
@@ -431,7 +449,9 @@ fn select_source<T: Read + Write>(
     imap: &mut imap::Session<T>,
     prepared: &PreparedChange,
 ) -> Result<()> {
-    let mailbox = imap.select(&prepared.name).map_err(|_| RECOVERY_READ)?;
+    let mailbox = imap
+        .select(&prepared.name)
+        .map_err(because(RECOVERY_READ))?;
     if mailbox_epoch(&mailbox)? != prepared.validity {
         return Err("The Gmail folder changed. Reload it before changing this message.");
     }
@@ -460,7 +480,7 @@ fn remaining<T: Read + Write>(
         };
         let fetched = imap
             .uid_fetch(&set, "(UID FLAGS)")
-            .map_err(|_| RECOVERY_READ)?;
+            .map_err(because(RECOVERY_READ))?;
         let mut pending = Vec::new();
         for uid in &prepared.uids {
             let row = fetched
@@ -476,7 +496,7 @@ fn remaining<T: Read + Write>(
 
     let found = imap
         .uid_search(format!("UID {set}"))
-        .map_err(|_| RECOVERY_READ)?;
+        .map_err(because(RECOVERY_READ))?;
     let pending = prepared
         .uids
         .iter()
@@ -492,7 +512,7 @@ fn remaining<T: Read + Write>(
     if !missing.is_empty() {
         // Disappearance alone is insufficient: another client may have moved the mail.
         let destination = prepared.destination.as_deref().ok_or(RECOVERY_PENDING)?;
-        imap.examine(destination).map_err(|_| RECOVERY_READ)?;
+        imap.examine(destination).map_err(because(RECOVERY_READ))?;
         verify_destination(imap, &missing, matches!(prepared.action, Action::Archive))?;
         if !pending.is_empty() {
             select_source(imap, prepared)?;
@@ -506,7 +526,7 @@ pub(super) fn archive_folder<T: Read + Write>(imap: &mut imap::Session<T>) -> Re
 }
 
 fn special_folder<T: Read + Write>(imap: &mut imap::Session<T>, role: &str) -> Result<String> {
-    let folders = imap.list(None, Some("*")).map_err(|_| RECOVERY_READ)?;
+    let folders = imap.list(None, Some("*")).map_err(because(RECOVERY_READ))?;
     let mut candidates = folders.iter().filter(|folder| {
         !folder.attributes().contains(&NameAttribute::NoSelect)
             && folder_role(folder.name(), folder.attributes()) == Some(role)
@@ -541,7 +561,7 @@ fn verify_destination<T: Read + Write>(
         }
         let uids = imap
             .uid_search(query)
-            .map_err(|_| RECOVERY_READ)?
+            .map_err(because(RECOVERY_READ))?
             .into_iter()
             .filter(|uid| *uid > 0)
             .collect::<Vec<_>>();

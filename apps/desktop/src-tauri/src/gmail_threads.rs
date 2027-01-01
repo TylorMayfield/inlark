@@ -111,7 +111,7 @@ pub(super) fn metadata<T: Read + Write>(
 ) -> Result<Vec<Meta>> {
     let response = imap
         .run_command_and_read_response(command)
-        .map_err(|_| "Gmail could not read conversation identifiers.")?;
+        .map_err(because("Gmail could not read conversation identifiers."))?;
     let mut input = response.as_slice();
     let mut entries = BTreeMap::new();
     while !input.is_empty() {
@@ -190,7 +190,7 @@ pub(super) fn action_uids<T: Read + Write>(
         .ok_or("Gmail did not identify this conversation. Reload the folder to check.")?;
     let mut ids = imap
         .uid_search(format!("X-GM-THRID {} UNDRAFT", anchor.thread))
-        .map_err(|_| "Could not identify this conversation's messages.")?
+        .map_err(because("Could not identify this conversation's messages."))?
         .into_iter()
         .filter(|id| *id > 0)
         .collect::<Vec<_>>();
@@ -264,7 +264,7 @@ fn get_summaries<T: Read + Write>(
     let requested = wanted.iter().copied().collect::<HashSet<_>>();
     let fetched = imap
         .uid_fetch(uids, query)
-        .map_err(|_| "Gmail could not load conversation headers.")?;
+        .map_err(because("Gmail could not load conversation headers."))?;
     let mut out = HashMap::new();
     for fetch in fetched.iter() {
         if let Some(uid) = fetch.uid.filter(|uid| requested.contains(uid)) {
@@ -292,7 +292,7 @@ pub(super) fn folder_page<T: Read + Write>(
 ) -> Result<Option<Page>> {
     let mailbox = imap
         .examine(name)
-        .map_err(|_| "Gmail could not open that folder.")?;
+        .map_err(because("Gmail could not open that folder."))?;
     let epoch = mailbox_epoch(&mailbox)?;
     if mailbox.exists == 0 {
         return Ok(Some(Page {
@@ -349,11 +349,11 @@ pub(super) fn search_page<T: Read + Write>(
 ) -> Result<Page> {
     let mailbox = imap
         .examine(name)
-        .map_err(|_| "Gmail could not open the search mailbox.")?;
+        .map_err(because("Gmail could not open the search mailbox."))?;
     let epoch = mailbox_epoch(&mailbox)?;
     let mut ids = imap
         .uid_search(query)
-        .map_err(|_| "Gmail could not run that search.")?;
+        .map_err(because("Gmail could not run that search."))?;
     ids.remove(&0);
     if ids.len() > MAX_SEARCH_HITS {
         return Err("Too many matching messages. Narrow your search with a sender or date.");
@@ -447,7 +447,7 @@ fn read_conversation<T: Read + Write>(
     }
     let selected = imap
         .examine(&name)
-        .map_err(|_| "Gmail could not open that folder.")?;
+        .map_err(because("Gmail could not open that folder."))?;
     if mailbox_epoch(&selected)? != epoch {
         return Err("The Gmail folder changed; reload to open this conversation.");
     }
@@ -460,7 +460,7 @@ fn read_conversation<T: Read + Write>(
     .ok_or("Gmail did not identify the selected conversation.")?;
     let names = imap
         .list(None, Some("*"))
-        .map_err(|_| "Gmail could not locate All Mail.")?;
+        .map_err(because("Gmail could not locate All Mail."))?;
     let mut all = names.iter().filter(|n| {
         !n.attributes()
             .contains(&imap_proto::types::NameAttribute::NoSelect)
@@ -476,11 +476,11 @@ fn read_conversation<T: Read + Write>(
     folder_name(&folder)?;
     let mailbox = imap
         .examine(&archive)
-        .map_err(|_| "Gmail could not open All Mail.")?;
+        .map_err(because("Gmail could not open All Mail."))?;
     let epoch = mailbox_epoch(&mailbox)?;
     let found = imap
         .uid_search(format!("X-GM-THRID {} UNDRAFT", anchor.thread))
-        .map_err(|_| "Gmail could not load this conversation.")?;
+        .map_err(because("Gmail could not load this conversation."))?;
     let mut ids = found.into_iter().filter(|id| *id > 0).collect::<Vec<_>>();
     ids.sort_unstable_by(|a, b| b.cmp(a));
     let truncated = ids.len() > MAX_HISTORY;

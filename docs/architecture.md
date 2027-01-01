@@ -408,6 +408,22 @@ or merely moving the same large function to a new filename. A provider addition 
 behind a typed port and an explicit composition-root change, with tests for supported
 capabilities and recovery behavior.
 
+## Activity log
+
+Settings has an Activity log: what inlark did, whether it worked, how long it took and why it failed.
+
+- `event-log/invoke.ts` is the only file that imports `invoke` from Tauri. It times every command and
+  reports it. Import `invoke` from there; `tests/event-log.test.ts` fails otherwise.
+- `event-log/catalog.ts` names every command in `build.rs`, with its area. Mark a command `routine` when
+  it runs by itself, so repeats share a line, and `quiet` when only its failures matter.
+- `event_log.rs` keeps up to 5,000 events for 7 days in memory and in `activity-log/events.jsonl` in the
+  app data folder. Work that no screen starts, such as retries and ticket alerts, is added there.
+- Native code often replaces an error with a fixed message. Use `because(…)` or `note_cause` when doing
+  that, so the log can also show the real cause.
+- Never log email text, subjects, searches, addresses or keys. Only counts and ticket numbers are taken
+  from commands, and `scrub` removes addresses, quotes, links, paths and codes from every reason. Accounts
+  are kept as the first six characters of their id.
+
 ## Updates on a Mac
 
 `pnpm update:mac` builds the committed code, signs it with the Developer ID certificate, and moves
