@@ -1,23 +1,33 @@
 import { ContextMenuTarget, IconButton, type ContextMenuEntry } from '@inlark/ui'
-import { Copy, Key, Mail, Receipt, Reply, Video, X } from '@inlark/ui/icons'
+import { CloudRain, Copy, Key, Mail, Package, Receipt, Reply, Video, X } from '@inlark/ui/icons'
 import { useEffect, useRef, useState } from 'react'
 import { copyContextText } from '../ContextMenus'
 import { trackLink } from '../spotify/model'
 import { useSpotify, useSpotifyPlayer } from '../spotify/runtime'
 import { SpotifyGlance, SpotifyPanel, spotifySummary } from '../spotify/SpotifyInNotch'
+import { useRainAlert } from '../weather/rain'
 import { useWeather } from '../weather/runtime'
 import { WeatherGlance, WeatherPanel } from '../weather/WeatherInNotch'
 import { startsIn, type NotchAlert } from './model'
 import { useNotch, useNotchState } from './runtime'
 import './notch.css'
 
-const icons = { code: Key, reply: Reply, payment: Receipt, mail: Mail, call: Video }
+const icons = {
+  code: Key,
+  reply: Reply,
+  payment: Receipt,
+  mail: Mail,
+  call: Video,
+  parcel: Package,
+  rain: CloudRain,
+}
 
 /** The notch at the top of the window. Nothing at all while it has nothing to show. */
 export function Notch() {
   const spotify = useSpotify()?.shown ?? false
   const weather = useWeather()
   const { alerts } = useNotchState()
+  useRainAlert()
   // On its own, weather waits until there is some. Beside a song it can offer to be set up.
   const ready = !!weather?.shown && (!!weather.place || spotify)
   return spotify || (ready && weather?.now) || alerts.length ? (
@@ -207,7 +217,7 @@ function AlertRow({ alert, close }: { alert: NotchAlert; close: () => void }) {
   async function run() {
     setFailed(false)
     try {
-      await alert.run()
+      await alert.run?.()
     } catch {
       setFailed(true)
       return
@@ -233,15 +243,17 @@ function AlertRow({ alert, close }: { alert: NotchAlert; close: () => void }) {
               : startsIn(alert.starts, now)}
         </span>
       </span>
-      <button
-        type="button"
-        data-first
-        className="notch-action"
-        disabled={done}
-        onClick={() => void run()}
-      >
-        {done ? alert.done : alert.action}
-      </button>
+      {alert.action && (
+        <button
+          type="button"
+          data-first
+          className="notch-action"
+          disabled={done}
+          onClick={() => void run()}
+        >
+          {done ? alert.done : alert.action}
+        </button>
+      )}
       <IconButton label="Dismiss" className="notch-dismiss" onClick={leave}>
         <X size={13} aria-hidden />
       </IconButton>

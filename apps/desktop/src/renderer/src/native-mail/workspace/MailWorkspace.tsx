@@ -82,6 +82,7 @@ import type { FoundEmail, NotesOutside } from '../../notes/outside'
 import { CatchUp, catchUpPreference } from '../catch-up/CatchUp'
 import { useMailAlertsOn } from '../alerts/alert-setting'
 import { useMailAlerts } from '../alerts/useMailAlerts'
+import { useParcelAlerts } from '../alerts/useParcelAlerts'
 import { mailNotchAlert, mailNotchId } from '../alerts/notch-alert'
 import { useNotch } from '../../notch/runtime'
 import { AccountLine } from '../accounts/AccountBadge'
@@ -1520,6 +1521,14 @@ export function MailWorkspace({
       else if (focused && (panel || settingsOpen || calendarOpen)) showNotice(alert.title)
     },
     settled: (ids) => notch?.withdraw(ids.map(mailNotchId)),
+  })
+  useParcelAlerts({
+    enabled: provider === 'gmail' && !disconnecting && alertsOn,
+    accountId,
+    inbox: inboxPage?.emails,
+    now: inboxNow,
+    gmail,
+    open: (id) => openLatest.current(id),
   })
   const readerIdentity = useRef({ accountId, selected, canCompose })
   useLayoutEffect(() => {

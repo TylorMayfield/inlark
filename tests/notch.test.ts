@@ -12,6 +12,10 @@ import {
   withoutExpired,
   type NotchAlert,
 } from '../apps/desktop/src/renderer/src/notch/model'
+import { parcelsOut } from '../apps/desktop/src/renderer/src/native-mail/alerts/useParcelAlerts'
+import type { Answer } from '../apps/desktop/src/renderer/src/native-mail/answers/answers'
+import type { ParcelStatus } from '../apps/desktop/src/renderer/src/native-mail/answers/parcels'
+import { rainSoon, sameRain } from '../apps/desktop/src/renderer/src/weather/rain'
 import { degrees, hourLabel, isPlace, sky } from '../apps/desktop/src/renderer/src/weather/model'
 
 const alert = (id: string, until = 100): NotchAlert => ({
@@ -43,13 +47,21 @@ describe('alerts in the notch', () => {
     expect(withoutExpired(mixed, 10)).toBe(mixed)
   })
 
+  it('puts rain and parcels behind what needs doing', () => {
+    const rain: NotchAlert = { ...alert('rain'), kind: 'rain' }
+    const order = [alert('a'), rain].reduce<NotchAlert[]>((l, a) => withAlert(l, a), [])
+    expect(order.map(({ id }) => id)).toEqual(['a', 'rain'])
+    const full = ['b', 'c'].reduce((l, id) => withAlert(l, alert(id)), order)
+    expect(full.map(({ id }) => id)).toEqual(['c', 'b', 'a'])
+  })
+
   it('offers a code to copy and anything else to open', () => {
     const open = vi.fn()
     const code = mailNotchAlert(describeAlert(message, 'code', '', '482913'), open, 0)
     expect(code).toMatchObject({ kind: 'code', action: 'Copy', title: '482913 is your code' })
     const reply = mailNotchAlert(describeAlert(message, 'reply', 'me@self.test', 'Yes'), open, 0)
     expect(reply).toMatchObject({ kind: 'reply', action: 'Open', detail: 'Yes · me@self.test' })
-    void reply.run()
+    void reply.run?.()
     expect(open).toHaveBeenCalledWith('m')
     const several = groupAlerts(Array.from({ length: 4 }, () => describeAlert(message, 'reply')))
     expect(mailNotchAlert(several[0], open).kind).toBe('mail')
@@ -121,5 +133,67 @@ describe('weather', () => {
     expect(isPlace({ kind: 'town', name: 'Sampleton', latitude: 1, longitude: 2 })).toBe(true)
     expect(isPlace({ kind: 'town', name: 'Sampleton' })).toBe(false)
     expect(isPlace('x')).toBe(false)
+  })
+})
+
+describe('rain about to start', () => {
+  const minute = 60_000
+  const dry = { time: '', temperature: 9, code: 3, day: true }
+  const quarter = (starts: number, amount = 0.3, chance: number | null = 80, code = 61) => ({
+    starts: starts * minute,
+    amount,
+    chance,
+    code,
+  })
+  const soon = (quarters: ReturnType<typeof quarter>[], code = 3) =>
+    rainSoon({ now: { ...dry, code }, quarters }, 0)
+
+  it('finds the first wet quarter within the hour', () => {
+    expect(soon([quarter(0, 0), quarter(30)])).toEqual({ name: 'Rain', starts: 30 * minute })
+    expect(soon([quarter(30, 0.3, 80, 73)])?.name).toBe('Snow')
+    expect(soon([quarter(75)])).toBeUndefined()
+  })
+
+  it('stays quiet when it is unlikely, barely wet or already falling', () => {
+    expect(soon([quarter(30, 0.3, 40)])).toBeUndefined()
+    expect(soon([quarter(30, 0.05)])).toBeUndefined()
+    expect(soon([quarter(30)], 61)).toBeUndefined()
+    expect(soon([quarter(-10), quarter(5)])).toBeUndefined()
+    // Older quarters say nothing about now.
+    expect(soon([quarter(-30), quarter(30)])).toBeDefined()
+  })
+
+  it('treats a shifted forecast as the same rain', () => {
+    expect(sameRain(0, 90 * minute)).toBe(true)
+    expect(sameRain(0, 200 * minute)).toBe(false)
+  })
+})
+
+describe('parcels out for delivery', () => {
+  const now = new Date('2026-12-31T12:00').getTime()
+  const mail = (id: string, hoursAgo: number, keywords = {}) => ({
+    ...message,
+    id,
+    keywords,
+    from: [{ name: 'Sample Parcels', email: 'news@parcels.test' }],
+    receivedAt: new Date(now - hoursAgo * 3_600_000).toISOString(),
+  })
+  const say = (...statuses: [string, ParcelStatus][]) =>
+    new Map<string, Answer>(
+      statuses.map(([id, status]) => [id, { kind: 'parcel', status, tracking: 'SAMPLE1' }]),
+    )
+
+  it('names each parcel once, by its latest news', () => {
+    const inbox = [mail('a', 1), mail('b', 20)]
+    const out = parcelsOut(inbox, say(['a', 'out'], ['b', 'shipped']), now)
+    expect(out).toMatchObject([
+      { sender: 'Sample Parcels', message: { id: 'a' }, mail: ['a', 'b'] },
+    ])
+    expect(parcelsOut(inbox, say(['a', 'delivered'], ['b', 'out']), now)).toEqual([])
+  })
+
+  it('leaves out read mail and other days', () => {
+    expect(parcelsOut([mail('a', 1, { $seen: true })], say(['a', 'out']), now)).toEqual([])
+    expect(parcelsOut([mail('a', 20)], say(['a', 'out']), now)).toEqual([])
   })
 })

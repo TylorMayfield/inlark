@@ -1,6 +1,6 @@
-export type NotchAlertKind = 'code' | 'reply' | 'payment' | 'mail' | 'call'
+export type NotchAlertKind = 'code' | 'reply' | 'payment' | 'mail' | 'call' | 'parcel' | 'rain'
 
-/** Something that needs the user, with the one thing to do about it. */
+/** Something that needs the user, with the one thing to do about it, if any. */
 export interface NotchAlert {
   id: string
   kind: NotchAlertKind
@@ -10,18 +10,24 @@ export interface NotchAlert {
   starts?: number
   /** When it stops being worth showing. */
   until: number
-  action: string
+  /** Left out when there is nothing to do but know. */
+  action?: string
   /** Said on the button for a moment after, such as “Copied”. */
   done?: string
-  run: () => void | Promise<void>
+  run?: () => void | Promise<void>
 }
 
 /** More would cover the mail; the newest matter most. */
 const most = 3
 
-/** The newest first. The same alert again replaces the one before. */
+/** Good to know, but never in the way of something to act on. */
+export const isGentle = ({ kind }: NotchAlert) => kind === 'parcel' || kind === 'rain'
+
+/** The newest first, and gentle ones last. The same alert again replaces the one before. */
 export const withAlert = (alerts: readonly NotchAlert[], alert: NotchAlert) =>
-  [alert, ...alerts.filter(({ id }) => id !== alert.id)].slice(0, most)
+  [alert, ...alerts.filter(({ id }) => id !== alert.id)]
+    .sort((a, b) => Number(isGentle(a)) - Number(isGentle(b)))
+    .slice(0, most)
 
 export function withoutExpired(alerts: readonly NotchAlert[], now: number) {
   const kept = alerts.filter(({ until }) => until > now)

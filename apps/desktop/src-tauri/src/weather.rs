@@ -1,5 +1,6 @@
 //! The weather in the notch, from Open-Meteo. It needs no account, and only ever learns a place
 //! rounded to about 10 km or the town someone searched for.
+use chrono::NaiveDateTime;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::time::Duration;
 use url::Url;
@@ -19,6 +20,18 @@ pub struct Hour {
     day: bool,
 }
 
+/// What falls in a quarter of an hour. Where only hourly forecasts exist, these are estimated.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Quarter {
+    /// When it begins, in milliseconds since 1970.
+    starts: i64,
+    /// Millimetres.
+    amount: f64,
+    /// Percent, where the forecast says.
+    chance: Option<f64>,
+    code: u8,
+}
+
 #[derive(Debug, PartialEq, Serialize)]
 pub struct Weather {
     now: Hour,
@@ -26,6 +39,8 @@ pub struct Weather {
     low: f64,
     /// The hours after this one.
     hours: Vec<Hour>,
+    /// The next two hours.
+    quarters: Vec<Quarter>,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -56,8 +71,18 @@ struct Daily {
     temperature_2m_max: Vec<f64>,
     temperature_2m_min: Vec<f64>,
 }
+#[derive(Default, Deserialize)]
+struct Minutely {
+    time: Vec<String>,
+    precipitation: Vec<Option<f64>>,
+    precipitation_probability: Vec<Option<f64>>,
+    weather_code: Vec<Option<u8>>,
+}
 #[derive(Deserialize)]
 struct Forecast {
+    utc_offset_seconds: i64,
+    #[serde(default)]
+    minutely_15: Minutely,
     current: Current,
     hourly: Hourly,
     daily: Daily,
@@ -65,6 +90,25 @@ struct Forecast {
 
 impl Forecast {
     fn weather(self) -> Option<Weather> {
+        let quarters = self.minutely_15;
+        let quarters = quarters
+            .time
+            .iter()
+            .zip(quarters.precipitation)
+            .zip(quarters.precipitation_probability)
+            .zip(quarters.weather_code)
+            .filter_map(|(((time, amount), chance), code)| {
+                let ends = NaiveDateTime::parse_from_str(time, "%Y-%m-%dT%H:%M").ok()?;
+                // Each time is the end of the quarter it counts.
+                let starts = ends.and_utc().timestamp() - self.utc_offset_seconds - 15 * 60;
+                Some(Quarter {
+                    starts: starts * 1000,
+                    amount: amount?,
+                    chance,
+                    code: code?,
+                })
+            })
+            .collect();
         let hours = self.hourly;
         let hours = hours
             .time
@@ -90,6 +134,7 @@ impl Forecast {
             high: *self.daily.temperature_2m_max.first()?,
             low: *self.daily.temperature_2m_min.first()?,
             hours,
+            quarters,
         })
     }
 }
@@ -125,7 +170,12 @@ fn forecast_url(latitude: f64, longitude: f64) -> Option<Url> {
             ("current", "temperature_2m,weather_code,is_day"),
             ("hourly", "temperature_2m,weather_code,is_day"),
             ("daily", "temperature_2m_max,temperature_2m_min"),
+            (
+                "minutely_15",
+                "precipitation,precipitation_probability,weather_code",
+            ),
             ("forecast_days", "1"),
+            ("forecast_minutely_15", "9"),
             ("forecast_hours", "6"),
             ("timezone", "auto"),
         ],
@@ -212,7 +262,9 @@ mod tests {
     #[test]
     fn reads_the_forecast_after_this_hour() {
         let forecast: Forecast = serde_json::from_str(
-            r#"{"current":{"time":"2026-12-31T21:15","interval":900,"temperature_2m":1.4,
+            r#"{"utc_offset_seconds":-18000,"minutely_15":{"time":["2026-12-31T21:15",
+            "2026-12-31T21:30"],"precipitation":[0,0.4],"precipitation_probability":[10,null],
+            "weather_code":[3,61]},"current":{"time":"2026-12-31T21:15","interval":900,"temperature_2m":1.4,
             "weather_code":0,"is_day":0},"hourly":{"time":["2026-12-31T21:00","2026-12-31T22:00"],
             "temperature_2m":[1.5,0.8],"weather_code":[0,61],"is_day":[0,0]},
             "daily":{"time":["2026-12-31"],"temperature_2m_max":[8.6],"temperature_2m_min":[-1]}}"#,
@@ -224,6 +276,16 @@ mod tests {
             (1.4, 8.6, -1.0)
         );
         assert_eq!(weather.hours.len(), 1);
+        // The quarter that ends at 21:30 in New York began at 02:15 UTC.
+        assert_eq!(
+            weather.quarters[1],
+            Quarter {
+                starts: 1_798_769_700_000,
+                amount: 0.4,
+                chance: None,
+                code: 61
+            }
+        );
         assert_eq!((weather.hours[0].code, weather.hours[0].day), (61, false));
     }
 

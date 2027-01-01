@@ -7,7 +7,7 @@ import {
   useState,
   type ReactNode,
 } from 'react'
-import { withAlert, withoutExpired, type NotchAlert } from './model'
+import { isGentle, withAlert, withoutExpired, type NotchAlert } from './model'
 
 /** How long an alert stays open before it folds away, in milliseconds. */
 const unfoldedFor = 10_000
@@ -20,7 +20,7 @@ function useNotchController() {
 
   const announce = useCallback((alert: NotchAlert) => {
     setAlerts((before) => withAlert(before, alert))
-    setUnfolded(alert.id)
+    setUnfolded((before) => (before && isGentle(alert) ? before : alert.id))
   }, [])
   const withdraw = useCallback((ids: readonly string[]) => {
     setAlerts((before) =>
@@ -48,6 +48,11 @@ function useNotchController() {
       window.removeEventListener('blur', stop)
     }
   }, [unfolded, held])
+
+  // One that has gone no longer keeps the next from opening.
+  useEffect(() => {
+    if (unfolded && !alerts.some(({ id }) => id === unfolded)) setUnfolded('')
+  }, [alerts, unfolded])
 
   useEffect(() => {
     if (!alerts.length) return

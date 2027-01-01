@@ -8,11 +8,24 @@ export interface WeatherHour {
   day: boolean
 }
 
+/** What falls in a quarter of an hour. Outside North America and Central Europe it is estimated. */
+export interface WeatherQuarter {
+  /** When it begins, in milliseconds since 1970. */
+  starts: number
+  /** Millimetres. */
+  amount: number
+  /** Percent, where the forecast says. */
+  chance: number | null
+  code: number
+}
+
 export interface Weather {
   now: WeatherHour
   high: number
   low: number
   hours: WeatherHour[]
+  /** The next two hours. */
+  quarters: WeatherQuarter[]
 }
 
 export interface Town {
