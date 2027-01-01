@@ -5,6 +5,7 @@ export const areas = {
   jira: 'Jira',
   zephyr: 'Zephyr',
   notes: 'Notes',
+  raindrop: 'Raindrop',
   app: 'App',
 } as const
 export type Area = keyof typeof areas
@@ -160,6 +161,17 @@ const catalog: Record<string, Entry> = {
   zephyr_create_cycle: ['zephyr', 'Create a test cycle'],
   zephyr_plan: ['zephyr', 'Add a test to a cycle'],
   zephyr_log_run: ['zephyr', 'Log a test run'],
+
+  raindrop_status: ['raindrop', 'Check Raindrop sign-in', 'quiet'],
+  raindrop_connect: ['raindrop', 'Connect Raindrop'],
+  raindrop_disconnect: ['raindrop', 'Disconnect Raindrop'],
+  raindrop_shelf: ['raindrop', 'Load collections and tags', 'routine'],
+  raindrop_list: ['raindrop', 'Load bookmarks', 'routine'],
+  raindrop_add: ['raindrop', 'Save a bookmark'],
+  raindrop_change: ['raindrop', 'Change a bookmark'],
+  raindrop_trash: ['raindrop', 'Delete a bookmark'],
+  raindrop_remove: ['raindrop', 'Delete a bookmark for good'],
+  raindrop_create_collection: ['raindrop', 'Create a collection'],
 
   notes_list: ['notes', 'Load notes', 'quiet'],
   notes_read: ['notes', 'Open a note', 'routine'],

@@ -22,6 +22,7 @@ import { AssistantSettings } from '../../AssistantSettings'
 import { useCodexControls } from '../../CodexControls'
 import { JiraSettings } from '../../jira/JiraSettings'
 import { NotesSettings } from '../../notes/NotesSettings'
+import { RaindropSettings } from '../../raindrop/RaindropSettings'
 import { ZephyrSettings } from '../../zephyr/ZephyrSettings'
 import { SpotifySettings } from '../../spotify/SpotifySettings'
 import { WeatherSettings } from '../../weather/WeatherSettings'
@@ -382,6 +383,7 @@ export function SettingsScreen({
                 />
               )}
               <NotesSettings />
+              <RaindropSettings />
               <JiraSettings />
               <ZephyrSettings />
               <SpotifySettings />

@@ -26,6 +26,7 @@ import { UpdateRow } from '../../app-update/UpdateRow'
 import { CodexSidebarControl } from '../../CodexControls'
 import { JiraNavigation } from '../../jira/JiraNavigation'
 import { NotesNavigation } from '../../notes/NotesNavigation'
+import { RaindropNavigation } from '../../raindrop/RaindropNavigation'
 import { ZephyrNavigation } from '../../zephyr/ZephyrNavigation'
 import { LoadingState } from '../../LoadingStates'
 import { AccountBadge } from '../accounts/AccountBadge'
@@ -273,6 +274,8 @@ export function MailSidebar({
               close={close}
               openSettings={() => actions.settings('integrations')}
             />
+          ) : module === 'raindrop' ? (
+            <RaindropNavigation disabled={disabled} close={close} />
           ) : module === 'jira' ? (
             <JiraNavigation disabled={disabled} close={close} />
           ) : module === 'zephyr' ? (
@@ -408,7 +411,12 @@ export function MailSidebar({
           )}
           <div
             className="mt-4 grid grid-cols-1 gap-1.5 px-2 pt-1"
-            hidden={module === 'notes' || module === 'jira' || module === 'zephyr'}
+            hidden={
+              module === 'notes' ||
+              module === 'raindrop' ||
+              module === 'jira' ||
+              module === 'zephyr'
+            }
           >
             <div className="flex items-center justify-between">
               <h2 className="text-[10px] font-medium text-faint">Accounts</h2>

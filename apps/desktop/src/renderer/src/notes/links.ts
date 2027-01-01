@@ -9,7 +9,7 @@ export type NoteItem =
   | { kind: 'email'; provider: 'gmail' | 'jmap'; account: string; id: string }
 
 /** The kinds a link can be looked for by. */
-export type NoteLinkKind = 'page' | 'contact' | 'ticket' | 'test' | 'email'
+export type NoteLinkKind = 'page' | 'contact' | 'bookmark' | 'ticket' | 'test' | 'email'
 
 const part = (text: string) =>
   encodeURIComponent(text).replace(/[()'!*]/g, (c) => '%' + c.charCodeAt(0).toString(16))

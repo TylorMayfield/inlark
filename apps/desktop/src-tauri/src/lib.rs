@@ -14,6 +14,8 @@ pub mod jira;
 
 pub mod zephyr;
 
+pub mod raindrop;
+
 pub mod notes;
 
 pub mod spotify_library;

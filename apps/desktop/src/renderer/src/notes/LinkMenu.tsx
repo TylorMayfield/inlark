@@ -1,11 +1,13 @@
-import { Plus } from '@inlark/ui/icons'
-import type { Editor } from '@tiptap/react'
+import { Bookmark, Plus } from '@inlark/ui/icons'
+import type { Editor, JSONContent } from '@tiptap/react'
 import { useEffect, useRef, useState, type Ref } from 'react'
 import { contactName, contactSearch } from '../contacts'
 import { jiraError } from '../jira/model'
 import { useSettled, useTickets } from '../jira/queries'
 import { shortDate } from '../mail-date'
 import { useContacts } from '../use-contacts'
+import { raindropError } from '../raindrop/model'
+import { useBookmarks, useRaindropAccount } from '../raindrop/runtime'
 import { filterCases } from '../zephyr/library'
 import { matches } from '../zephyr/model'
 import { useCycles, useLibrary, useZephyrKey } from '../zephyr/runtime'
@@ -20,6 +22,7 @@ import { SuggestionMenu, type Suggestion, type SuggestionKeys } from './Suggesti
 const groups: Record<NoteLinkKind, string> = {
   page: 'Pages',
   contact: 'Contacts',
+  bookmark: 'Raindrop',
   ticket: 'Jira',
   test: 'Zephyr',
   email: 'Emails',
@@ -44,7 +47,7 @@ export function LinkMenu({
   /** The one kind to look for, when it was chosen from the menu. */
   only?: NoteLinkKind
   page: NotePage
-  link: (node: { type: string; attrs: Record<string, string> }) => void
+  link: (node: JSONContent) => void
   create: (title: string) => void
   dismiss: () => void
   ref: Ref<SuggestionKeys>
@@ -63,6 +66,13 @@ export function LinkMenu({
         .filter((contact) => contactSearch(contact, query))
         .sort((a, b) => contactName(a).localeCompare(contactName(b)))
     : []
+
+  const raindrop = useRaindropAccount()
+  const wantsBookmarks = wants('bookmark', settled, 2) && !!raindrop.data
+  const bookmarks = useBookmarks(
+    { collection: 0, ...(settled ? { text: settled } : {}) },
+    wantsBookmarks,
+  )
 
   const { jira, key, account, ready } = useZephyrKey()
   const wantsTickets = wants('ticket', settled, 2)
@@ -143,6 +153,18 @@ export function LinkMenu({
         'contact',
       )
     }),
+    // An ordinary web link, so it also works in other apps and without Raindrop.
+    bookmark: wantsBookmarks
+      ? (bookmarks.bookmarks ?? []).slice(0, most).map(({ id, link: href, title, domain }) => ({
+          id: `bookmark:${id}`,
+          label: title,
+          detail: domain,
+          group: groups.bookmark,
+          icon: <Bookmark size={16} strokeWidth={1.65} aria-hidden />,
+          run: () =>
+            link({ type: 'text', text: title, marks: [{ type: 'link', attrs: { href } }] }),
+        }))
+      : [],
     ticket: wantsTickets
       ? (tickets.tickets ?? [])
           .slice(0, most)
@@ -190,6 +212,8 @@ export function LinkMenu({
     (query !== settled && query.length > 1) ||
     jira.isLoading ||
     (asked && tickets.isFetching) ||
+    (wantsBookmarks && bookmarks.isFetching) ||
+    (only === 'bookmark' && raindrop.isLoading) ||
     (!!testAccount && (library.isLoading || cycles.isLoading)) ||
     emails.looking ||
     (only === 'test' && key.isLoading) ||
@@ -198,24 +222,30 @@ export function LinkMenu({
     only === 'contact' && contacts.failed && 'your contacts',
     ((asked && tickets.error) || (only === 'ticket' && jira.error)) && 'Jira',
     ((testAccount && library.error) || (only === 'test' && (jira.error || key.error))) && 'Zephyr',
+    ((wantsBookmarks && bookmarks.error) || (only === 'bookmark' && raindrop.error)) && 'Raindrop',
     emails.failed && 'your email',
   ].filter((name) => typeof name === 'string')
   const problem = tickets.error ?? library.error
+  const reason = problem
+    ? jiraError(problem).message
+    : bookmarks.error && raindropError(bookmarks.error).message
   const missing =
     only === 'ticket' && jira.data === null
       ? 'Connect Jira in its tab first.'
       : only === 'test' && !jira.isLoading && !key.isLoading && !ready && !failed.length
         ? 'Connect Zephyr in its tab first.'
-        : undefined
+        : only === 'bookmark' && raindrop.data === null
+          ? 'Connect Raindrop in its tab first.'
+          : undefined
   const status =
     missing ??
     (looking
       ? 'Looking…'
       : failed.length
         ? `Couldn’t search ${failed.join(' or ')}.` +
-          (failed.length === 1 && problem ? ` ${jiraError(problem).message}` : '')
+          (failed.length === 1 && reason ? ` ${reason}` : '')
         : !query && !only
-          ? 'Type to find contacts, tickets, tests and emails too'
+          ? 'Type to find contacts, bookmarks, tickets, tests and emails too'
           : !items.length
             ? only === 'email' && !query
               ? 'Type to find an email'

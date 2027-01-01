@@ -53,6 +53,7 @@ describe('native mail navigation', () => {
     expect(activeWorkspaceModule('notes', false)).toBe('notes')
     expect(activeWorkspaceModule('jira', false)).toBe('jira')
     expect(activeWorkspaceModule('zephyr', false)).toBe('zephyr')
+    expect(activeWorkspaceModule('raindrop', false)).toBe('raindrop')
     for (const panel of ['projects', 'drafts', 'scheduled', 'follow-ups', null] as const)
       expect(activeWorkspaceModule(panel, false)).toBe('mail')
   })

@@ -201,6 +201,16 @@ fn main() {
             "zephyr_create_cycle",
             "zephyr_plan",
             "zephyr_log_run",
+            "raindrop_status",
+            "raindrop_connect",
+            "raindrop_disconnect",
+            "raindrop_shelf",
+            "raindrop_list",
+            "raindrop_add",
+            "raindrop_change",
+            "raindrop_trash",
+            "raindrop_remove",
+            "raindrop_create_collection",
         ]),
     ))
     .expect("could not configure inlark preview capabilities");

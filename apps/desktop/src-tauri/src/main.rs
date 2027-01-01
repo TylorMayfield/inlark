@@ -42,6 +42,7 @@ mod notifications;
 mod profile;
 mod project_commands;
 mod projects;
+mod raindrop_commands;
 mod zephyr_commands;
 
 use inlark_tauri_preview::{
@@ -218,6 +219,16 @@ fn main() {
             zephyr_commands::zephyr_create_cycle,
             zephyr_commands::zephyr_plan,
             zephyr_commands::zephyr_log_run,
+            raindrop_commands::raindrop_status,
+            raindrop_commands::raindrop_connect,
+            raindrop_commands::raindrop_disconnect,
+            raindrop_commands::raindrop_shelf,
+            raindrop_commands::raindrop_list,
+            raindrop_commands::raindrop_add,
+            raindrop_commands::raindrop_change,
+            raindrop_commands::raindrop_trash,
+            raindrop_commands::raindrop_remove,
+            raindrop_commands::raindrop_create_collection,
             clipboard::copy_formatted,
             notes_commands::notes_list,
             notes_commands::notes_read,
@@ -351,6 +362,9 @@ fn main() {
             ));
             app.manage(std::sync::Arc::new(
                 inlark_tauri_preview::spotify_library::Library::new(&profile),
+            ));
+            app.manage(std::sync::Arc::new(
+                inlark_tauri_preview::raindrop::RaindropState::new(&profile),
             ));
             app.manage(mail_alerts::Opener::default());
             app.manage(jira_alerts::Listener::default());

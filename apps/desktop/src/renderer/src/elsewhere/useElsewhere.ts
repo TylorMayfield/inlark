@@ -5,13 +5,17 @@ import type { NoteMatch } from '../notes/contracts'
 import { itemHref, keyKind, type NoteItem } from '../notes/links'
 import { titleOf } from '../notes/model'
 import { useNotes } from '../notes/runtime'
+import { useBookmarks, useRaindropAccount } from '../raindrop/runtime'
 import { useContacts } from '../use-contacts'
 import { useCycles, useLibrary, useZephyrKey } from '../zephyr/runtime'
-import { contactsWith, hasWords, testsWith } from './find'
+import { bookmarksWith, contactsWith, hasWords, testsWith } from './find'
 
-export type ElsewhereItem = { kind: 'page'; id: string } | Exclude<NoteItem, { kind: 'email' }>
+export type ElsewhereItem =
+  | { kind: 'page'; id: string }
+  | { kind: 'bookmark'; link: string }
+  | Exclude<NoteItem, { kind: 'email' }>
 export type ElsewhereRow = { id: string; item: ElsewhereItem; label: string; detail?: string }
-export type ElsewhereKind = 'page' | 'contact' | 'test' | 'ticket'
+export type ElsewhereKind = 'page' | 'contact' | 'bookmark' | 'test' | 'ticket'
 export type ElsewherePlace = {
   kind: ElsewhereKind
   rows: ElsewhereRow[]
@@ -22,9 +26,9 @@ export type ElsewherePlace = {
   held: boolean
 }
 
-/** Jira is asked over the network, so it waits for a longer pause than what is on this device. */
-const jiraPause = 400
-const order: ElsewhereKind[] = ['page', 'contact', 'test', 'ticket']
+/** Jira and Raindrop are asked over the network, so they wait for a longer pause. */
+const networkPause = 400
+const order: ElsewhereKind[] = ['page', 'contact', 'bookmark', 'test', 'ticket']
 
 /** What the other tabs have for the words of a mail search. */
 export function useElsewhere(query: string): ElsewherePlace[] {
@@ -51,12 +55,18 @@ export function useElsewhere(query: string): ElsewherePlace[] {
   const library = useLibrary(tester)
   const cycles = useCycles(tester, true)
 
-  const settled = useSettled(query, jiraPause)
+  const settled = useSettled(query, networkPause)
   const asksJira = long && !!account
   const asked = asksJira && settled.length > 2
   const tickets = useTickets({ text: settled }, asked)
   const jiraLooking =
     asksJira && (settled !== query || tickets.isPending || tickets.isPlaceholderData)
+
+  const asksRaindrop = !!useRaindropAccount().data && long
+  const raindropAsked = asksRaindrop && settled.length > 2
+  const bookmarks = useBookmarks({ collection: 0, text: settled }, raindropAsked)
+  const raindropLooking =
+    asksRaindrop && (settled !== query || bookmarks.isPending || bookmarks.isPlaceholderData)
 
   const rows: Record<ElsewhereKind, ElsewhereRow[]> = {
     page: matches.flatMap(({ id, snippet }) => {
@@ -75,6 +85,14 @@ export function useElsewhere(query: string): ElsewherePlace[] {
         detail: detail === label ? undefined : detail,
       }
     }),
+    bookmark: bookmarksWith(asksRaindrop ? (bookmarks.bookmarks ?? []) : [], query).map(
+      ({ id, link, title, domain }) => ({
+        id: String(id),
+        item: { kind: 'bookmark', link },
+        label: title,
+        detail: domain,
+      }),
+    ),
     test: tester
       ? testsWith(library.data?.cases ?? [], cycles.data?.cycles ?? [], query).map(
           ({ item, name, detail }) => ({
@@ -99,6 +117,7 @@ export function useElsewhere(query: string): ElsewherePlace[] {
   const waited = useRef({ query, kinds: new Set<ElsewhereKind>() })
   if (waited.current.query !== query) waited.current = { query, kinds: new Set() }
   if (jiraLooking) waited.current.kinds.add('ticket')
+  if (raindropLooking) waited.current.kinds.add('bookmark')
   if (tester && (library.isLoading || cycles.isLoading)) waited.current.kinds.add('test')
 
   const exact = keyKind(query)
@@ -111,9 +130,11 @@ export function useElsewhere(query: string): ElsewherePlace[] {
       problem:
         kind === 'ticket' && asked && !jiraLooking && tickets.error
           ? 'Couldn’t search Jira.'
-          : kind === 'test' && tester && (library.error || cycles.error) && !rows.test.length
-            ? 'Couldn’t search Zephyr.'
-            : undefined,
+          : kind === 'bookmark' && raindropAsked && !raindropLooking && bookmarks.error
+            ? 'Couldn’t search Raindrop.'
+            : kind === 'test' && tester && (library.error || cycles.error) && !rows.test.length
+              ? 'Couldn’t search Zephyr.'
+              : undefined,
       held: waited.current.kinds.has(kind),
     }))
 }

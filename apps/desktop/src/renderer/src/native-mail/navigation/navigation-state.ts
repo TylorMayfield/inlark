@@ -6,6 +6,7 @@ export type MailPanel =
   | 'drafts'
   | 'catch-up'
   | 'notes'
+  | 'raindrop'
   | 'jira'
   | 'zephyr'
 export type MailNavigationState = {

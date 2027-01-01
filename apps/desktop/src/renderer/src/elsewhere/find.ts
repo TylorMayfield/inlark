@@ -1,5 +1,6 @@
 import { contactName, type Contact } from '../contacts'
 import type { NoteItem } from '../notes/links'
+import type { Bookmark } from '../raindrop/contracts'
 import type { ZephyrCase, ZephyrCycle } from '../zephyr/contracts'
 
 const plain = (text: string) =>
@@ -57,6 +58,15 @@ export function contactsWith(contacts: readonly Contact[], query: string): Conta
       (a, b) => Number(named(b)) - Number(named(a)) || contactName(a).localeCompare(contactName(b)),
     )
 }
+
+/**
+ * Bookmarks with these words. Raindrop also answers with what is only close in meaning, which would
+ * put a row above the emails for almost any search.
+ */
+export const bookmarksWith = (bookmarks: readonly Bookmark[], query: string) =>
+  bookmarks.filter(({ title, link, excerpt, note, tags }) =>
+    hasWords([title, link, excerpt, note, ...tags].join(' '), query),
+  )
 
 export type FoundTest = {
   item: NoteItem & { kind: 'test' | 'cycle' }

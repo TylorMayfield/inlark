@@ -11,6 +11,7 @@ import {
   List as TextSelect,
 } from '@inlark/ui/icons'
 import { contextWebLink } from './context-menu-actions'
+import { linkActions } from './link-actions'
 
 export async function copyContextText(text: string) {
   await navigator.clipboard.writeText(text)
@@ -184,6 +185,7 @@ export function useDocumentContextMenu() {
               icon: <Copy size={14} />,
               onSelect: () => copyContextText(href),
             },
+            ...linkActions(href),
           )
         const mailto = link?.getAttribute('href')
         if (!href && mailto?.toLowerCase().startsWith('mailto:')) {

@@ -1,7 +1,15 @@
-import { Notebook, TestTube, Ticket, UserRound, type IconComponent } from '@inlark/ui/icons'
+import {
+  Bookmark,
+  Notebook,
+  TestTube,
+  Ticket,
+  UserRound,
+  type IconComponent,
+} from '@inlark/ui/icons'
 import { useState } from 'react'
 import { useNotes } from '../notes/runtime'
 import { useShowWork } from '../notes/outside'
+import { useRaindrop } from '../raindrop/runtime'
 import {
   useElsewhere,
   type ElsewhereItem,
@@ -14,6 +22,7 @@ import './elsewhere.css'
 const places: Record<ElsewhereKind, { name: string; icon: IconComponent }> = {
   page: { name: 'Notes', icon: Notebook },
   contact: { name: 'Contacts', icon: UserRound },
+  bookmark: { name: 'Raindrop', icon: Bookmark },
   test: { name: 'Zephyr', icon: TestTube },
   ticket: { name: 'Jira', icon: Ticket },
 }
@@ -36,6 +45,7 @@ export function ElsewhereResults({
 }) {
   const found = useElsewhere(query)
   const notes = useNotes()
+  const raindrop = useRaindrop()
   const showWork = useShowWork(show)
   const [opened, setOpened] = useState({ query, kind: '' })
   const open = opened.query === query ? opened.kind : ''
@@ -44,6 +54,7 @@ export function ElsewhereResults({
       notes.open({ kind: 'page', id: item.id })
       show('notes')
     } else if (item.kind === 'contact') showContact(item.id)
+    else if (item.kind === 'bookmark') raindrop.open(item)
     else showWork(item)
   }
   const shown = found.filter(({ rows, problem, held }) => rows.length || problem || held)

@@ -123,12 +123,13 @@ is supplied as commands rather than access to the entire workspace state.
 
 ## Searching the other tabs
 
-A search across all mail also looks in the notes, contacts, Zephyr and Jira. `renderer/src/elsewhere`
+A search across all mail also looks in the notes, contacts, Raindrop, Zephyr and Jira. `renderer/src/elsewhere`
 does that, and the workspace places its rows above the emails: the best match per tab, with the rest
 on request. Searches of one folder, and those with Gmail's operators or filters, stay with mail.
 
-Notes, contacts and the Zephyr library are searched on this device. Jira is asked over the network,
-so the words of a mail search are sent there once typing pauses, from the third letter. A row is kept
+Notes, contacts and the Zephyr library are searched on this device. Jira and
+Raindrop are asked over the network, so the words of a mail search are sent there once typing pauses,
+from the third letter. Raindrop also finds what is only close in meaning; those are left out here. A row is kept
 free for an answer that comes later and stays free if there is none, so emails never move while
 someone is about to click one. `find.ts` matches the beginnings of words, and ignores Zephyr keys
 unless a whole one is typed, because a project's name would otherwise find all of its tests.
@@ -275,6 +276,22 @@ conditional, so two computers can't replace each other's change; services withou
 are asked for the current version just before. Files no page uses are removed after 30 days.
 `notes/s3.rs` signs requests itself. The secret key is kept in the system credential store and is
 never returned to the renderer.
+
+## Raindrop
+
+`src-tauri/src/raindrop` talks to Raindrop.io with the person's own test token, which is kept in the
+system credential store and never returned to the renderer. `renderer/src/raindrop` owns the tab.
+Nothing is kept on this computer; lists come from Raindrop 50 at a time.
+
+- Raindrop's delete moves a bookmark to its trash, and the same request deletes it for good when it is
+  there already. So `trash` and `remove` both look where the bookmark is first.
+- Saving a link asks whether it is in Raindrop already. Raindrop looks up the title and picture after
+  saving, so lists are read again a few seconds later.
+- Changes show at once. When one fails, the list is read again and the message offers to try again.
+- `link-actions.tsx` is how "Save to Raindrop" gets into the menu for links. The menus are outside of
+  every feature, and emails in frames use the same ones.
+- A bookmark in a note is an ordinary web link, so it also works in other apps.
+- Pictures load straight from where Raindrop says they are, without a referrer and only over https.
 
 ## Jira
 

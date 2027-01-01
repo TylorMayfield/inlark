@@ -23,6 +23,8 @@ import { createJiraServices } from './jira/services'
 import { JiraProvider } from './jira/runtime'
 import { createNotesServices } from './notes/services'
 import { NotesProvider } from './notes/runtime'
+import { createRaindropServices } from './raindrop/services'
+import { RaindropProvider } from './raindrop/runtime'
 import { createZephyrServices } from './zephyr/services'
 import { ZephyrProvider } from './zephyr/runtime'
 import { AppContextMenus } from './ContextMenus'
@@ -75,6 +77,7 @@ const spotifyServices = createSpotifyServices(invoke)
 const weatherServices = createWeatherServices(invoke)
 const jiraServices = createJiraServices(invoke, (receive) => new Channel(receive))
 const notesServices = createNotesServices(invoke, (receive) => new Channel(receive), convertFileSrc)
+const raindropServices = createRaindropServices(invoke)
 const zephyrServices = createZephyrServices(invoke)
 const dockerServices = createDockerServices(invoke, isTauri())
 
@@ -95,7 +98,9 @@ function DesktopRoot() {
                 <JiraProvider services={jiraServices}>
                   <ZephyrProvider services={zephyrServices}>
                     <NotesProvider services={notesServices}>
-                      <JmapWorkspace back={() => setLive(false)} />
+                      <RaindropProvider services={raindropServices}>
+                        <JmapWorkspace back={() => setLive(false)} />
+                      </RaindropProvider>
                     </NotesProvider>
                   </ZephyrProvider>
                 </JiraProvider>

@@ -194,6 +194,9 @@ const JiraWorkspace = lazyScreen(() =>
 const NotesWorkspace = lazyScreen(() =>
   import('../../notes/NotesWorkspace').then((m) => m.NotesWorkspace),
 )
+const RaindropWorkspace = lazyScreen(() =>
+  import('../../raindrop/RaindropWorkspace').then((m) => m.RaindropWorkspace),
+)
 const ZephyrWorkspace = lazyScreen(() =>
   import('../../zephyr/ZephyrWorkspace').then((m) => m.ZephyrWorkspace),
 )
@@ -292,6 +295,7 @@ export function MailWorkspace({
   const showProjects = panel === 'projects'
   const showContacts = panel === 'contacts'
   const showNotes = panel === 'notes'
+  const showRaindrop = panel === 'raindrop'
   const showJira = panel === 'jira'
   const showZephyr = panel === 'zephyr'
   const showDrafts = panel === 'drafts'
@@ -415,6 +419,7 @@ export function MailWorkspace({
     !showProjects &&
     !showContacts &&
     !showNotes &&
+    !showRaindrop &&
     !showJira &&
     !showZephyr &&
     !showFollowUps &&
@@ -1075,6 +1080,7 @@ export function MailWorkspace({
     showProjects,
     showContacts,
     showNotes,
+    showRaindrop,
     showJira,
     showZephyr,
     showDrafts,
@@ -2318,6 +2324,7 @@ export function MailWorkspace({
     !showProjects &&
     !showContacts &&
     !showNotes &&
+    !showRaindrop &&
     !showJira &&
     !showZephyr &&
     !(showDrafts && !compose) &&
@@ -2659,6 +2666,8 @@ export function MailWorkspace({
                 active={!settingsOpen && !calendarOpen && !sidebar.open}
                 outside={notesOutside}
               />
+            ) : showRaindrop ? (
+              <RaindropWorkspace active={!settingsOpen && !calendarOpen && !sidebar.open} />
             ) : showJira ? (
               <JiraWorkspace active={!settingsOpen && !calendarOpen && !sidebar.open} />
             ) : showZephyr ? (
@@ -3039,6 +3048,7 @@ export function MailWorkspace({
           !showProjects &&
           !showContacts &&
           !showNotes &&
+          !showRaindrop &&
           !showJira &&
           !showZephyr &&
           !showDrafts &&

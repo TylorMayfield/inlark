@@ -12,6 +12,7 @@ import {
   AtIcon as AtSignGlyph,
   BubbleChatIncomeIcon as MessageReceivedGlyph,
   Bold as BoldGlyph,
+  Bookmark02Icon as BookmarkGlyph,
   Box as BoxGlyph,
   CheckmarkBadge01Icon as BadgeCheckGlyph,
   Calendar as CalendarGlyph,
@@ -166,6 +167,7 @@ export const ArrowUpRight = icon(ArrowUpRightGlyph)
 export const AtSign = icon(AtSignGlyph)
 export const MessageReceived = icon(MessageReceivedGlyph)
 export const Bold = icon(BoldGlyph)
+export const Bookmark = icon(BookmarkGlyph)
 export const Box = icon(BoxGlyph)
 export const BadgeCheck = icon(BadgeCheckGlyph)
 export const Calendar = icon(CalendarGlyph)

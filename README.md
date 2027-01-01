@@ -72,6 +72,11 @@ directly.
   and links with `[[` to other pages, contacts, Jira tickets, Zephyr tests and emails. Notes are plain Markdown files on your computer and work
   offline. Connect an S3 bucket of your own in Settings → Integrations to back them up and have
   them on your other computers.
+- Keep your Raindrop.io bookmarks in the Raindrop tab: browse collections and tags, search, and paste a
+  link to save it. Edit the title, note, tags and collection in the list, and delete with a way back.
+  Right-click a link in an email or a note to save it, and link to a bookmark in a note with `[[`. Add
+  your own Raindrop test token there or in Settings → Integrations; it is kept in your system's
+  credential store. Highlights, files and managing collections beyond creating them aren't supported yet.
 - Run your Zephyr tests in the Zephyr tab, beside Jira: the tests assigned to you, the test
   cycles of your projects, and all test cases by folder, with search and filters. Record results for a test or its steps, write what happened, comment,
   and open linked tickets. Write and edit test cases, create test cycles and fill them with tests, log a

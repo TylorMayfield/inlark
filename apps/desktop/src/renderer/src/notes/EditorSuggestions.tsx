@@ -1,5 +1,6 @@
 import {
   BlockQuote,
+  Bookmark,
   BulletList,
   CheckSquare,
   CodeBrackets,
@@ -261,6 +262,7 @@ export function EditorSuggestions({
       [
         ['Link to page', 'mention wiki', Link2, 'page', '[['],
         ['Contact', 'link person people mention', UserRound, 'contact'],
+        ['Bookmark', 'link raindrop web', Bookmark, 'bookmark'],
         ['Jira ticket', 'link issue', Ticket, 'ticket'],
         ['Zephyr test', 'link case cycle', TestTube, 'test'],
         ['Email', 'link mail message conversation', Mail, 'email'],
