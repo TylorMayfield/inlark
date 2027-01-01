@@ -4,5 +4,7 @@
   <dict>
     <key>NSAppleEventsUsageDescription</key>
     <string>inlark shows what Spotify is playing and lets you control it.</string>
+    <key>NSLocationUsageDescription</key>
+    <string>inlark shows the weather where you are. Only a rough location is used.</string>
   </dict>
 </plist>

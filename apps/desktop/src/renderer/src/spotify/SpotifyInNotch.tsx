@@ -1,26 +1,16 @@
-import { Button, ContextMenuTarget, IconButton, type ContextMenuEntry } from '@inlark/ui'
+import { Button, IconButton } from '@inlark/ui'
 import {
   ArrowUpRight,
-  Copy,
   MusicNote,
   Pause,
   Play,
   Shuffle,
   SkipBack,
   SkipForward,
-  X,
 } from '@inlark/ui/icons'
-import { useEffect, useRef, useState, type CSSProperties } from 'react'
-import { copyContextText } from '../ContextMenus'
+import type { CSSProperties } from 'react'
 import type { SpotifyState, SpotifyTrack } from './contracts'
-import { trackLink } from './model'
-import { useSpotify, useSpotifyPlayer } from './runtime'
-import './spotify.css'
-
-/** Spotify in a notch at the top of the window. Nothing at all unless it is turned on. */
-export function SpotifyNotch() {
-  return useSpotify()?.shown ? <Notch /> : null
-}
+import { useSpotify, type useSpotifyPlayer } from './runtime'
 
 function Artwork({ track, className }: { track: SpotifyTrack | null; className: string }) {
   return track?.artwork ? (
@@ -40,111 +30,38 @@ function Artwork({ track, className }: { track: SpotifyTrack | null; className: 
 }
 
 /** What the closed notch says when there is no song to name. */
-function summary(player: SpotifyState | undefined, starting: boolean) {
+export function spotifySummary(player: SpotifyState | undefined, starting: boolean) {
   if (starting) return 'Opening Spotify…'
   if (player?.state === 'open') return player.track?.name ?? 'Nothing playing'
   if (player?.state === 'denied') return 'Needs permission'
   return 'Spotify'
 }
 
-function Notch() {
-  const { setShown } = useSpotify()!
-  const { player, control } = useSpotifyPlayer()
-  const [open, setOpen] = useState(false)
-  const notch = useRef<HTMLElement>(null)
-  const opener = useRef<HTMLButtonElement>(null)
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
-  useEffect(() => () => clearTimeout(timer.current), [])
-
-  /** Waits a moment, so passing over the notch on the way elsewhere changes nothing. */
-  const soon = (next: boolean) => {
-    clearTimeout(timer.current)
-    timer.current = setTimeout(
-      () => {
-        // Someone using the keyboard keeps it open wherever the pointer is.
-        if (next || !notch.current?.querySelector(':focus-visible')) setOpen(next)
-      },
-      next ? 90 : 220,
-    )
-  }
-  const now = player.data
-  const track = now?.state === 'open' ? now.track : null
-  const playing = now?.state === 'open' && now.playing
-  const link = track && trackLink(track)
-  const items: ContextMenuEntry[] = [
-    ...(link
-      ? [
-          {
-            label: 'Copy link',
-            icon: <Copy size={14} />,
-            onSelect: () => copyContextText(link),
-          },
-        ]
-      : []),
-    { label: 'Hide player', icon: <X size={14} />, onSelect: () => setShown(false) },
-  ]
-
+export function SpotifyGlance({
+  player,
+  starting,
+}: {
+  player: SpotifyState | undefined
+  starting: boolean
+}) {
+  const track = player?.state === 'open' ? player.track : null
+  const playing = player?.state === 'open' && player.playing
   return (
-    <ContextMenuTarget label="Spotify actions" items={items}>
-      <section
-        ref={notch}
-        aria-label="Spotify"
-        data-open={open || undefined}
-        className="spotify-notch"
-        onPointerEnter={() => soon(true)}
-        onPointerLeave={() => soon(false)}
-        onBlur={(event) => {
-          if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) {
-            clearTimeout(timer.current)
-            setOpen(false)
-          }
-        }}
-        // Before the buttons’ tooltips, which would otherwise keep Escape for themselves.
-        onKeyDownCapture={(event) => {
-          if (event.key !== 'Escape' || !open) return
-          event.preventDefault()
-          event.stopPropagation()
-          clearTimeout(timer.current)
-          setOpen(false)
-          requestAnimationFrame(() => opener.current?.focus())
-        }}
-      >
-        <button
-          ref={opener}
-          type="button"
-          inert={open}
-          aria-expanded={open}
-          aria-label={`Spotify: ${summary(now, control.isPending && now?.state !== 'open')}`}
-          className="spotify-notch-closed"
-          onClick={() => {
-            clearTimeout(timer.current)
-            setOpen(true)
-            requestAnimationFrame(() =>
-              notch.current?.querySelector<HTMLElement>('[data-first]')?.focus(),
-            )
-          }}
-        >
-          <Artwork track={track} className="size-4.5 rounded-[3px]" />
-          <span className="min-w-0 flex-1 truncate text-left">
-            {summary(now, control.isPending && now?.state !== 'open')}
-          </span>
-          {track && (
-            <span aria-hidden className="spotify-bars" data-playing={playing || undefined}>
-              <i />
-              <i />
-              <i />
-            </span>
-          )}
-        </button>
-        <div inert={!open} className="spotify-notch-open">
-          <Contents player={player} control={control} />
-        </div>
-      </section>
-    </ContextMenuTarget>
+    <>
+      <Artwork track={track} className="size-4.5 rounded-[3px]" />
+      <span className="min-w-0 flex-1 truncate text-left">{spotifySummary(player, starting)}</span>
+      {track && (
+        <span aria-hidden className="spotify-bars" data-playing={playing || undefined}>
+          <i />
+          <i />
+          <i />
+        </span>
+      )}
+    </>
   )
 }
 
-function Contents({ player, control }: ReturnType<typeof useSpotifyPlayer>) {
+export function SpotifyPanel({ player, control }: ReturnType<typeof useSpotifyPlayer>) {
   const { services } = useSpotify()!
   const now = player.data
   if (now?.state !== 'open') {

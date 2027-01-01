@@ -82,6 +82,8 @@ import type { FoundEmail, NotesOutside } from '../../notes/outside'
 import { CatchUp, catchUpPreference } from '../catch-up/CatchUp'
 import { useMailAlertsOn } from '../alerts/alert-setting'
 import { useMailAlerts } from '../alerts/useMailAlerts'
+import { mailNotchAlert, mailNotchId } from '../alerts/notch-alert'
+import { useNotch } from '../../notch/runtime'
 import { AccountLine } from '../accounts/AccountBadge'
 import { AddAccountForm } from '../accounts/AddAccountForm'
 import {
@@ -443,6 +445,7 @@ export function MailWorkspace({
     return saved?.state.data as NativeList | undefined
   }
   const alertsOn = useMailAlertsOn()
+  const notch = useNotch()
   const fetchedInbox = useCachedRemote<NativeList>(
     nativeMailKeys.list(provider, accountId, inboxFolder?.id ?? '', 0, inboxWindow, ''),
     () =>
@@ -1489,6 +1492,20 @@ export function MailWorkspace({
       chooseMessage(id)
     },
   })
+  function openFromAlert(id: string) {
+    notch?.withdraw([mailNotchId(id)])
+    onNavigateMail?.()
+    setSettingsSection(null)
+    afterReply(() => {
+      if (panel || folderId !== inboxFolder?.id) navigation.openFolder(inboxFolder?.id ?? '')
+      if (id) showMessage(id)
+    })
+  }
+  // The notch keeps an alert while this screen moves on, so it opens from wherever that is.
+  const openLatest = useRef(openFromAlert)
+  useLayoutEffect(() => {
+    openLatest.current = openFromAlert
+  })
   useMailAlerts({
     enabled: provider === 'gmail' && !disconnecting,
     on: alertsOn,
@@ -1497,17 +1514,12 @@ export function MailWorkspace({
     rules,
     inbox: inboxPage?.emails,
     gmail,
-    open: (id) => {
-      onNavigateMail?.()
-      setSettingsSection(null)
-      afterReply(() => {
-        if (panel || folderId !== inboxFolder?.id) navigation.openFolder(inboxFolder?.id ?? '')
-        if (id) showMessage(id)
-      })
+    open: openFromAlert,
+    mention: (alert, focused) => {
+      if (notch) notch.announce(mailNotchAlert(alert, (id) => openLatest.current(id)))
+      else if (focused && (panel || settingsOpen || calendarOpen)) showNotice(alert.title)
     },
-    mention: (text) => {
-      if (panel || settingsOpen || calendarOpen) showNotice(text)
-    },
+    settled: (ids) => notch?.withdraw(ids.map(mailNotchId)),
   })
   const readerIdentity = useRef({ accountId, selected, canCompose })
   useLayoutEffect(() => {

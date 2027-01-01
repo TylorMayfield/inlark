@@ -19,6 +19,7 @@ export function useMailAlerts({
   gmail,
   open,
   mention,
+  settled,
 }: {
   enabled: boolean
   /** Mail that arrives while alerts are off still counts as looked at. */
@@ -30,8 +31,10 @@ export function useMailAlerts({
   gmail: Pick<NativeGmailClient, 'conversation' | 'message'>
   /** Opens an email from its alert, or the inbox when the alert was about several. */
   open: (id: string) => void
-  /** For someone already using inlark, where the system wouldn’t show anything. */
-  mention: (text: string) => void
+  /** Shows it inside inlark. `focused` is for someone already using it, whom the system wouldn’t tell. */
+  mention: (alert: MailAlert, focused: boolean) => void
+  /** These emails no longer need an alert, because they were read. */
+  settled: (ids: string[]) => void
 }) {
   const cache = useNativeMailCache()
   const { alerts } = useNativeMailServices()
@@ -79,14 +82,21 @@ export function useMailAlerts({
     )
     const ready = groupAlerts(found.filter((alert) => alert !== undefined))
     for (const alert of ready) {
-      if (document.hasFocus()) mention(alert.title)
+      const focused = document.hasFocus()
+      mention(alert, focused)
       // The inbox has the same mail, so nothing is lost when the system refuses.
-      else void alerts?.show(alert).catch(() => {})
+      if (!focused) void alerts?.show(alert).catch(() => {})
     }
   })
   useEffect(() => {
     if (enabled && inbox) void look(inbox)
   }, [enabled, inbox])
+
+  const wereRead = useEffectEvent(settled)
+  useEffect(() => {
+    const read = inbox?.filter(({ keywords }) => keywords?.$seen).map(({ id }) => id)
+    if (read?.length) wereRead(read)
+  }, [inbox])
 
   const opened = useEffectEvent(open)
   useEffect(() => {

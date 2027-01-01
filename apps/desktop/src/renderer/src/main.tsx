@@ -10,6 +10,9 @@ import { AppUpdateProvider } from './app-update/runtime'
 import { createAppUpdateServices } from './app-update/services'
 import { createSpotifyServices } from './spotify/services'
 import { SpotifyProvider } from './spotify/runtime'
+import { createWeatherServices } from './weather/services'
+import { WeatherProvider } from './weather/runtime'
+import { NotchProvider } from './notch/runtime'
 import { WindowTop } from './WindowTop'
 import { createStorageServices } from './storage/services'
 import { StorageProvider } from './storage/runtime'
@@ -65,6 +68,7 @@ const localToolServices = createLocalToolServices(invoke, isTauri())
 const storageServices = createStorageServices(invoke, isTauri())
 const appUpdateServices = createAppUpdateServices(invoke)
 const spotifyServices = createSpotifyServices(invoke)
+const weatherServices = createWeatherServices(invoke)
 const jiraServices = createJiraServices(invoke, (receive) => new Channel(receive))
 const notesServices = createNotesServices(invoke, (receive) => new Channel(receive), convertFileSrc)
 const zephyrServices = createZephyrServices(invoke)
@@ -98,11 +102,15 @@ function DesktopRoot() {
       </ErrorBoundary>
     )
     return native && onMac ? (
-      <SpotifyProvider services={spotifyServices}>
-        <AppUpdateProvider services={appUpdateServices}>
-          <WindowTop>{workspace}</WindowTop>
-        </AppUpdateProvider>
-      </SpotifyProvider>
+      <NotchProvider>
+        <SpotifyProvider services={spotifyServices}>
+          <WeatherProvider services={weatherServices}>
+            <AppUpdateProvider services={appUpdateServices}>
+              <WindowTop>{workspace}</WindowTop>
+            </AppUpdateProvider>
+          </WeatherProvider>
+        </SpotifyProvider>
+      </NotchProvider>
     ) : (
       workspace
     )
@@ -139,7 +147,8 @@ function DesktopRoot() {
     </>
   )
   return native && onMac ? (
-    <WindowTop>
+    // The sample has no account, so its notch stays empty.
+    <WindowTop notch={false}>
       <div className="flex h-full flex-col">{sample}</div>
     </WindowTop>
   ) : (

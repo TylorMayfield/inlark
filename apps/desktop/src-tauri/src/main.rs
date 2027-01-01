@@ -14,12 +14,14 @@ mod docker_commands;
 mod local_process;
 mod local_tool_commands;
 mod local_tools;
+mod location;
 mod spotify;
 mod spotify_commands;
 mod storage;
 mod storage_commands;
 mod subscription_commands;
 mod subscription_store;
+mod weather;
 
 mod clipboard;
 mod gmail_cleanup_commands;
@@ -145,6 +147,10 @@ fn main() {
             spotify_commands::spotify_player,
             spotify_commands::spotify_control,
             spotify_commands::spotify_permissions,
+            weather::weather_forecast,
+            weather::weather_towns,
+            location::location_find,
+            location::location_permissions,
             storage_commands::storage_locations,
             storage_commands::storage_scan_start,
             storage_commands::storage_scan_status,

@@ -37,6 +37,9 @@ libc = "0.2"
 [target.'cfg(target_os = "macos")'.dependencies]
 rusqlite = { version = "0.44", default-features = false, features = ["cache", "bundled-sqlcipher"] }
 keyring = { version = "=3.6.3", features = ["apple-native"] }
+objc2 = "0.6"
+objc2-core-location = { version = "0.3", default-features = false, features = ["std", "CLError", "CLLocation", "CLLocationManager", "CLLocationManagerDelegate"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSError"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 rusqlite = { version = "0.44", default-features = false, features = ["cache", "bundled-sqlcipher-vendored-openssl"] }

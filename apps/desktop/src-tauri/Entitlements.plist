@@ -5,5 +5,8 @@
     <!-- Lets a signed build ask to control Spotify. -->
     <key>com.apple.security.automation.apple-events</key>
     <true/>
+    <!-- Lets a signed build ask for the location, for the weather. -->
+    <key>com.apple.security.personal-information.location</key>
+    <true/>
   </dict>
 </plist>

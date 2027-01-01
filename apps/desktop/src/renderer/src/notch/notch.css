@@ -1,12 +1,10 @@
 /* Black in both themes, like the notch it is named after. Its size is what opens. */
-.spotify-notch {
+.notch {
   --notch-curve: 8px;
   position: fixed;
   top: 0;
   left: 50%;
   z-index: 60;
-  width: 208px;
-  height: 28px;
   color: #fff;
   background: #000;
   border-radius: 0 0 12px 12px;
@@ -19,9 +17,7 @@
     box-shadow 260ms ease;
 }
 
-.spotify-notch[data-open] {
-  width: 340px;
-  height: 158px;
+.notch[data-open] {
   border-radius: 0 0 22px 22px;
   box-shadow:
     0 0 0 1px #ffffff14,
@@ -29,8 +25,8 @@
 }
 
 /* The curves that join it to the top of the window. */
-.spotify-notch::before,
-.spotify-notch::after {
+.notch::before,
+.notch::after {
   content: '';
   position: absolute;
   top: 0;
@@ -38,11 +34,11 @@
   height: var(--notch-curve);
   pointer-events: none;
 }
-.spotify-notch::before {
+.notch::before {
   right: 100%;
   background: radial-gradient(circle at 0 100%, transparent calc(var(--notch-curve) - 0.5px), #000);
 }
-.spotify-notch::after {
+.notch::after {
   left: 100%;
   background: radial-gradient(
     circle at 100% 100%,
@@ -51,46 +47,86 @@
   );
 }
 
-.spotify-notch-closed,
-.spotify-notch-open {
+.notch-closed,
+.notch-open {
   position: absolute;
   transition: opacity 140ms ease;
 }
 
-.spotify-notch-closed {
+.notch-closed {
   inset: 0 0 auto;
   display: flex;
   align-items: center;
   gap: 8px;
   height: 28px;
-  padding: 0 12px 0 8px;
+  padding: 0 12px 0 10px;
   border-radius: 0 0 12px 12px;
   font-size: 11px;
   font-weight: 500;
 }
-.spotify-notch-closed:focus-visible {
+.notch-closed:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
-.spotify-notch[data-open] .spotify-notch-closed {
+.notch[data-open]:not(:has([data-alerting])) .notch-closed {
   opacity: 0;
 }
 
 /* Laid out at its full size while hidden, so nothing rewraps as the notch opens. */
-.spotify-notch-open {
+.notch-open {
   top: 0;
   left: 50%;
   width: 340px;
-  height: 158px;
-  padding: 18px 20px 12px;
+  padding: 12px 20px;
   opacity: 0;
   visibility: hidden;
   transform: translateX(-50%);
 }
-.spotify-notch[data-open] .spotify-notch-open {
+/* Under the closed notch's line, which stays. */
+.notch-open[data-alerting] {
+  top: 28px;
+  padding: 2px 14px 6px;
+}
+.notch[data-open] .notch-open {
   opacity: 1;
   visibility: visible;
   transition-delay: 90ms;
+}
+
+.notch-waiting {
+  flex: none;
+  color: #aaa6ec;
+}
+.notch-action {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 14px;
+  color: #111;
+  background: #fff;
+  font-size: 12px;
+  font-weight: 600;
+}
+.notch-action:hover:not(:disabled) {
+  background: #e6e6ea;
+}
+.notch-action:focus-visible {
+  outline: 2px solid #aaa6ec;
+  outline-offset: 2px;
+}
+.notch-dismiss {
+  width: 24px;
+  min-height: 24px;
+  height: 24px;
+  margin: 0 -6px 0 -4px;
+  color: #ffffff99 !important;
+}
+.notch-dismiss:hover {
+  color: #fff !important;
+  background: #ffffff1a !important;
 }
 
 .spotify-controls {
@@ -168,9 +204,9 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .spotify-notch,
-  .spotify-notch-closed,
-  .spotify-notch-open {
+  .notch,
+  .notch-closed,
+  .notch-open {
     transition: none;
   }
   .spotify-progress,

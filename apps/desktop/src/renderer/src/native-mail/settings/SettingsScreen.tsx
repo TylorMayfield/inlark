@@ -14,6 +14,7 @@ import { JiraSettings } from '../../jira/JiraSettings'
 import { NotesSettings } from '../../notes/NotesSettings'
 import { ZephyrSettings } from '../../zephyr/ZephyrSettings'
 import { SpotifySettings } from '../../spotify/SpotifySettings'
+import { WeatherSettings } from '../../weather/WeatherSettings'
 import { LocalToolsSettings } from '../../local-tools/LocalToolsSettings'
 import { DockerManager } from '../../docker/DockerManager'
 import { StorageSettings } from '../../storage/StorageSettings'
@@ -358,6 +359,7 @@ export function SettingsScreen({
               <JiraSettings />
               <ZephyrSettings />
               <SpotifySettings />
+              <WeatherSettings />
             </div>
           )}
           {section === 'tools' && <LocalToolsSettings manageDocker={() => navigate('docker')} />}

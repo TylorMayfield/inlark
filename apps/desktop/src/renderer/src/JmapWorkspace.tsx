@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AccountOnboarding } from './AccountOnboarding'
 import { useBeforeRestart } from './before-restart'
 import { useCalendarSubscriptions } from './CalendarSubscriptions'
+import { useCallAlerts } from './notch/calls'
 import { lazyScreen } from './lazy-screen'
 import { WorkspaceLoading } from './LoadingStates'
 import { NativeMailCache } from './native-mail-cache'
@@ -108,6 +109,7 @@ export function JmapWorkspace({
   const [calendarVisited, setCalendarVisited] = useState(false)
   const [calendarRequest, setCalendarRequest] = useState<CalendarRequest>()
   const calendarSync = useCalendarSubscriptions()
+  useCallAlerts(calendarSync.events)
   const calendarOpener = useRef<HTMLElement | null>(null)
   const [provider, setProvider] = useState<MailProvider>(client ? 'jmap' : 'gmail')
   useEffect(() => {

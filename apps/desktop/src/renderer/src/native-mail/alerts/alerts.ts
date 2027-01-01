@@ -6,10 +6,18 @@ import { isPaymentProblem, messageCategory, type ImportanceContext } from '../in
 
 export type AlertKind = 'reply' | 'code' | 'payment'
 /** What the system shows. `id` is the email a click opens; a summary of several has none. */
-export type MailAlert = { id: string; title: string; account: string; text: string }
+export type MailAlert = {
+  id: string
+  title: string
+  account: string
+  text: string
+  kind: AlertKind | 'several'
+  /** The sign-in code, ready to paste. */
+  code?: string
+}
 
 /** A sign-in code is no use later, such as when the computer wakes up. */
-const codeAge = 15 * 60_000
+export const codeAge = 15 * 60_000
 /** More at once become a single alert. */
 const separately = 3
 
@@ -87,6 +95,8 @@ export function describeAlert(
   const subject = message.subject?.trim() || 'No subject'
   return {
     id: message.id,
+    kind,
+    ...(kind === 'code' && { code: detail }),
     account,
     title:
       kind === 'reply'
@@ -105,6 +115,7 @@ export function groupAlerts(alerts: MailAlert[]): MailAlert[] {
   return [
     {
       id: '',
+      kind: 'several',
       account: '',
       title: `${alerts.length} emails need you`,
       text: `${titles.join(', ')} and ${alerts.length - separately} more`,

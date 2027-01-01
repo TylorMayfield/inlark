@@ -96,7 +96,13 @@ describe('telling each email once', () => {
 describe('what an alert says', () => {
   it('names the sender, and shows the reply or the subject', () => {
     expect(describeAlert(mail({ subject: 'Lunch' }), 'reply', 'me@self.test', 'One works')).toEqual(
-      { id: 'm', account: 'me@self.test', title: 'Maya Lin replied', text: 'One works' },
+      {
+        id: 'm',
+        kind: 'reply',
+        account: 'me@self.test',
+        title: 'Maya Lin replied',
+        text: 'One works',
+      },
     )
     expect(describeAlert(service('Your code'), 'code', '', '482913')).toMatchObject({
       title: '482913 is your code',
@@ -113,6 +119,7 @@ describe('what an alert says', () => {
     expect(groupAlerts(alerts)).toEqual([
       {
         id: '',
+        kind: 'several',
         account: '',
         title: '5 emails need you',
         text: 'A replied, B replied, C replied and 2 more',

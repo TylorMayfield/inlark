@@ -121,6 +121,12 @@ import {
   LeftToRightBlockQuoteIcon as BlockQuoteGlyph,
   CheckListIcon as CheckSquareGlyph,
   CloudIcon as CloudGlyph,
+  CloudFogIcon as CloudFogGlyph,
+  CloudRainIcon as CloudRainGlyph,
+  CloudSnowIcon as CloudSnowGlyph,
+  CloudLightningIcon as CloudStormGlyph,
+  SunCloud02Icon as CloudSunGlyph,
+  Location01Icon as LocationGlyph,
   CloudAlertIcon as CloudAlertGlyph,
   CloudCheckIcon as CloudCheckGlyph,
   SourceCodeIcon as CodeBracketsGlyph,
@@ -263,6 +269,12 @@ export const X = icon(XGlyph)
 export const BlockQuote = icon(BlockQuoteGlyph)
 export const CheckSquare = icon(CheckSquareGlyph)
 export const Cloud = icon(CloudGlyph)
+export const CloudFog = icon(CloudFogGlyph)
+export const CloudRain = icon(CloudRainGlyph)
+export const CloudSnow = icon(CloudSnowGlyph)
+export const CloudStorm = icon(CloudStormGlyph)
+export const CloudSun = icon(CloudSunGlyph)
+export const Location = icon(LocationGlyph)
 export const CloudAlert = icon(CloudAlertGlyph)
 export const CloudCheck = icon(CloudCheckGlyph)
 export const CodeBrackets = icon(CodeBracketsGlyph)
