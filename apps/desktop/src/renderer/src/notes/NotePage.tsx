@@ -31,6 +31,8 @@ import { useNotes } from './runtime'
 import { NoteSaver } from './saver'
 import { SelectionToolbar } from './SelectionToolbar'
 import type { SuggestionKeys } from './SuggestionMenu'
+import { atTop, inTable, outsideTable } from './tables'
+import { TableTools } from './TableTools'
 import { startUpload, uploadOf } from './uploads'
 
 /** Reads a page, then hands it to the editor. */
@@ -162,8 +164,10 @@ function PageEditor({ note }: { note: OpenNote }) {
         },
       }))
       const chain = editor.chain().focus()
-      if (at === undefined) chain.insertContent(content).run()
-      else chain.insertContentAt(at, content).run()
+      const { doc, selection } = editor.state
+      const place = outsideTable(doc, at ?? selection.from)
+      if (at === undefined && place === selection.from) chain.insertContent(content).run()
+      else chain.insertContentAt(place, content).run()
     },
     [services],
   )
@@ -195,7 +199,7 @@ function PageEditor({ note }: { note: OpenNote }) {
         if (
           event.key === 'ArrowUp' &&
           selection.empty &&
-          selection.$from.index(0) === 0 &&
+          atTop(selection.$from) &&
           view.endOfTextblock('up')
         ) {
           heading.current?.focus()
@@ -244,7 +248,8 @@ function PageEditor({ note }: { note: OpenNote }) {
             .run()
           return true
         }
-        if (html || !looksWritten.test(text) || editor.isActive('codeBlock')) return false
+        if (html || !looksWritten.test(text) || editor.isActive('codeBlock') || inTable(editor))
+          return false
         editor
           .chain()
           .focus()
@@ -526,7 +531,10 @@ function PageEditor({ note }: { note: OpenNote }) {
               writeAt(editor, 'start')
             }}
           />
-          <EditorContent editor={editor} />
+          <div className="note-editor">
+            <EditorContent editor={editor} />
+            {!inTrash && <TableTools editor={editor} />}
+          </div>
           <button
             type="button"
             className="note-below"

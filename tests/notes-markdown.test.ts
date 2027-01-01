@@ -156,9 +156,119 @@ See [Packing list](packing-1a.md).
     })
   })
 
-  it('leaves tables from other apps as they are', () => {
+  it('reads tables as tables and writes them for other apps', () => {
     const table = 'Text\n\n| a | b |\n| --- | :-: |\n| *1* | 2 |\n\nMore\n'
     expect(again(table)).toBe(table)
+    expect(readMarkdown(table).content?.map(({ type }) => type)).toEqual([
+      'paragraph',
+      'table',
+      'paragraph',
+    ])
+    // Written by hand, with and without the outer lines.
+    expect(again('a | b\n:-- | --:\n1 |\n')).toBe('| a | b |\n| :-- | --: |\n| 1 |  |\n')
+    expect(again('|a|\n|-|\n')).toBe('| a |\n| --- |\n')
+  })
+
+  const cells = (type: string, ...content: Json[][]): Json => ({
+    type: 'tableRow',
+    content: content.map((inside) => ({
+      type,
+      attrs: { align: null, colspan: 1, rowspan: 1, colwidth: null },
+      content: [p(...inside)],
+    })),
+  })
+  const table = (...rows: Json[][][]): Json => ({
+    type: 'table',
+    content: rows.map((row, at) => cells(at ? 'tableCell' : 'tableHeader', ...row)),
+  })
+
+  it('keeps whatever is written in a cell', () => {
+    const br: Json = { type: 'hardBreak' }
+    const awkward = [
+      'a | b',
+      '|',
+      '\\|',
+      'C:\\',
+      '- 1',
+      '# x',
+      '<br>',
+      '[ ] x',
+      '---',
+      '  spaces',
+      '*a* `b` ~~c~~',
+      '&nbsp; &amp;',
+    ]
+    for (const text of awkward) {
+      const made = table([[t(text)], [t('b')]], [[], [t('x'), br, t(text)]])
+      kept(made)
+      kept({ type: 'blockquote', content: [made] })
+      kept({
+        type: 'bulletList',
+        content: [{ type: 'listItem', content: [p(t('a')), made] }],
+      })
+    }
+    for (const text of ['a|b', 'a\\|b', '`|', '|'])
+      kept(table([[t(text, 'code')], [t('b', 'bold')]]))
+    kept(
+      table([
+        [{ type: 'pageLink', attrs: { id: 'a', label: 'A | B' } }],
+        [{ type: 'itemLink', attrs: { href: 'inlark:zephyr/SHOP-T1', label: 'SHOP-T1 <br>' } }],
+      ]),
+    )
+    expect(kept(table([[t('a')]], [[t('x | y'), br, t('z')]]))).toBe(
+      '| a |\n| --- |\n| x \\| y<br>z |\n',
+    )
+  })
+
+  it('writes several paragraphs in a cell as lines', () => {
+    const made = table([[t('a')]], [[t('b')]])
+    made.content![1]!.content![0]!.content!.push(p(t('c')))
+    expect(writeMarkdown(doc(made))).toBe('| a |\n| --- |\n| b<br>c |\n')
+  })
+
+  it('leaves a table with more than the editor can show as it was written', () => {
+    for (const text of [
+      '| a | b |\n| --- | --- |\n| 1 | ![x](../files/a.png) |\n',
+      '| a  |  b |\n|----|:--:|\n| 1 | 2 | and a third |\n',
+    ]) {
+      expect(again(text)).toBe(text)
+      expect(readMarkdown(text).content?.[0]?.type).toBe('codeBlock')
+    }
+    // A line that only has escaped or trailing marks isn't one with too many cells.
+    expect(readMarkdown('| a |\n| - |\n| 1 \\| 2 |\n').content?.[0]?.type).toBe('table')
+  })
+
+  it('never loses a word of random tables', () => {
+    let seed = 11
+    const next = (n: number) => (seed = (seed * 48271) % 2147483647) % n
+    const parts = [
+      'w',
+      ' ',
+      '|',
+      '\\',
+      '\\|',
+      '`',
+      '*',
+      '<br>',
+      '[x](y.md)',
+      '~~',
+      '&',
+      '<',
+      '\n| ',
+    ]
+    for (let i = 0; i < 1500; i++) {
+      const rows = Array.from({ length: 1 + next(16) }, () => parts[next(parts.length)]).join('')
+      const text = `| h | i |\n| --- | :-: |\n| ${rows} |\n`
+      const once = again(text)
+      const words = (value: string) => value.replace(/[^w]/g, '').length
+      expect(words(once), JSON.stringify(text)).toBe(words(text))
+      expect(again(again(once)), JSON.stringify(text)).toBe(again(once))
+    }
+  })
+
+  it('keeps line breaks written as HTML as text outside tables', () => {
+    expect(readMarkdown('a<br>b').content?.[0]?.content).toEqual([{ type: 'text', text: 'a<br>b' }])
+    kept(p(t('a<br>b')))
   })
 
   it('keeps formatting that overlaps or touches spaces and code', () => {

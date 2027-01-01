@@ -649,3 +649,14 @@ fn nothing_typed_is_ever_lost() {
         }
     }
 }
+
+#[test]
+fn previews_tables_without_their_lines() {
+    let page = Page {
+        body: "| Item | *Cost* |\n| :-- | --: |\n| Tent<br>big | 5 \\| 6 |\n|  | [map](b2.md) |\n\n- a | b\n"
+            .into(),
+        ..Page::default()
+    };
+    assert_eq!(page.plain(), "Item Cost Tent big 5 | 6 map a | b");
+    assert!(page.links().pages.contains("b2"));
+}

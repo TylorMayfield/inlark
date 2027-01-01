@@ -68,6 +68,16 @@ if (a < b) {
     )
   })
 
+  it('copies tables that can be edited the same way', () => {
+    const { html, text } = copy(
+      '| A | B |\n| --- | --: |\n| **x**<br>y | [p](inlark:contact/c1) |\n',
+    )
+    expect(html).toBe(
+      '<table><thead><tr><th>A</th><th>B</th></tr></thead><tbody><tr><td><strong>x</strong><br>y</td><td>p</td></tr></tbody></table>',
+    )
+    expect(text).toBe('| A | B |\n| --- | --: |\n| **x**<br>y | p |\n')
+  })
+
   it('counts the files it leaves behind', () => {
     expect(copy('Before\n\n![Screen.png](../files/0a.png)\n\nAfter\n')).toEqual({
       html: '<p>Before</p><p>After</p>',

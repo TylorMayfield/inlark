@@ -169,6 +169,20 @@ impl Page {
                     .unwrap_or(rest);
             }
             let before = plain.len();
+            if line.starts_with('|') {
+                // The line under a table's first row only says how its columns are aligned.
+                if !line.contains(|c: char| !matches!(c, '|' | '-' | ':' | ' ')) {
+                    continue;
+                }
+                for cell in cells(line) {
+                    let start = plain.len();
+                    strip(&cell.replace("\\|", "|").replace("<br>", " "), &mut plain);
+                    if plain.len() > start {
+                        plain.push(' ');
+                    }
+                }
+                continue;
+            }
             strip(line, &mut plain);
             if plain.len() > before {
                 plain.push(' ');
@@ -192,6 +206,20 @@ fn decoded(text: &str) -> String {
         at += if code.is_some() { 3 } else { 1 };
     }
     String::from_utf8(out).unwrap_or_default()
+}
+
+/// The text of each cell in a table's line. A `|` inside one has a backslash.
+fn cells(line: &str) -> Vec<&str> {
+    let mut cells = Vec::new();
+    let mut start = 0;
+    for (at, _) in line.match_indices('|') {
+        if !line[..at].ends_with('\\') {
+            cells.push(line[start..at].trim());
+            start = at + 1;
+        }
+    }
+    cells.push(line[start..].trim());
+    cells
 }
 
 /// Leaves out emphasis and addresses. Good enough for a preview and for searching.

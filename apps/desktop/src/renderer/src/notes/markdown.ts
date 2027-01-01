@@ -8,6 +8,7 @@ import {
 import { noteExtensions } from './extensions'
 import { linkedItem } from './links'
 import { linkedPage, pageHref } from './model'
+import { alignmentOf } from './tables'
 
 type Token = ReturnType<InstanceType<typeof MarkdownIt>['parse']>[number]
 type Doc = Parameters<MarkdownSerializer['serialize']>[0]
@@ -15,12 +16,21 @@ type Doc = Parameters<MarkdownSerializer['serialize']>[0]
 /** Keeps a line that would otherwise disappear. */
 const empty = '&nbsp;'
 const blank = '\u00a0'
-/** Tables are kept exactly as they were written, as text in columns. */
+/** Tables the editor can't show are kept exactly as they were written, as text in columns. */
 const tableLanguage = 'table'
 export const isTable = (language: unknown, text: string) =>
   language === tableLanguage && /^.*\|.*\n[\s|:-]+$/m.test(text)
 
 const reader = new MarkdownIt({ html: false, linkify: false })
+/** The only way to start a new line in a table. Anywhere else it is text. */
+const cellBreak = /^<br\s*\/?>/i
+reader.inline.ruler.before('entity', 'cell_break', (state, silent) => {
+  const found = cellBreak.exec(state.src.slice(state.pos, state.pos + 12))
+  if (!found) return false
+  if (!silent) state.push('cell_break', 'br', 0).content = found[0]
+  state.pos += found[0].length
+  return true
+})
 const token = (like: Token, type: string, tag: string, nesting: -1 | 0 | 1) => {
   const made = new (like.constructor as new (type: string, tag: string, nesting: number) => Token)(
     type,
@@ -143,13 +153,55 @@ function taskLists(tokens: Token[]) {
   return result
 }
 
+/** How many cells a line has, split where the reader splits it. */
+function cellsIn(line: string) {
+  const cells = line.trim().split(/(?<!\\)\|/)
+  if (!cells[0]) cells.shift()
+  if (!cells.at(-1)) cells.pop()
+  return cells.length
+}
+
+/** What a table becomes in the editor, or undefined when that would lose some of it. */
+function editable(tokens: Token[], lines: string[]) {
+  const columns = tokens.filter((item) => item.type === 'th_open').length
+  const result: Token[] = []
+  for (const item of tokens) {
+    if (/^t(head|body)_/.test(item.type)) continue
+    if (item.type === 'tr_open' && item.map) {
+      // Cells past the last column aren't shown by anything that reads Markdown.
+      if (cellsIn(lines[item.map[0]]!.replace(/^[\s>]+/, '')) > columns) return undefined
+    }
+    if (item.type !== 'inline') {
+      result.push(item)
+      continue
+    }
+    if (item.children?.some((child) => child.type === 'image')) return undefined
+    for (const child of item.children ?? [])
+      if (child.type === 'cell_break') child.type = 'hardbreak'
+    result.push(
+      token(item, 'paragraph_open', 'p', 1),
+      item,
+      token(item, 'paragraph_close', 'p', -1),
+    )
+  }
+  return result
+}
+
 function tables(tokens: Token[], source: string) {
   const lines = source.split('\n')
   const result: Token[] = []
   for (let i = 0; i < tokens.length; i++) {
     const item = tokens[i]!
     if (item.type !== 'table_open') {
+      for (const child of item.children ?? []) if (child.type === 'cell_break') child.type = 'text'
       result.push(item)
+      continue
+    }
+    const end = tokens.findIndex((other, at) => at > i && other.type === 'table_close')
+    const shown = editable(tokens.slice(i, end + 1), lines)
+    if (shown) {
+      result.push(...shown)
+      i = end
       continue
     }
     const kept = token(item, 'fence', 'code', 0)
@@ -161,7 +213,7 @@ function tables(tokens: Token[], source: string) {
       .map((line) => line.replace(/^[\s>]+/, ''))
       .join('\n')
     result.push(kept)
-    while (tokens[i]!.type !== 'table_close') i++
+    i = end
   }
   return result
 }
@@ -185,6 +237,10 @@ const tokenizer = {
     return result
   },
 }
+
+const alignment = (item: Token) => ({
+  align: alignmentOf(/text-align:\s*(\w+)/.exec(String(item.attrGet('style')))?.[1]),
+})
 
 const parser = new MarkdownParser(
   getSchema(noteExtensions()),
@@ -211,6 +267,10 @@ const parser = new MarkdownParser(
       getAttrs: (item) => ({ language: item.info.trim() || null }),
       noCloseToken: true,
     },
+    table: { block: 'table' },
+    tr: { block: 'tableRow' },
+    th: { block: 'tableHeader', getAttrs: alignment },
+    td: { block: 'tableCell', getAttrs: alignment },
     hr: { node: 'horizontalRule' },
     image: {
       node: 'noteMedia',
@@ -234,14 +294,26 @@ const parser = new MarkdownParser(
 const address = (href: string) =>
   href.replace(/[\s<>]/g, encodeURIComponent).replace(/[()\\"]/g, '\\$&')
 
+/** Spaces that would be left out at the start of a line. */
+const keepSpaces = (text: string) =>
+  text.replace(/^\s+/, (spaces) => spaces.replace(/ /g, '&#32;').replace(/\t/g, '&#9;'))
+
+const columnMarks: Record<string, string> = {
+  null: '---',
+  left: ':--',
+  center: ':-:',
+  right: '--:',
+}
+
 /** Marks that only mean something at the start of a line. */
 const escapeStart = (text: string) =>
-  text
-    .replace(/^[=|]/, '\\$&')
-    .replace(/^(\d+)\)(?=\s|$)/, '$1\\)')
-    .replace(/^(\d+)\.$/, '$1\\.')
-    .replace(/^\+$/, '\\+')
-    .replace(/^\s+/, (spaces) => spaces.replace(/ /g, '&#32;').replace(/\t/g, '&#9;'))
+  keepSpaces(
+    text
+      .replace(/^[=|]/, '\\$&')
+      .replace(/^(\d+)\)(?=\s|$)/, '$1\\)')
+      .replace(/^(\d+)\.$/, '$1\\.')
+      .replace(/^\+$/, '\\+'),
+  )
 
 const lists = new Set(['bulletList', 'taskList'])
 /** Two lists in a row are only two lists when they are marked differently. */
@@ -251,6 +323,13 @@ function second(parent: Doc, index: number, alike: (name: string) => boolean) {
   return before % 2 === 1
 }
 const isEmpty = (node: Doc) => node.type.name === 'paragraph' && !node.childCount
+
+/** Whether only breaks are left from here. */
+const endsAt = (parent: Doc, index: number) => {
+  for (let at = index; at < parent.childCount; at++)
+    if (parent.child(at).type.name !== 'hardBreak') return false
+  return true
+}
 
 type Options = {
   /** What a page is called now. */
@@ -278,11 +357,23 @@ const isAddress = (text: string | undefined, href: string) =>
 const createSerializer = ({ title }: Options) => {
   /** Inside a link that shows its own address, which is written as it is. */
   let plainLink = false
-  return new MarkdownSerializer(
+  /** In a table every cell is on one line. */
+  let inCell = false
+  const cellText = (cell: Doc): string => {
+    const lines: string[] = []
+    inCell = true
+    cell.forEach((line) => {
+      const alone = cell.type.schema.topNodeType.create(null, line)
+      lines.push(serializer.serialize(alone).trim())
+    })
+    inCell = false
+    return lines.join('<br>').replace(/\|/g, '\\|')
+  }
+  const serializer: MarkdownSerializer = new MarkdownSerializer(
     {
       paragraph(state, node) {
         if (node.childCount) state.renderInline(node)
-        else state.write(empty)
+        else if (!inCell) state.write(empty)
         state.closeBlock(node)
       },
       heading(state, node) {
@@ -304,6 +395,21 @@ const createSerializer = ({ title }: Options) => {
           state.write('\n')
           state.write(fence)
         }
+        state.closeBlock(node)
+      },
+      table(state, node) {
+        const row = (cells: string[]) => `| ${cells.join(' | ')} |`
+        node.forEach((cells, _at, index) => {
+          const texts: string[] = []
+          cells.forEach((cell) => void texts.push(cellText(cell)))
+          if (index) state.ensureNewLine()
+          state.write(row(texts))
+          if (index) return
+          const marks: string[] = []
+          cells.forEach((cell) => void marks.push(columnMarks[String(cell.attrs.align)]!))
+          state.ensureNewLine()
+          state.write(row(marks))
+        })
         state.closeBlock(node)
       },
       horizontalRule(state, node) {
@@ -347,8 +453,8 @@ const createSerializer = ({ title }: Options) => {
       },
       hardBreak(state, _node, parent, index) {
         if (parent.type.name === 'heading') state.write(' ')
-        // A break at the end shows nothing, and Markdown has no way to write it.
-        else if (index < parent.childCount - 1) state.write('\\\n')
+        // Breaks at the end show nothing, and Markdown has no way to write them.
+        else if (!endsAt(parent, index)) state.write(inCell ? '<br>' : '\\\n')
       },
       text(state, node, parent, index) {
         const text = node.text ?? ''
@@ -359,8 +465,8 @@ const createSerializer = ({ title }: Options) => {
         const starts =
           parent.type.name !== 'heading' &&
           (index === 0 || parent.child(index - 1).type.name === 'hardBreak')
-        let safe = state.esc(text, starts)
-        if (starts) safe = escapeStart(safe)
+        let safe = state.esc(text, starts && !inCell)
+        if (starts) safe = inCell ? keepSpaces(safe) : escapeStart(safe)
         // Marks at the end of a heading would count as its decoration.
         if (parent.type.name === 'heading' && index === parent.childCount - 1)
           safe = safe.replace(/(#+\s*)$/, '\\$1')
@@ -399,6 +505,7 @@ const createSerializer = ({ title }: Options) => {
       escapeExtraCharacters: /[<&](?=[#/a-z])/gi,
     },
   )
+  return serializer
 }
 
 function ticks(text: string, end: boolean) {

@@ -140,6 +140,14 @@ import {
   SmileIcon as SmilePlusGlyph,
   TextStrikethroughIcon as StrikethroughGlyph,
   TextIcon as TextLinesGlyph,
+  InsertColumnLeftIcon as InsertColumnLeftGlyph,
+  InsertColumnRightIcon as InsertColumnRightGlyph,
+  InsertRowDownIcon as InsertRowDownGlyph,
+  InsertRowUpIcon as InsertRowUpGlyph,
+  Table01Icon as TableGlyph,
+  TextAlignCenterIcon as TextAlignCenterGlyph,
+  TextAlignLeftIcon as TextAlignLeftGlyph,
+  TextAlignRightIcon as TextAlignRightGlyph,
 } from '@hugeicons/core-free-icons'
 
 export type IconComponent = ComponentType<Omit<HugeiconsIconProps, 'icon'>>
@@ -288,3 +296,11 @@ export const NumberedList = icon(NumberedListGlyph)
 export const SmilePlus = icon(SmilePlusGlyph)
 export const Strikethrough = icon(StrikethroughGlyph)
 export const TextLines = icon(TextLinesGlyph)
+export const InsertColumnLeft = icon(InsertColumnLeftGlyph)
+export const InsertColumnRight = icon(InsertColumnRightGlyph)
+export const InsertRowDown = icon(InsertRowDownGlyph)
+export const InsertRowUp = icon(InsertRowUpGlyph)
+export const Table = icon(TableGlyph)
+export const TextAlignCenter = icon(TextAlignCenterGlyph)
+export const TextAlignLeft = icon(TextAlignLeftGlyph)
+export const TextAlignRight = icon(TextAlignRightGlyph)

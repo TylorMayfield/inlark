@@ -246,7 +246,12 @@ a short header (title, icon, parent, order) and Markdown. Pictures, videos and P
 `notes/files`, named by a hash of their contents, so a file is stored once and never changes. Links
 between pages are ordinary Markdown links to the other page's file, so the folder stays readable in
 other apps. `markdown.ts` turns Markdown into the editor's document and back. What the editor can't
-show, such as a table, is kept as it was written.
+show is kept as it was written.
+
+`tables.ts` is the editing of tables, on top of prosemirror-tables. Markdown has one header row, one
+line for each row and no merged cells, so the editor keeps every table that way, and a new line in a
+cell is written as `<br>`. A table with a picture in it, or with more cells in a row than it has
+columns, would lose something, so it stays as text in columns.
 
 Links to contacts, Jira tickets, Zephyr tests and cycles, and emails are Markdown links too;
 `links.ts` owns their addresses. A ticket keeps its address in Jira, and the others start with

@@ -1,6 +1,7 @@
 import { TaskItem, TaskList } from '@tiptap/extension-list'
 import { Node, mergeAttributes, type Extensions } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
+import { tableNodes } from './tables'
 
 /** A picture, video or PDF on a line of its own. */
 export const NoteMedia = Node.create({
@@ -76,6 +77,7 @@ export const noteExtensions = (
   }),
   TaskList,
   TaskItem.configure({ nested: true }),
+  ...tableNodes,
   views.media,
   views.pageLink,
   views.itemLink,

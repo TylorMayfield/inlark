@@ -13,6 +13,7 @@ import {
   Mail,
   Minus,
   NumberedList,
+  Table,
   TestTube,
   TextLines,
   Ticket,
@@ -27,6 +28,8 @@ import { LinkMenu } from './LinkMenu'
 import type { NoteLinkKind } from './links'
 import { type NoteFileKind } from './model'
 import { useNotes } from './runtime'
+import { tableActions } from './table-actions'
+import { changeTable, inTable, insertTable } from './tables'
 import { SuggestionMenu, type Suggestion, type SuggestionKeys } from './SuggestionMenu'
 
 type Match = { kind: 'block' | 'page'; query: string; from: number; to: number }
@@ -118,6 +121,12 @@ const blocks: Block[] = [
     icon: CodeBrackets,
     mark: '```',
     run: (editor) => editor.chain().focus().toggleCodeBlock().run(),
+  },
+  {
+    label: 'Table',
+    words: 'rows columns grid cells',
+    icon: Table,
+    run: insertTable,
   },
   {
     label: 'Divider',
@@ -212,21 +221,33 @@ export function EditorSuggestions({
     )
 
   const items: Suggestion[] = []
+  /** In a cell there is only text, so the menu is about the table. */
+  const cell = inTable(editor)
   const query = match.query.toLowerCase().replaceAll('-', ' ')
   const all: (Omit<Block, 'run'> & { run: () => void })[] = [
-    ...blocks.map((block) => ({
+    ...(cell ? tableActions : []).map(({ action, label, words, icon }) => ({
+      label,
+      words,
+      icon,
+      run: () => {
+        replace(match).run()
+        changeTable(editor, action)
+      },
+    })),
+    ...(cell ? [] : blocks).map((block) => ({
       ...block,
       run: () => {
         replace(match).run()
         block.run(editor)
       },
     })),
-    ...(
-      [
-        ['Image', 'picture photo', Image, 'image'],
-        ['Video', 'movie recording', Video, 'video'],
-        ['PDF', 'document file', FilePdf, 'pdf'],
-      ] as const
+    ...(cell
+      ? []
+      : ([
+          ['Image', 'picture photo', Image, 'image'],
+          ['Video', 'movie recording', Video, 'video'],
+          ['PDF', 'document file', FilePdf, 'pdf'],
+        ] as const)
     ).map(([label, words, icon, kind]) => ({
       label,
       words,

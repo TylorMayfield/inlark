@@ -68,7 +68,7 @@ directly.
   edit labels, watch, and assign tickets to yourself. Get an alert when someone else changes or
   comments on a ticket you watch, on any tab. Add your Atlassian API key there or in Settings → Integrations;
   it is kept in your system's credential store. Creating tickets isn't supported yet.
-- Keep notes and a wiki in the Notes tab: pages inside pages, pictures, videos and PDFs in the text,
+- Keep notes and a wiki in the Notes tab: pages inside pages, tables, pictures, videos and PDFs in the text,
   and links with `[[` to other pages, contacts, Jira tickets, Zephyr tests and emails. Notes are plain Markdown files on your computer and work
   offline. Connect an S3 bucket of your own in Settings → Integrations to back them up and have
   them on your other computers.

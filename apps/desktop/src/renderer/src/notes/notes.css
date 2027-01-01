@@ -760,6 +760,115 @@ textarea.note-title {
   overflow-wrap: normal;
 }
 
+.note-editor {
+  position: relative;
+}
+
+.note-text .note-table {
+  margin: 12px 0 22px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+
+.note-text .note-table table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.note-text .note-table :is(th, td) {
+  position: relative;
+  min-width: 96px;
+  padding: 7px 11px;
+  border: 1px solid var(--border-strong);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: break-word;
+}
+
+.note-text .note-table th {
+  background: var(--surface);
+  color: var(--text-strong);
+  font-weight: 600;
+}
+
+.note-text .note-table p {
+  margin: 0;
+}
+
+.note-text .note-table .selectedCell {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+/* Around the table the cursor is in */
+
+.note-table-tools {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.note-table-tools > * {
+  position: absolute;
+}
+
+.note-table-tools > span {
+  display: grid;
+  place-items: center;
+}
+
+.note-table-tools > span[data-part='column'] {
+  height: 0;
+  margin-top: -9px;
+}
+
+.note-table-tools > span[data-part='row'] {
+  width: 0;
+  margin-left: -9px;
+}
+
+.note-table-tools button {
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  pointer-events: auto;
+}
+
+.note-table-tools button:hover {
+  background: var(--hover);
+  color: var(--text-strong);
+}
+
+.note-table-tools > span > button {
+  width: 24px;
+  height: 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  background: var(--raised);
+}
+
+.note-table-tools > span[data-part='row'] > button {
+  width: 14px;
+  height: 24px;
+}
+
+.note-table-tools > span > button:hover {
+  background: color-mix(in srgb, var(--text) 12%, var(--raised));
+}
+
+.note-table-tools > [data-part='add-column'] {
+  width: 14px;
+  margin-left: 3px;
+  border-radius: 5px;
+}
+
+.note-table-tools > [data-part='add-row'] {
+  height: 14px;
+  margin-top: 3px;
+  border-radius: 5px;
+}
+
 .note-text hr {
   margin: 18px 0;
   border: 0;

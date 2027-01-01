@@ -16,6 +16,7 @@ import { useEditorState, type Editor } from '@tiptap/react'
 import { BubbleMenu } from '@tiptap/react/menus'
 import { useState } from 'react'
 import { linkTarget } from '../link-target'
+import { inTable } from './tables'
 
 /** Formatting for the selected text. */
 export function SelectionToolbar({
@@ -40,6 +41,7 @@ export function SelectionToolbar({
       bullets: now.isActive('bulletList'),
       tasks: now.isActive('taskList'),
       quote: now.isActive('blockquote'),
+      cell: inTable(now),
     }),
   })
   const tool = (label: string, Icon: IconComponent, active: boolean, run: () => void) => (
@@ -77,21 +79,25 @@ export function SelectionToolbar({
           )}
           {tool('Code', CodeBrackets, on.code, () => editor.chain().focus().toggleCode().run())}
           {tool('Link', Link2, on.link, () => setLinking(true))}
-          <i aria-hidden />
-          {tool('Heading 1', Heading1, on.h1, () =>
-            editor.chain().focus().toggleHeading({ level: 1 }).run(),
-          )}
-          {tool('Heading 2', Heading2, on.h2, () =>
-            editor.chain().focus().toggleHeading({ level: 2 }).run(),
-          )}
-          {tool('Bulleted list', BulletList, on.bullets, () =>
-            editor.chain().focus().toggleBulletList().run(),
-          )}
-          {tool('To-do list', CheckSquare, on.tasks, () =>
-            editor.chain().focus().toggleTaskList().run(),
-          )}
-          {tool('Quote', BlockQuote, on.quote, () =>
-            editor.chain().focus().toggleBlockquote().run(),
+          {!on.cell && (
+            <>
+              <i aria-hidden />
+              {tool('Heading 1', Heading1, on.h1, () =>
+                editor.chain().focus().toggleHeading({ level: 1 }).run(),
+              )}
+              {tool('Heading 2', Heading2, on.h2, () =>
+                editor.chain().focus().toggleHeading({ level: 2 }).run(),
+              )}
+              {tool('Bulleted list', BulletList, on.bullets, () =>
+                editor.chain().focus().toggleBulletList().run(),
+              )}
+              {tool('To-do list', CheckSquare, on.tasks, () =>
+                editor.chain().focus().toggleTaskList().run(),
+              )}
+              {tool('Quote', BlockQuote, on.quote, () =>
+                editor.chain().focus().toggleBlockquote().run(),
+              )}
+            </>
           )}
         </>
       )}

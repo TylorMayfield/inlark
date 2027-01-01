@@ -93,6 +93,19 @@ function html(node: JSONContent): string {
         ? tableHtml(text)
         : `<pre><code>${escape(text)}</code></pre>`
     }
+    case 'table': {
+      const [head, ...rows] = node.content ?? []
+      const body = rows.map(html).join('')
+      return `<table><thead>${html(head!)}</thead>${body && `<tbody>${body}</tbody>`}</table>`
+    }
+    case 'tableRow':
+      return `<tr>${inside()}</tr>`
+    case 'tableHeader':
+    case 'tableCell': {
+      const tag = node.type === 'tableHeader' ? 'th' : 'td'
+      const lines = (node.content ?? []).map((line) => (line.content ?? []).map(html).join(''))
+      return `<${tag}>${lines.join('<br>')}</${tag}>`
+    }
     case 'bulletList':
     case 'taskList':
       return `<ul>${inside()}</ul>`
