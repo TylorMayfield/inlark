@@ -1,6 +1,7 @@
 import { Button, Notice, Switch } from '@inlark/ui'
 import { MusicNote } from '@inlark/ui/icons'
 import { useId } from 'react'
+import { SpotifyAccountSettings } from './SpotifyAccount'
 import { useSpotify, useSpotifyInstalled, useSpotifyPlayer } from './runtime'
 
 /** Spotify in Settings → Integrations, on systems where inlark can control it. */
@@ -53,6 +54,7 @@ function Section() {
           </Button>
         </div>
       )}
+      {shown && !missing && <SpotifyAccountSettings />}
     </section>
   )
 }

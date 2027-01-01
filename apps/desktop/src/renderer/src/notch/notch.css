@@ -129,6 +129,21 @@
   background: #ffffff1a !important;
 }
 
+.notch-back {
+  margin-left: -6px;
+  color: #ffffffb3 !important;
+}
+.notch-back:hover {
+  color: #fff !important;
+  background: #ffffff1a !important;
+}
+/* Rows line up with everything above them, and their highlight reaches past it. */
+.notch-list {
+  margin-inline: -8px;
+  scrollbar-width: thin;
+  scrollbar-color: #ffffff40 transparent;
+}
+
 .spotify-controls {
   display: grid;
   grid-template-columns: 32px repeat(3, 40px) 32px;

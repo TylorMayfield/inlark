@@ -4,6 +4,7 @@ import {
   MusicNote,
   Pause,
   Play,
+  Search,
   Shuffle,
   SkipBack,
   SkipForward,
@@ -12,7 +13,13 @@ import type { CSSProperties } from 'react'
 import type { SpotifyState, SpotifyTrack } from './contracts'
 import { useSpotify, type useSpotifyPlayer } from './runtime'
 
-function Artwork({ track, className }: { track: SpotifyTrack | null; className: string }) {
+export function Artwork({
+  track,
+  className,
+}: {
+  track: Pick<SpotifyTrack, 'artwork'> | null
+  className: string
+}) {
   return track?.artwork ? (
     <img
       key={track.artwork}
@@ -61,7 +68,14 @@ export function SpotifyGlance({
   )
 }
 
-export function SpotifyPanel({ player, control }: ReturnType<typeof useSpotifyPlayer>) {
+export function SpotifyPanel({
+  player,
+  control,
+  find,
+}: ReturnType<typeof useSpotifyPlayer> & {
+  /** Opens the list of things to play. */
+  find: () => void
+}) {
   const { services } = useSpotify()!
   const now = player.data
   if (now?.state !== 'open') {
@@ -91,16 +105,24 @@ export function SpotifyPanel({ player, control }: ReturnType<typeof useSpotifyPl
       <div className="grid h-full place-content-center justify-items-center gap-3 text-xs text-white/70">
         <p role="status">{control.isPending ? 'Opening Spotify…' : text}</p>
         {action && (
-          <Button data-first onClick={action.run} disabled={control.isPending}>
-            {action.label}
-          </Button>
+          <span className="flex gap-2">
+            <Button data-first onClick={action.run} disabled={control.isPending}>
+              {action.label}
+            </Button>
+            {now?.state === 'closed' && (
+              <Button data-find onClick={find} disabled={control.isPending}>
+                Pick something
+              </Button>
+            )}
+          </span>
         )}
       </div>
     )
   }
 
   const { track, playing, position, shuffling } = now
-  const byline = track && (track.artist || track.album)
+  const failed = control.isError && typeof control.variables === 'object' && control.variables
+  const byline = failed ? `Couldn’t play ${failed.name}` : track && (track.artist || track.album)
   return (
     <div className="grid h-full content-between">
       <button
@@ -162,8 +184,9 @@ export function SpotifyPanel({ player, control }: ReturnType<typeof useSpotifyPl
         <IconButton label="Next song" disabled={!track} onClick={() => control.mutate('next')}>
           <SkipForward size={18} aria-hidden />
         </IconButton>
-        {/* Keeps Play in the middle. */}
-        <span />
+        <IconButton data-find label="Pick something to play" onClick={find}>
+          <Search size={15} aria-hidden />
+        </IconButton>
       </div>
     </div>
   )

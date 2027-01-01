@@ -19,12 +19,12 @@ struct Authorization {
     state: String,
 }
 
-fn random() -> Result<String> {
+pub(crate) fn random() -> Result<String> {
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes).map_err(|_| Error::Provider)?;
     Ok(URL_SAFE_NO_PAD.encode(bytes))
 }
-fn challenge(verifier: &str) -> String {
+pub(crate) fn challenge(verifier: &str) -> String {
     URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))
 }
 
@@ -107,7 +107,8 @@ impl Authorization {
     }
 }
 
-fn callback_request(
+/// Reads where one browser request goes, and nothing else of it.
+pub(crate) fn callback_request(
     stream: &mut TcpStream,
     deadline: Instant,
     current: &impl Fn() -> bool,

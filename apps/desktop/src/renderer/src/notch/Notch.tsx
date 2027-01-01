@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { copyContextText } from '../ContextMenus'
 import { trackLink } from '../spotify/model'
 import { useSpotify, useSpotifyPlayer } from '../spotify/runtime'
+import { SpotifyPicker, type PickerView } from '../spotify/SpotifyPicker'
 import { SpotifyGlance, SpotifyPanel, spotifySummary } from '../spotify/SpotifyInNotch'
 import { useRainAlert } from '../weather/rain'
 import { useWeather } from '../weather/runtime'
@@ -41,6 +42,8 @@ function Contents({ spotify, weather }: { spotify: boolean; weather: boolean }) 
   const setSpotify = useSpotify()!.setShown
   const setWeather = useWeather()!.setShown
   const [open, setOpen] = useState(false)
+  /** What there is to play takes the place of everything else until something is picked. */
+  const [picker, setPicker] = useState<PickerView | null>(null)
   const notch = useRef<HTMLElement>(null)
   const opener = useRef<HTMLButtonElement>(null)
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
@@ -49,6 +52,17 @@ function Contents({ spotify, weather }: { spotify: boolean; weather: boolean }) 
 
   /** An alert that opened by itself stays as it is, so its button never moves from under a click. */
   const alerting = !open && !!unfolded
+  const picking = open && spotify ? picker : null
+  useEffect(() => {
+    if (!open) setPicker(null)
+  }, [open])
+  /** Goes back to the controls, with the keyboard on the one named. */
+  const leavePicker = (to: 'find' | 'first') => {
+    setPicker(null)
+    requestAnimationFrame(() =>
+      notch.current?.querySelector<HTMLElement>(`.notch-open [data-${to}]`)?.focus(),
+    )
+  }
   const close = () => {
     clearTimeout(timer.current)
     hold(false)
@@ -66,6 +80,16 @@ function Contents({ spotify, weather }: { spotify: boolean; weather: boolean }) 
       next ? 90 : 220,
     )
   }
+
+  // Its text field keeps the keyboard, so leaving with the pointer alone doesn't close it.
+  useEffect(() => {
+    if (!picking) return
+    const outside = (event: PointerEvent) => {
+      if (!notch.current?.contains(event.target as Node)) setOpen(false)
+    }
+    document.addEventListener('pointerdown', outside)
+    return () => document.removeEventListener('pointerdown', outside)
+  }, [picking])
 
   const now = player.data
   const track = spotify && now?.state === 'open' ? now.track : null
@@ -96,10 +120,12 @@ function Contents({ spotify, weather }: { spotify: boolean; weather: boolean }) 
   const narrow = !waiting && !spotify
   const height = alerting
     ? 84
-    : 24 +
-      rows.length * 48 +
-      (spotify ? 134 : 0) +
-      (weather ? (spotify || rows.length ? 75 : 62) : 0)
+    : picking
+      ? 400
+      : 24 +
+        rows.length * 48 +
+        (spotify ? 134 : 0) +
+        (weather ? (spotify || rows.length ? 75 : 62) : 0)
 
   const body = (
     <section
@@ -130,6 +156,8 @@ function Contents({ spotify, weather }: { spotify: boolean; weather: boolean }) 
         if (event.key !== 'Escape' || !(open || alerting)) return
         event.preventDefault()
         event.stopPropagation()
+        if (picking === 'library') return leavePicker('find')
+        if (picking) return setPicker('library')
         close()
         requestAnimationFrame(() => opener.current?.focus())
       }}
@@ -164,15 +192,24 @@ function Contents({ spotify, weather }: { spotify: boolean; weather: boolean }) 
         {weather && <WeatherGlance />}
       </button>
       <div inert={!open && !alerting} className="notch-open" data-alerting={alerting || undefined}>
-        {rows.map((alert) => (
-          <AlertRow key={alert.id} alert={alert} close={close} />
-        ))}
-        {!alerting && spotify && (
+        {picking && (
+          <SpotifyPicker
+            view={picking}
+            show={setPicker}
+            leave={() => leavePicker('find')}
+            play={(item) => {
+              control.mutate(item)
+              leavePicker('first')
+            }}
+          />
+        )}
+        {!picking && rows.map((alert) => <AlertRow key={alert.id} alert={alert} close={close} />)}
+        {!alerting && !picking && spotify && (
           <div className="h-[134px] pt-1.5">
-            <SpotifyPanel player={player} control={control} />
+            <SpotifyPanel player={player} control={control} find={() => setPicker('library')} />
           </div>
         )}
-        {!alerting && weather && (
+        {!alerting && !picking && weather && (
           <div
             className={
               spotify || rows.length ? 'mt-3 h-[63px] border-t border-white/12 pt-2' : 'h-[62px]'

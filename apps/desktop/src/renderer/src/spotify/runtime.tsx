@@ -1,7 +1,7 @@
 import { QueryClient, useMutation, useQuery } from '@tanstack/react-query'
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useSavedPreference } from '../saved-preference'
-import type { SpotifyAction, SpotifyServices, SpotifyState } from './contracts'
+import type { SpotifyAction, SpotifyItem, SpotifyServices, SpotifyState } from './contracts'
 import { expected, nextLook } from './model'
 
 const playerKey = ['player']
@@ -48,7 +48,7 @@ export function useSpotify() {
   return useContext(SpotifyContext)
 }
 
-function useSpotifyContext() {
+export function useSpotifyContext() {
   const value = useSpotify()
   if (!value) throw new Error('The Spotify player requires SpotifyProvider.')
   return value
@@ -67,7 +67,8 @@ export function useSpotifyPlayer() {
       networkMode: 'always',
       // One at a time, so pressing Next twice skips two songs in order.
       scope: { id: 'player' },
-      mutationFn: (action: SpotifyAction) => services.control(action),
+      mutationFn: (action: SpotifyAction | SpotifyItem) =>
+        typeof action === 'object' ? services.play(action) : services.control(action),
       onMutate: async (action) => {
         // An older answer must not undo what was just pressed.
         await client.cancelQueries({ queryKey: playerKey })

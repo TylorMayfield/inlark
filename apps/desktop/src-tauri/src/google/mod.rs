@@ -2,7 +2,7 @@
 mod auth;
 pub mod calendar;
 mod http;
-mod oauth;
+pub(crate) mod oauth;
 
 pub use auth::{Capabilities, Config, Session, StoredGrant};
 pub use oauth::sign_in;

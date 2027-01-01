@@ -25,7 +25,8 @@ function track(spotify) {
   }
 }
 
-function start(spotify) {
+/** Opens Spotify in the background if it isn't running. */
+function ready(spotify) {
   if (!spotify.running()) spotify.launch()
   // It takes a moment before a newly opened Spotify answers.
   for (let tries = 0; ; tries++) {
@@ -37,17 +38,39 @@ function start(spotify) {
       delay(0.25)
     }
   }
-  spotify.play()
-  delay(0.4)
 }
 
-function run([action]) {
+/** Plays one song, episode, album, playlist or podcast, and waits until Spotify says so. */
+function pick(spotify, uri, context) {
+  const playing = () => {
+    try {
+      return spotify.currentTrack.id()
+    } catch (error) {
+      return null
+    }
+  }
+  const before = playing()
+  if (context) spotify.playTrack(uri, { inContext: context })
+  else spotify.playTrack(uri)
+  const single = /^spotify:(track|episode):/.test(uri)
+  for (let tries = 0; tries < 12; tries++) {
+    delay(0.2)
+    const now = playing()
+    if (single ? now === uri : now && now !== before) return
+  }
+}
+
+function run([action, uri, context]) {
   const place = $.NSWorkspace.sharedWorkspace.URLForApplicationWithBundleIdentifier(bundle)
   if (action === 'installed') return String(!place.isNil())
   if (place.isNil()) return JSON.stringify({ state: 'missing' })
 
   const spotify = Application(bundle)
-  if (action === 'start') start(spotify)
+  if (action === 'start' || action === 'pick') ready(spotify)
+  if (action === 'start') {
+    spotify.play()
+    delay(0.4)
+  } else if (action === 'pick') pick(spotify, uri, context)
   // Everything below would open Spotify if it weren't running.
   if (!spotify.running()) return JSON.stringify({ state: 'closed' })
 
@@ -58,7 +81,7 @@ function run([action]) {
   else if (action === 'shuffle') spotify.shuffling = !spotify.shuffling()
   else if (action === 'show') spotify.activate()
   // Spotify answers before the change shows in what it reports.
-  if (action !== 'status' && action !== 'start') delay(0.25)
+  if (!['status', 'start', 'pick'].includes(action)) delay(0.25)
 
   return JSON.stringify({
     state: 'open',

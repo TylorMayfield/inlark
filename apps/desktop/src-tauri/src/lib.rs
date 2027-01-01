@@ -15,3 +15,5 @@ pub mod jira;
 pub mod zephyr;
 
 pub mod notes;
+
+pub mod spotify_library;

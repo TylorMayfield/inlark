@@ -1,7 +1,7 @@
 //! Controls the Spotify app on this Mac through its scripting interface.
 //!
 //! Spotify itself plays the sound and holds the sign-in, so nothing here needs an account, a key
-//! or a network request.
+//! or a network request. Finding something to play does, in `spotify_library`.
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -91,11 +91,11 @@ fn read(success: bool, stdout: &str, stderr: &str) -> Result<Player, &'static st
 }
 
 #[cfg(target_os = "macos")]
-fn script(action: &str) -> Result<crate::local_process::Output, &'static str> {
+fn script(words: &[&str]) -> Result<crate::local_process::Output, &'static str> {
     use std::{path::Path, time::Duration};
     crate::local_process::invoke(
         Path::new("/usr/bin/osascript"),
-        &["-l", "JavaScript", "-e", SCRIPT, action],
+        &[&["-l", "JavaScript", "-e", SCRIPT], words].concat(),
         "",
         Path::new("/"),
         // The first use waits here while macOS asks whether inlark may control Spotify.
@@ -106,7 +106,7 @@ fn script(action: &str) -> Result<crate::local_process::Output, &'static str> {
 
 #[cfg(target_os = "macos")]
 pub fn installed() -> Result<Installed, &'static str> {
-    let output = script("installed")?;
+    let output = script(&["installed"])?;
     match (output.success, output.stdout.trim()) {
         (true, "true") => Ok(Installed::Ready),
         (true, "false") => Ok(Installed::Missing),
@@ -116,7 +116,18 @@ pub fn installed() -> Result<Installed, &'static str> {
 
 #[cfg(target_os = "macos")]
 pub fn player(action: Option<Action>) -> Result<Player, &'static str> {
-    let output = script(action.map_or("status", Action::name))?;
+    let output = script(&[action.map_or("status", Action::name)])?;
+    read(output.success, &output.stdout, &output.stderr)
+}
+
+/// Plays something that was picked, within the album, playlist or podcast it was found in.
+#[cfg(target_os = "macos")]
+pub fn play(uri: &str, context: Option<&str>) -> Result<Player, &'static str> {
+    use inlark_tauri_preview::spotify_library::playable;
+    if !playable(uri) || !context.is_none_or(playable) {
+        return Err("Spotify can’t play this.");
+    }
+    let output = script(&[&["pick", uri][..], context.as_slice()].concat())?;
     read(output.success, &output.stdout, &output.stderr)
 }
 
@@ -135,6 +146,11 @@ pub fn installed() -> Result<Installed, &'static str> {
 
 #[cfg(not(target_os = "macos"))]
 pub fn player(_: Option<Action>) -> Result<Player, &'static str> {
+    Ok(Player::Missing)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn play(_: &str, _: Option<&str>) -> Result<Player, &'static str> {
     Ok(Player::Missing)
 }
 

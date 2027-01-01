@@ -154,6 +154,14 @@ fn main() {
             spotify_commands::spotify_player,
             spotify_commands::spotify_control,
             spotify_commands::spotify_permissions,
+            spotify_commands::spotify_play,
+            spotify_commands::spotify_account,
+            spotify_commands::spotify_connect,
+            spotify_commands::spotify_connect_cancel,
+            spotify_commands::spotify_disconnect,
+            spotify_commands::spotify_list,
+            spotify_commands::spotify_search,
+            spotify_commands::spotify_episodes,
             weather::weather_forecast,
             weather::weather_towns,
             location::location_find,
@@ -340,6 +348,9 @@ fn main() {
             let jira = std::sync::Arc::new(inlark_tauri_preview::jira::JiraState::new(&profile));
             app.manage(std::sync::Arc::new(
                 inlark_tauri_preview::zephyr::ZephyrState::new(&profile, jira.clone()),
+            ));
+            app.manage(std::sync::Arc::new(
+                inlark_tauri_preview::spotify_library::Library::new(&profile),
             ));
             app.manage(mail_alerts::Opener::default());
             app.manage(jira_alerts::Listener::default());
